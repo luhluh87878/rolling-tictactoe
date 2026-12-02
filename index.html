@@ -19,14 +19,26 @@ main{max-width:400px;margin:0 auto;padding:14px 0 28px}
 .brand svg{width:52px;height:52px;display:block;margin:0 auto 6px}
 h1{font-size:1.45rem;letter-spacing:.18em;font-weight:600;margin:0;text-align:center;color:var(--fg);text-shadow:0 0 18px rgba(255,255,255,.25)}
 h2{font-size:1.1rem;letter-spacing:.12em;font-weight:600;margin:4px 0 12px;text-align:center}
-.pill{display:block;width:max-content;max-width:90%;margin:0 auto 14px;padding:9px 20px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted);font-size:.92rem;text-align:center;line-height:1.5;white-space:pre-line}
-#feedback{font-size:.9rem;line-height:1.7;margin:0 0 8px;padding:0 4px;white-space:pre-line;text-align:center}
+.pill{display:flex;align-items:center;justify-content:center;width:260px;max-width:90%;height:3.4em;margin:0 auto 14px;padding:9px 20px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted);font-size:.92rem;text-align:center;line-height:1.5;white-space:pre-line}
+#feedback{font-size:.9rem;line-height:1.7;margin:0 0 8px;padding:0 4px;white-space:pre-line;text-align:center;min-height:3.4em}
 #feedback.warn{color:var(--warn)}
 #board,#netBoard{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:12px;width:100%;aspect-ratio:1;margin:0 auto}
 #board.has-win .cell:not(.win),#netBoard.has-win .cell:not(.win){opacity:.35}
 .cell{position:relative;min-width:0;min-height:0;width:100%;height:100%;border-radius:22px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 55%,rgba(255,255,255,.05));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -10px 24px rgba(0,0,0,.25),0 10px 28px rgba(0,0,0,.45);padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s ease,border-color .25s,box-shadow .25s,opacity .4s;-webkit-tap-highlight-color:transparent;font-family:inherit}
 .cell:not(:disabled):hover{border-color:rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 22px rgba(255,255,255,.08),0 10px 28px rgba(0,0,0,.45)}
-.cell:not(:disabled):active{transform:scale(.96)}
+.cell:not(:disabled):active{transform:scale(.93)}
+.cell.drop .piece{animation:pop .22s cubic-bezier(0.34,1.56,0.64,1)}
+@keyframes pop{0%{transform:scale(.3)}60%{transform:scale(1.08)}100%{transform:scale(1)}}
+.cell.doomed{border-style:dashed;border-color:rgba(255,255,255,.35)}
+.cell.doomed .piece{opacity:.45;animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.45}50%{opacity:.2}}
+.cell.shake{animation:shake .3s ease-in-out;border-color:var(--warn);box-shadow:0 0 0 2px var(--warn),0 0 18px rgba(248,113,113,.35)}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(7px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+.cell.win.p1{background:color-mix(in srgb,var(--x) 16%,var(--cell));transform:scale(1.04)}
+.cell.win.p2{background:color-mix(in srgb,var(--o) 16%,var(--cell));transform:scale(1.04)}
+#board{position:relative}
+.winline{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.winline line{stroke-width:6;stroke-linecap:round;filter:drop-shadow(0 0 6px rgba(255,255,255,.6));transition:stroke-dashoffset .3s ease-out}
 .cell:disabled{cursor:default}
 .cell.win{border-color:rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 0 26px rgba(255,255,255,.35)}
 .cell.vanish .piece{animation:vanish .7s ease-out forwards}
@@ -89,6 +101,7 @@ input.code:focus{border-color:rgba(255,255,255,.4)}
     <button class="btn" id="pickX">我執 X（先手）</button>
     <button class="btn" id="pickO">我執 O（後手）</button>
     <button class="btn" id="newBtn">新局</button>
+    <button class="btn" id="soundBtn">音效：開</button>
   </div>
   <div class="row" id="levels">
     <span class="levelLabel">電腦強度：</span>
@@ -517,42 +530,45 @@ function doMove(c,byHuman){
   G.feedback=null;
   const r=applyMove(before,c);
   G.s=r.state; G.lastCell=c;
-  // 人類落子：先讓棋子出現，再做糾正判斷（判斷不阻塞畫面）
+  sfxPlace();
+  // 第 5 顆落下：新棋子進場的同時，最舊的棋子縮小消失（700ms）
+  if(rem!==null){
+    G.anim={cell:rem,piece:p};
+    setTimeout(()=>{ if(G && G.anim && G.anim.cell===rem){ G.anim=null; render(); } },700);
+  }
+  render();
+  // 人類落子：等棋子動畫播完，再做糾正判斷（判斷會阻塞畫面，所以不能在動畫途中做）
   if(byHuman && mode==='fix' && !r.win){
     G.judging=true;
     render();
     setTimeout(()=>{
       G.judging=false;
       const j=judge(before,c);
-      finishMove(before,c,p,rem,r,j?{kind:j.kind,playedCell:c,correct:j.suggest}:null);
-    },40);
+      finishMove(before,c,p,r,j?{kind:j.kind,playedCell:c,correct:j.suggest}:null,250);
+    }, rem!==null?750:650);
     return;
   }
-  finishMove(before,c,p,rem,r,null);
+  finishMove(before,c,p,r,null,rem!==null?800:650);
 }
-function finishMove(before,c,p,rem,r,blunder){
+function finishMove(before,c,p,r,blunder,afterMs){
   if(r.win){
     G.over=true; G.win=r.win;
     G.msg=mode==='two'?`${r.win===1?'X':'O'} 獲勝！`:(r.win===G.human?'你獲勝！':'電腦獲勝。');
+    sfxWin();
   }else if(blunder){
     G.over=true;
     const msgs={drop:'這一步讓你的優勢消失了，遊戲停止。',lose:'這一步之後電腦可以強制獲勝，遊戲停止。',faster:'你已處於不利局面，這一步讓結束更快，遊戲停止。',slip:'這一步明顯不如其他走法，遊戲停止。'};
     G.msg=msgs[blunder.kind];
     G.blunder={playedCell:c, after:G.s, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state};
-  }
-  if(!G.over && rem!==null){
-    G.anim={cell:rem,piece:p};
-    render();
-    setTimeout(()=>{ G.anim=null; render(); scheduleComputer(); },700);
-    return;
+    sfxBad();
   }
   render();
-  scheduleComputer();
+  if(!G.over) scheduleComputer(afterMs);
 }
-// 電腦思考前先等畫面繪製完成（兩個動畫影格 + 短暫停頓），使用者能先看到自己的棋子
-function scheduleComputer(){
+// 電腦思考前，先等人類棋子的動畫播完（避免搜尋阻塞動畫）
+function scheduleComputer(ms){
   if(!needsComputer()) return;
-  requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(computerTurn,250)));
+  setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(computerTurn)), ms===undefined?650:ms);
 }
 function needsComputer(){ return mode!=='two' && G && !G.over && G.s.t!==G.human; }
 function onCell(i){
@@ -598,22 +614,27 @@ function render(){
   const board=$('board'); board.innerHTML='';
   const prevB=G.prevB||Array(NC).fill(0);
   const wl=G.over && G.win ? winLine(s.b,G.win) : null;
+  const doomIdx=(!G.over && !G.anim && !G.judging && s.q[mover].length===MAXP)?s.q[mover][0]:-1;
   board.classList.toggle('has-win',!!wl);
   for(let i=0;i<NC;i++){
     const btn=document.createElement('button');
-    let p=s.b[i];
-    let cls_='cell';
-    if(G.anim && G.anim.cell===i){ p=G.anim.piece; cls_+=' vanish'; }
-    if(wl && wl.includes(i)) cls_+=' win';
-    btn.className=cls_;
-    if(p) btn.innerHTML=pieceHTML(p,prevB[i]===0);
+    let p=s.b[i], c='cell';
+    const leaving = G.anim && G.anim.cell===i;
+    if(leaving){ p=G.anim.piece; c+=' vanish'; }
+    else if(p && prevB[i]===0) c+=' drop';
+    if(wl && wl.includes(i)) c+=' win p'+G.win;
+    if(i===doomIdx) c+=' doomed';
+    if(G.blunder && !G.shakeDone && i===G.blunder.playedCell) c+=' shake';
+    btn.className=c;
+    if(p) btn.innerHTML=pieceHTML(p, prevB[i]===0 && !leaving);
     btn.disabled=!(!p && !G.over && !G.anim && !G.judging && (mode==='two' || mover===G.human));
     btn.onclick=()=>onCell(i);
     board.appendChild(btn);
   }
+  if(G.blunder) G.shakeDone=true;
+  if(wl) drawWinLine(board,wl,G.win);
   let txt;
   if(G.over) txt=G.msg;
-  else if(G.anim) txt=`${G.anim.piece===1?'X':'O'} 最早的棋子消失了`;
   else if(mode==='two') txt=`輪到 ${mover===1?'X':'O'}（${mover===1?'先手':'後手'}）`;
   else txt=`輪到${mover===G.human?'你':'電腦'}（${mover===1?'X':'O'}）`;
   if(G.judging) txt='';
@@ -627,6 +648,57 @@ function render(){
   $('pickX').classList.toggle('on',G.human===1);
   $('pickO').classList.toggle('on',G.human===2);
 }
+
+// 獲勝連線：從第一顆畫到第四顆（第一次出現時播放畫線動畫）
+function drawWinLine(board,wl,winner){
+  const cells=[...board.children];
+  const a=cells[wl[0]], b=cells[wl[3]];
+  if(!a||!b) return;
+  const x1=a.offsetLeft+a.offsetWidth/2, y1=a.offsetTop+a.offsetHeight/2;
+  const x2=b.offsetLeft+b.offsetWidth/2, y2=b.offsetTop+b.offsetHeight/2;
+  const len=Math.hypot(x2-x1,y2-y1);
+  const NS='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(NS,'svg');
+  svg.setAttribute('class','winline');
+  svg.setAttribute('viewBox',`0 0 ${board.clientWidth} ${board.clientHeight}`);
+  const ln=document.createElementNS(NS,'line');
+  ln.setAttribute('x1',x1); ln.setAttribute('y1',y1);
+  ln.setAttribute('x2',x2); ln.setAttribute('y2',y2);
+  ln.style.stroke = winner===1 ? 'var(--x)' : 'var(--o)';
+  ln.style.strokeDasharray=len;
+  const animate=!G.lineAnimated;
+  ln.style.strokeDashoffset = animate ? len : 0;
+  svg.appendChild(ln);
+  board.appendChild(svg);
+  if(animate){
+    G.lineAnimated=true;
+    requestAnimationFrame(()=>{ ln.style.strokeDashoffset='0'; });
+  }
+}
+
+// ---------- 音效（Web Audio 合成，不需要音檔）與震動 ----------
+let AC=null, soundOn=true;
+function audioCtx(){
+  if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } }
+  if(AC && AC.state==='suspended') AC.resume();
+  return AC;
+}
+function tone(freq,dur,type,vol,when){
+  const ac=audioCtx(); if(!ac||!soundOn) return;
+  const t0=ac.currentTime+when;
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.type=type; o.frequency.setValueAtTime(freq,t0);
+  g.gain.setValueAtTime(0.0001,t0);
+  g.gain.exponentialRampToValueAtTime(vol,t0+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(t0); o.stop(t0+dur+0.02);
+}
+function buzz(p){ if(soundOn && typeof navigator!=='undefined' && navigator.vibrate) navigator.vibrate(p); }
+function sfxPlace(){ tone(880,0.12,'triangle',0.25,0); tone(1320,0.08,'sine',0.12,0.02); buzz(15); }
+function sfxBad(){ tone(140,0.22,'sawtooth',0.16,0); buzz([40,60,40]); }
+function sfxWin(){ [523,659,784].forEach((f,i)=>tone(f,0.18,'triangle',0.22,i*0.12)); buzz([30,40,30,40,60]); }
+
 function renderModes(){
   $('mTut').classList.toggle('on',mode==='tut');
   $('mFix').classList.toggle('on',mode==='fix');
@@ -639,7 +711,7 @@ function renderModes(){
   document.querySelectorAll('[data-lv]').forEach(b=>b.classList.toggle('on',Number(b.dataset.lv)===level));
 }
 function newGame(h){
-  G={s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null};
+  G={s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false,lineAnimated:false};
   render();
   if(S && G.s.t!==G.human) scheduleComputer();
 }
@@ -794,6 +866,7 @@ $('mNet').onclick=()=>setMode('net');
 $('pickX').onclick=()=>{ if(S) newGame(1); };
 $('pickO').onclick=()=>{ if(S) newGame(2); };
 $('newBtn').onclick=()=>{ if(S) newGame(G?G.human:1); };
+$('soundBtn').onclick=()=>{ soundOn=!soundOn; $('soundBtn').textContent='音效：'+(soundOn?'開':'關'); };
 $('tutPrev').onclick=()=>{ if(tutStep>0){ tutStep--; renderTut(); } };
 $('tutNext').onclick=()=>{ if(tutStep===TUT_TEXT.length-1){ setMode(lastPlay); return; } tutStep++; renderTut(); };
 $('createBtn').onclick=()=>{ let c=''; for(let i=0;i<4;i++) c+=ROOM_CHARS[Math.floor(Math.random()*ROOM_CHARS.length)]; netEnter(c); };
