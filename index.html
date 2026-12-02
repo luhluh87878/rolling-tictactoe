@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" translate="no" class="notranslate">
 <head>
 <meta charset="utf-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>輪轉圈圈叉叉</title>
 <style>
@@ -497,11 +498,11 @@ document.querySelectorAll('[data-lv]').forEach(b=>{ b.onclick=()=>{ level=Number
 // ===== 連線對戰（Firebase Realtime Database，匿名身分，免登入）=====
 // 請把下面的設定換成你自己的 Firebase 專案設定（見說明）
 const FIREBASE_CONFIG={
-  apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4",
-  authDomain:"rolling-tictactoe.firebaseapp.com",
-  databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app/",
-  projectId:"rolling-tictactoe",
-  appId:"1:947551071754:web:5ac8eb77f63589b187f9f3"
+  apiKey:"YOUR_API_KEY",
+  authDomain:"YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL:"https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+  projectId:"YOUR_PROJECT_ID",
+  appId:"YOUR_APP_ID"
 };
 const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
 let FB=null, NET=null;
