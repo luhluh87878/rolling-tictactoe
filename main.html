@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>輪轉圈圈叉叉</title>
+<style>
+:root{--bg:#f8fafc;--fg:#0f172a;--cell:#ffffff;--line:#cbd5e1;--x:#2563eb;--o:#ea580c;--muted:#64748b;--warn:#dc2626}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f172a;--fg:#e2e8f0;--cell:#1e293b;--line:#334155;--muted:#94a3b8;--x:#60a5fa;--o:#fb923c;--warn:#f87171}}
+:root[data-theme="dark"]{--bg:#0f172a;--fg:#e2e8f0;--cell:#1e293b;--line:#334155;--muted:#94a3b8;--x:#60a5fa;--o:#fb923c;--warn:#f87171}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+body{padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px)}
+main{max-width:380px;margin:0 auto;padding:10px 0 16px}
+.modes{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:12px;position:sticky;top:0;background:var(--bg);z-index:2}
+.modes button{flex:1;font-family:inherit;font-size:.8rem;padding:10px 2px;border:0;background:var(--cell);color:var(--fg);cursor:pointer}
+.modes button+button{border-left:1px solid var(--line)}
+.modes button.on{background:var(--fg);color:var(--bg);font-weight:600}
+h1{font-size:1.2rem;margin:6px 0 10px;text-align:center}
+h2{font-size:1.05rem;margin:4px 0 10px;text-align:center}
+#status{text-align:center;min-height:2.6em;font-size:.95rem;margin-bottom:10px;line-height:1.6}
+#feedback{font-size:.9rem;line-height:1.7;margin:0 0 8px;padding:0 4px;white-space:pre-line}
+#feedback.warn{color:var(--warn)}
+#board{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%;aspect-ratio:1}
+.cell{position:relative;background:var(--cell);border:2px solid var(--line);border-radius:12px;font-size:2.6rem;font-weight:700;color:var(--fg);cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;font-family:inherit}
+.cell:disabled{cursor:default}
+.cell.X{color:var(--x)}
+.cell.O{color:var(--o)}
+.cell.vanish{animation:vanish .7s ease-out forwards}
+@keyframes vanish{0%{opacity:1;transform:scale(1)}60%{opacity:.4;transform:scale(.85)}100%{opacity:0;transform:scale(.5)}}
+#blunder{margin-top:14px;text-align:center}
+#blunder .bh{font-size:.92rem;line-height:1.6;margin-bottom:10px;color:var(--warn);white-space:pre-line}
+.brow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.mini{width:150px}
+.mt{font-size:.82rem;color:var(--muted);margin-bottom:6px}
+.mg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.mc{aspect-ratio:1;background:var(--cell);border:1.5px solid var(--line);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;font-weight:700;color:var(--fg)}
+.mc.X{color:var(--x)}
+.mc.O{color:var(--o)}
+.mc.ml{box-shadow:inset 0 0 0 2px var(--fg)}
+.row{display:flex;gap:8px;justify-content:center;margin:12px 0;flex-wrap:wrap}
+button.btn{font-family:inherit;font-size:.92rem;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--cell);color:var(--fg);cursor:pointer}
+button.btn:disabled{opacity:.4;cursor:default}
+button.btn.on{background:var(--fg);color:var(--bg)}
+#netBoard{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%;aspect-ratio:1}
+#netMsg{font-size:.88rem;color:var(--warn);text-align:center;min-height:1.5em;margin-top:8px;white-space:pre-line}
+#netInfo{text-align:center;font-size:.9rem;color:var(--muted);margin-bottom:6px}
+#netStatus{text-align:center;font-size:.95rem;margin-bottom:10px;min-height:1.5em}
+input.code{font-family:inherit;font-size:1.1rem;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--cell);color:var(--fg);width:160px;text-align:center;letter-spacing:.15em}
+#tutText{font-size:.95rem;line-height:1.75;white-space:pre-line;min-height:6em;margin-bottom:12px}
+#tutBoard{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:240px;max-width:100%;margin:0 auto;aspect-ratio:1}
+.tcell{background:var(--cell);border:2px solid var(--line);border-radius:12px;font-size:2.2rem;font-weight:700;color:var(--fg);display:flex;align-items:center;justify-content:center}
+.tcell.X{color:var(--x)}
+.tcell.O{color:var(--o)}
+.tcell.tlast{box-shadow:inset 0 0 0 2px var(--fg)}
+</style>
+</head>
+<body>
+<main>
+<div class="modes">
+  <button id="mTut">新手教學</button>
+  <button id="mFix">糾正模式</button>
+  <button id="mFree">自由模式</button>
+  <button id="mTwo">雙人對戰</button>
+  <button id="mNet">連線對戰</button>
+</div>
+
+<div id="game">
+  <h1>輪轉圈圈叉叉</h1>
+  <div id="status">計算完美解答中…</div>
+  <div id="board"></div>
+  <div id="feedback"></div>
+  <div id="blunder"></div>
+  <div class="row">
+    <button class="btn" id="pickX">我執 X（先手）</button>
+    <button class="btn" id="pickO">我執 O（後手）</button>
+    <button class="btn" id="newBtn">新局</button>
+  </div>
+  <div class="row" id="levels">
+    <span style="font-size:.85rem;color:var(--muted);align-self:center">電腦強度：</span>
+    <button class="btn" data-lv="1">入門</button>
+    <button class="btn" data-lv="2">初階</button>
+    <button class="btn" data-lv="3">進階</button>
+    <button class="btn" data-lv="4">大師</button>
+  </div>
+</div>
+
+<div id="net" hidden>
+  <h1>連線對戰</h1>
+  <div id="netJoin">
+    <div class="row">
+      <input id="netCode" class="code" maxlength="8" placeholder="房間碼">
+      <button class="btn" id="joinBtn">加入房間</button>
+    </div>
+    <div class="row"><button class="btn" id="createBtn">建立新房間</button></div>
+  </div>
+  <div id="netRoom" hidden>
+    <div id="netInfo"></div>
+    <div id="netStatus"></div>
+    <div id="netBoard"></div>
+    <div class="row">
+      <button class="btn" id="seatX">我執 X</button>
+      <button class="btn" id="seatO">我執 O</button>
+      <button class="btn" id="netNew">新局</button>
+      <button class="btn" id="leaveBtn">離開房間</button>
+    </div>
+  </div>
+  <div id="netMsg"></div>
+</div>
+
+<div id="tut" hidden>
+  <h1>新手教學</h1>
+  <div id="tutText"></div>
+  <div id="tutBoard"></div>
+  <div class="row">
+    <button class="btn" id="tutPrev">上一步</button>
+    <button class="btn" id="tutNext">下一步</button>
+  </div>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
+<script>
+const LINES=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const PREF=[4,0,2,6,8,1,3,5,7];
+const NAMES=['左上','中上','右上','左中','中央','右中','左下','中下','右下'];
+const $=id=>document.getElementById(id);
+
+let S=null, G=null, mode='fix', lastPlay='fix', level=3;
+
+// 新手教學的示範棋步：X 左上、O 中央、X 右上、O 中上、X 左下、O 右下、X 中下
+const TUT_MOVES=[0,4,2,1,6,8,7];
+const TUT_TEXT=[
+  "歡迎來到輪轉圈圈叉叉！\n目標是讓自己的三顆棋子連成一條直線（橫、直、斜）。X 先手，雙方輪流下在空格。",
+  "X 下在左上角。",
+  "O 下在中央。",
+  "X 下在右上角。左上和右上在同一橫列，中間只差中上，這叫做「威脅」。X 下一手若下在中上，就會連成三。",
+  "O 下在中上，擋住 X 的威脅。",
+  "X 下在左下角。現在 X 場上有 3 顆：左上、右上、左下。\n每人場上最多 3 顆，第 4 顆落下時，最早放的那顆會立刻消失。",
+  "O 下在右下角。O 的中上和中央在同一直行，只差中下，O 形成威脅。O 場上有 3 顆：中上、中央、右下。",
+  "X 的第 4 顆要落下，最早放的左上角會先消失，然後 X 下在中下，擋住 O 的威脅。左上角已消失，剩下的右上、左下、中下沒有連成線，所以沒有獲勝。",
+  "重點整理：\n① 每人場上最多 3 顆。\n② 第 4 顆落下時，最早的一顆立刻消失，之後才判斷連線。\n③ 消失的棋子不算連線。\n④ 同一局面重複出現也不算和棋，除非有人獲勝，遊戲不會停止。\n\n點上方「糾正模式」或「自由模式」開始對戰吧！"
+];
+let tutStep=0, tutStates=null;
+
+function hasLine(b,p){return LINES.some(l=>l.every(i=>b[i]===p));}
+function key(s){return s.b.join('')+'|'+s.q.X.join(',')+'|'+s.q.O.join(',')+'|'+s.t;}
+
+// 落子：先放上，若是第 4 顆則移除最舊的，再判斷連線
+function applyMove(s,c){
+  const p=s.t, b=s.b.slice(), q={X:s.q.X.slice(),O:s.q.O.slice()};
+  b[c]=p; q[p].push(c);
+  if(q[p].length===4) b[q[p].shift()]='.';
+  const win=hasLine(b,p)?p:null;
+  return {win, state:{b,q,t:p==='X'?'O':'X'}};
+}
+
+// 窮舉所有局面並倒推，得出理論值（1=X 必勝，-1=O 必勝，缺項=和局）
+function solve(){
+  const start={b:Array(9).fill('.'),q:{X:[],O:[]},t:'X'};
+  const nodes=new Map();
+  const stack=[start];
+  nodes.set(key(start),{s:start,moves:null});
+  while(stack.length){
+    const s=stack.pop(), moves=[];
+    for(let c=0;c<9;c++){
+      if(s.b[c]!=='.') continue;
+      const r=applyMove(s,c);
+      if(r.win){ moves.push({c,win:r.win}); }
+      else{
+        const nk=key(r.state);
+        moves.push({c,next:nk});
+        if(!nodes.has(nk)){ nodes.set(nk,{s:r.state,moves:null}); stack.push(r.state); }
+      }
+    }
+    nodes.get(key(s)).moves=moves;
+  }
+  const val=new Map();
+  let changed=true;
+  while(changed){
+    changed=false;
+    for(const [k,node] of nodes){
+      if(val.has(k)) continue;
+      const want=node.s.t==='X'?1:-1;
+      const vals=node.moves.map(m=>m.win?(m.win==='X'?1:-1):val.get(m.next));
+      if(vals.includes(want)){ val.set(k,want); changed=true; }
+      else if(vals.length && vals.every(v=>v===-want)){ val.set(k,-want); changed=true; }
+    }
+  }
+  const dist=distances(nodes,val);
+  return {val,start,dist};
+}
+
+// 每個局面到遊戲結束的手數（勝方求最快，敗方求最慢）
+function distances(nodes,val){
+  const dist=new Map();
+  for(let L=1;L<=200;L++){
+    let added=0;
+    for(const [k,node] of nodes){
+      if(dist.has(k)) continue;
+      const v=val.get(k);
+      if(!v) continue;
+      const winnerSide=v===1?'X':'O';
+      if(node.s.t===winnerSide){
+        let ok=false;
+        for(const m of node.moves){
+          if(m.win){ if(L===1){ ok=true; break; } }
+          else if(val.get(m.next)===v && dist.get(m.next)===L-1){ ok=true; break; }
+        }
+        if(ok){ dist.set(k,L); added++; }
+      }else{
+        let all=true, mx=0;
+        for(const m of node.moves){
+          if(m.win){ mx=Math.max(mx,1); }
+          else{
+            const d=dist.get(m.next);
+            if(d===undefined){ all=false; break; }
+            mx=Math.max(mx,1+d);
+          }
+        }
+        if(all && mx===L){ dist.set(k,L); added++; }
+      }
+    }
+    if(!added) break;
+  }
+  return dist;
+}
+
+// 行棋方每個空格的分數（1=必勝，0=和局，-1=會輸）與到結束的手數
+function scoreMoves(s){
+  const sign=s.t==='X'?1:-1, out=[];
+  for(const c of PREF){
+    if(s.b[c]!=='.') continue;
+    const r=applyMove(s,c);
+    const score=r.win?1:(S.val.get(key(r.state))||0)*sign;
+    const pl=r.win?1:1+(S.dist.get(key(r.state))||0);
+    out.push({c,score,pl});
+  }
+  return out;
+}
+
+// 行棋方落在 c 後，對方是否能下一手直接連線
+function allowsImmediateWin(s,c){
+  const r=applyMove(s,c);
+  if(r.win) return false;
+  const opp=r.state.t;
+  for(let d=0;d<9;d++){
+    if(r.state.b[d]!=='.') continue;
+    if(applyMove(r.state,d).win===opp) return true;
+  }
+  return false;
+}
+
+// 電腦強度：
+// 1 入門：隨機下子
+// 2 初階：能贏就贏、會擋就擋，其餘避開讓對方立即連線的棋
+// 3 進階：完美解答為基礎，約半數時候走最佳走法
+// 4 大師：完美解答為基礎，約八成時候走最佳走法
+function chooseMove(s,lvl){
+  const legal=[...Array(9).keys()].filter(i=>s.b[i]==='.');
+  const rnd=a=>a[Math.floor(Math.random()*a.length)];
+  if(lvl===1) return rnd(legal);
+  const wins=legal.filter(c=>applyMove(s,c).win===s.t);
+  if(wins.length) return rnd(wins);
+  const opp=s.t==='X'?'O':'X';
+  const oppS={b:s.b,q:s.q,t:opp};
+  const blocks=legal.filter(c=>applyMove(oppS,c).win===opp);
+  if(lvl===2){
+    if(blocks.length) return rnd(blocks);
+    const safe=legal.filter(c=>!allowsImmediateWin(s,c));
+    return rnd(safe.length?safe:legal);
+  }
+  const sc=scoreMoves(s);
+  const safe=sc.filter(x=>!allowsImmediateWin(s,x.c));
+  const groups=[
+    safe.filter(x=>x.score===1),
+    safe.filter(x=>x.score>=0),
+    sc.filter(x=>x.score>=0),
+    safe,
+    sc
+  ];
+  const pOpt=lvl===4?0.8:0.5;
+  let pool;
+  if(groups[0].length && Math.random()<pOpt) pool=groups[0];
+  else pool=groups.slice(1).find(g=>g.length) || sc;
+  return rnd(pool).c;
+}
+
+function computerTurn(){
+  if(!S || !G || G.over || G.anim || G.s.t===G.human || mode==='two') return;
+  doMove(chooseMove(G.s,level),false);
+}
+
+function doMove(c,byHuman){
+  const before=G.s, p=before.t;
+  const rem=before.q[p].length===3?before.q[p][0]:null;
+
+  G.feedback=null;
+  let blunder=null;
+  if(byHuman && mode==='fix'){
+    const sc=scoreMoves(before);
+    const chosen=sc.find(x=>x.c===c);
+    const best=Math.max(...sc.map(x=>x.score));
+    if(chosen && chosen.score<best && best>=0){
+      const good=sc.filter(x=>x.score===best);
+      blunder={kind:'drop', correct:good[0].c, correctScore:best, alts:good.map(x=>x.c), playedCell:c, toScore:chosen.score};
+    }else if(chosen && best===-1 && chosen.score===-1){
+      const losing=sc.filter(x=>x.score===-1);
+      const maxPl=Math.max(...losing.map(x=>x.pl));
+      if(chosen.pl<maxPl){
+        const good=losing.filter(x=>x.pl===maxPl);
+        blunder={kind:'faster', correct:good[0].c, correctScore:-1, alts:good.map(x=>x.c), playedCell:c, toScore:-1, plChosen:chosen.pl, plBest:maxPl};
+      }
+    }
+  }
+
+  const r=applyMove(before,c);
+  G.s=r.state; G.lastCell=c;
+  if(r.win){
+    G.over=true;
+    G.msg=mode==='two'?`${r.win} 獲勝！`:(r.win===G.human?'你獲勝！':'電腦獲勝。');
+  }else if(blunder){
+    G.over=true;
+    G.msg=blunder.kind==='faster'?'這一步讓你更快落敗，遊戲停止。':blunder.toScore===-1?'你下錯了，局面已必輸，遊戲停止。':'你原本必勝，此步之後變成和局，遊戲停止。';
+    G.blunder={
+      playedCell:c,
+      after:r.state,
+      correct:blunder.correct,
+      correctScore:blunder.correctScore,
+      alts:blunder.alts,
+      toScore:blunder.toScore,
+      kind:blunder.kind,
+      plChosen:blunder.plChosen,
+      plBest:blunder.plBest,
+      correctState:applyMove(before,blunder.correct).state
+    };
+  }
+
+  // 第 4 顆落下時，最早的棋子先消失（先顯示消失動畫）
+  if(!G.over && rem!==null){
+    G.anim={cell:rem,piece:p};
+    render();
+    setTimeout(()=>{
+      G.anim=null;
+      render();
+      if(needsComputer()) setTimeout(computerTurn,300);
+    },700);
+    return;
+  }
+  render();
+  if(needsComputer()) setTimeout(computerTurn,450);
+}
+
+function needsComputer(){ return mode!=='two' && G && !G.over && G.s.t!==G.human; }
+
+function onCell(i){
+  if(!S || !G || G.over || G.anim || G.s.b[i]!=='.') return;
+  if(mode!=='two' && G.s.t!==G.human) return;
+  doMove(i,true);
+}
+
+function mini(state,lastCell,title){
+  const wrap=document.createElement('div'); wrap.className='mini';
+  const t=document.createElement('div'); t.className='mt'; t.textContent=title;
+  wrap.appendChild(t);
+  const g=document.createElement('div'); g.className='mg';
+  for(let i=0;i<9;i++){
+    const p=state.b[i];
+    const d=document.createElement('div');
+    d.className='mc'+(p!=='.'?' '+p:'')+(i===lastCell?' ml':'');
+    d.textContent=p!=='.'?p:'';
+    g.appendChild(d);
+  }
+  wrap.appendChild(g);
+  return wrap;
+}
+
+function renderBlunder(){
+  const bp=$('blunder');
+  bp.innerHTML='';
+  if(!G || !G.blunder) return;
+  const b=G.blunder;
+  const h=document.createElement('div'); h.className='bh';
+  const label=b.correctScore===1?'必勝':'和局';
+  const others=b.alts.filter(x=>x!==b.correct).map(x=>NAMES[x]);
+  const res=b.toScore===-1?'已必輸':'只剩和局';
+  let txt=b.kind==='faster'
+    ?`你已處於必輸局面，但在${NAMES[b.playedCell]}下的這一步讓你更快落敗（${b.plChosen} 手內結束）。\n應改下：${NAMES[b.correct]}，可撐到 ${b.plBest} 手。`
+    :`你在${NAMES[b.playedCell]}下錯，這一步之後${res}。\n應改下：${NAMES[b.correct]}（${label}）`;
+  if(others.length) txt+=`\n其他可行走法：${others.join('、')}`;
+  h.textContent=txt;
+  bp.appendChild(h);
+  const row=document.createElement('div'); row.className='brow';
+  row.appendChild(mini(b.after,b.playedCell,'你下的這一步（失誤）'));
+  row.appendChild(mini(b.correctState,b.correct,'應下的這一步'));
+  bp.appendChild(row);
+}
+
+function render(){
+  const s=G.s, mover=s.t;
+  const board=$('board');
+  board.innerHTML='';
+  for(let i=0;i<9;i++){
+    const btn=document.createElement('button');
+    let p=s.b[i];
+    let cls='cell';
+    if(G.anim && G.anim.cell===i){ p=G.anim.piece; cls+=' vanish'; }
+    if(p!=='.') cls+=' '+p;
+    btn.className=cls;
+    if(p!=='.') btn.appendChild(document.createTextNode(p));
+    btn.disabled=!(p==='.' && !G.over && !G.anim && (mode==='two' || mover===G.human));
+    btn.onclick=()=>onCell(i);
+    board.appendChild(btn);
+  }
+
+  let txt;
+  if(G.over) txt=G.msg;
+  else if(G.anim) txt=`${G.anim.piece} 最早的棋子消失了`;
+  else if(mode==='two') txt=`輪到 ${mover}（${mover==='X'?'先手':'後手'}）`;
+  else txt=`輪到${mover===G.human?'你':'電腦'}（${mover}）`;
+  $('status').textContent=txt;
+
+  const fb=$('feedback');
+  if(G.feedback){ fb.textContent=G.feedback.text; fb.className=G.feedback.type; }
+  else{ fb.textContent=''; fb.className=''; }
+
+  renderBlunder();
+
+  $('pickX').classList.toggle('on',G.human==='X');
+  $('pickO').classList.toggle('on',G.human==='O');
+}
+
+function renderModes(){
+  $('mTwo').classList.toggle('on',mode==='two');
+  $('mNet').classList.toggle('on',mode==='net');
+  $('pickX').hidden=mode==='two';
+  $('pickO').hidden=mode==='two';
+  $('levels').hidden=mode==='two'||mode==='tut';
+  document.querySelectorAll('[data-lv]').forEach(b=>b.classList.toggle('on',Number(b.dataset.lv)===level));
+  $('mTut').classList.toggle('on',mode==='tut');
+  $('mFix').classList.toggle('on',mode==='fix');
+  $('mFree').classList.toggle('on',mode==='free');
+}
+
+function newGame(h){
+  G={s:{b:Array(9).fill('.'),q:{X:[],O:[]},t:'X'},human:h,over:false,msg:'',lastCell:-1,feedback:null,blunder:null,anim:null};
+  render();
+  if(S && G.s.t!==G.human) setTimeout(computerTurn,450);
+}
+
+// 新手教學
+function buildTut(){
+  tutStates=[{b:Array(9).fill('.'),q:{X:[],O:[]},t:'X'}];
+  for(const c of TUT_MOVES){
+    tutStates.push(applyMove(tutStates[tutStates.length-1],c).state);
+  }
+}
+function renderTut(){
+  const st=tutStep;
+  const state=tutStates[Math.min(st,tutStates.length-1)];
+  $('tutText').textContent=TUT_TEXT[st];
+  const box=$('tutBoard');
+  box.innerHTML='';
+  for(let i=0;i<9;i++){
+    const d=document.createElement('div');
+    const p=state.b[i];
+    let cls='tcell';
+    if(p!=='.') cls+=' '+p;
+    if(st>=1 && st<=7 && TUT_MOVES[st-1]===i) cls+=' tlast';
+    d.className=cls;
+    d.textContent=p!=='.'?p:'';
+    box.appendChild(d);
+  }
+  $('tutPrev').disabled=st===0;
+  $('tutNext').textContent=st===TUT_TEXT.length-1?'完成':'下一步';
+}
+
+// 切換模式：隨時可切換，對戰局面會保留
+function setMode(m){
+  mode=m;
+  if(m!=='tut') lastPlay=m;
+  $('tut').hidden=m!=='tut';
+  $('game').hidden=m==='tut'||m==='net';
+  $('net').hidden=m!=='net';
+  if(m==='tut'){ tutStep=0; renderTut(); }
+  else if(m==='net'){ netRender(); }
+  else if(G){
+    render();
+    if(S && needsComputer()) setTimeout(computerTurn,450);
+  }
+  renderModes();
+}
+
+document.querySelectorAll('[data-lv]').forEach(b=>{ b.onclick=()=>{ level=Number(b.dataset.lv); renderModes(); }; });
+// ===== 連線對戰（Firebase Realtime Database，匿名身分，免登入）=====
+// 請把下面的設定換成你自己的 Firebase 專案設定（見說明）
+const FIREBASE_CONFIG={
+  apiKey:"YOUR_API_KEY",
+  authDomain:"YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL:"https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+  projectId:"YOUR_PROJECT_ID",
+  appId:"YOUR_APP_ID"
+};
+const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
+let FB=null, NET=null;
+
+function netMsg(t){ $('netMsg').textContent=t; }
+
+function netReplay(h){
+  let s={b:Array(9).fill('.'),q:{X:[],O:[]},t:'X'};
+  for(const c of h){
+    const r=applyMove(s,c);
+    s=r.state;
+    if(r.win) return {s,win:r.win};
+  }
+  return {s,win:null};
+}
+
+function hArr(str){ return (str||'').split('').map(Number); }
+
+// 匿名登入：玩家不需要任何帳號或登入畫面
+async function fbInit(){
+  if(FB) return FB;
+  if(FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) throw new Error('尚未設定 Firebase 專案');
+  if(typeof firebase==='undefined') throw new Error('無法載入 Firebase');
+  if(!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+  const cred=await firebase.auth().signInAnonymously();
+  FB={db:firebase.database(), uid:cred.user.uid};
+  return FB;
+}
+
+// 房間資料：rooms/{代碼} = { h: "棋步字串", ep: 局數, seats: { X: uid, O: uid } }
+async function netEnter(code){
+  if(NET){ netMsg('已在房間中，請先離開。'); return; }
+  netMsg('連線中…');
+  let f;
+  try{ f=await fbInit(); }
+  catch(e){ netMsg('無法連線：'+e.message); return; }
+  const ref=f.db.ref('rooms/'+code);
+  NET={code,ref,uid:f.uid,seat:null,h:'',ep:0,seats:{},onVal:null};
+  NET.onVal=ref.on('value',snap=>{
+    if(!NET || NET.ref!==ref) return;
+    const d=snap.val()||{};
+    NET.h=typeof d.h==='string'?d.h:'';
+    NET.ep=d.ep||0;
+    NET.seats=d.seats||{};
+    if(NET.seat && NET.seats[NET.seat]!==NET.uid){
+      NET.seat=null;
+      netMsg('你的座位已被釋放，請重新選擇');
+    }
+    netRender();
+  },err=>netMsg('連線失敗：'+err.message));
+  netMsg('');
+  netRender();
+}
+
+async function releaseSeat(sd){
+  const ref=NET.ref.child('seats/'+sd);
+  ref.onDisconnect().cancel();
+  await ref.transaction(cur=>cur===NET.uid?null:undefined);
+}
+
+async function netSeat(sd){
+  if(!NET) return;
+  const ref=NET.ref.child('seats/'+sd);
+  const uid=NET.uid;
+  const res=await ref.transaction(cur=>(cur===null || cur===uid)?uid:undefined);
+  if(!NET) return;
+  if(!res.committed){ netMsg(sd+' 已有人執子'); return; }
+  ref.onDisconnect().remove();
+  if(NET.seat && NET.seat!==sd) await releaseSeat(NET.seat);
+  if(!NET) return;
+  NET.seat=sd;
+  netMsg('');
+  netRender();
+}
+
+// 落子用交易（transaction）驗證：輪到自己、格子為空、遊戲未結束，才寫入
+async function netCell(i){
+  if(!NET || !NET.seat) return;
+  const me=NET.seat;
+  const res=await NET.ref.child('h').transaction(cur=>{
+    const h=typeof cur==='string'?cur:'';
+    const r=netReplay(hArr(h));
+    if(r.win || r.s.t!==me || r.s.b[i]!=='.') return undefined;
+    return h+String(i);
+  });
+  if(!res.committed) netMsg('這一步無法下（不是你的回合，或格子已有棋）');
+  else netMsg('');
+}
+
+async function netLeave(){
+  if(!NET) return;
+  const n=NET;
+  NET=null;
+  n.ref.off('value', n.onVal);
+  if(n.seat){
+    const ref=n.ref.child('seats/'+n.seat);
+    ref.onDisconnect().cancel();
+    await ref.transaction(cur=>cur===n.uid?null:undefined);
+  }
+  netRender();
+}
+
+function netRender(){
+  $('netJoin').hidden=!!NET;
+  $('netRoom').hidden=!NET;
+  if(!NET) return;
+  const r=netReplay(hArr(NET.h)), s=r.s, over=!!r.win;
+  const taken=sd=>!!NET.seats[sd] && NET.seats[sd]!==NET.uid;
+  $('netInfo').textContent=`房間碼：${NET.code}`;
+  $('seatX').disabled=taken('X') && NET.seat!=='X';
+  $('seatO').disabled=taken('O') && NET.seat!=='O';
+  $('seatX').classList.toggle('on',NET.seat==='X');
+  $('seatO').classList.toggle('on',NET.seat==='O');
+  let st;
+  if(over) st=`${r.win} 獲勝！`;
+  else if(!NET.seat) st='請選擇執 X 或 O 開始下棋（目前為觀戰）';
+  else st=s.t===NET.seat?'輪到你':`輪到 ${s.t}（對方）`;
+  $('netStatus').textContent=st;
+  const bd=$('netBoard');
+  bd.innerHTML='';
+  for(let i=0;i<9;i++){
+    const b=document.createElement('button');
+    const p=s.b[i];
+    b.className='cell'+(p!=='.'?' '+p:'');
+    if(p!=='.') b.textContent=p;
+    b.disabled=!(p==='.' && !over && NET.seat===s.t);
+    b.onclick=()=>netCell(i);
+    bd.appendChild(b);
+  }
+}
+
+$('mNet').onclick=()=>setMode('net');
+$('createBtn').onclick=()=>{
+  let c='';
+  for(let i=0;i<4;i++) c+=ROOM_CHARS[Math.floor(Math.random()*ROOM_CHARS.length)];
+  netEnter(c);
+};
+$('joinBtn').onclick=()=>{
+  const c=$('netCode').value.trim().toLowerCase();
+  if(!/^[a-z0-9]{2,8}$/.test(c)){ netMsg('請輸入 2～8 位英數字房間碼'); return; }
+  netEnter(c);
+};
+$('seatX').onclick=()=>netSeat('X');
+$('seatO').onclick=()=>netSeat('O');
+$('netNew').onclick=()=>{ if(NET) NET.ref.update({h:'', ep:(NET.ep||0)+1}); };
+$('leaveBtn').onclick=()=>{ netLeave(); netMsg(''); };
+
+$('mTut').onclick=()=>setMode('tut');
+$('mFix').onclick=()=>setMode('fix');
+$('mFree').onclick=()=>setMode('free');
+$('mTwo').onclick=()=>setMode('two');
+$('pickX').onclick=()=>{ if(S) newGame('X'); };
+$('pickO').onclick=()=>{ if(S) newGame('O'); };
+$('newBtn').onclick=()=>{ if(S) newGame(G?G.human:'X'); };
+$('tutPrev').onclick=()=>{ if(tutStep>0){ tutStep--; renderTut(); } };
+$('tutNext').onclick=()=>{
+  if(tutStep===TUT_TEXT.length-1){ setMode(lastPlay); return; }
+  tutStep++; renderTut();
+};
+
+buildTut();
+newGame('X');
+$('tut').hidden=true;
+renderModes();
+$('status').textContent='計算完美解答中，請稍候…';
+setTimeout(()=>{
+  try{
+    S=solve();
+    render();
+  }catch(e){
+    $('status').textContent='載入失敗：'+(e && e.message ? e.message : e);
+  }
+},50);
+</script>
+</body>
+</html>
