@@ -487,7 +487,7 @@ function allowsImmediateWin(s,c){
   return false;
 }
 function computerTurn(){
-  if(!S || !G || G.over || G.anim || G.s.t===G.human || mode==='two') return;
+  if(!S || !G || G.over || G.anim || G.judging || G.s.t===G.human || mode==='two') return;
   doMove(chooseMove(G.s,level),false);
 }
 
@@ -515,13 +515,22 @@ function doMove(c,byHuman){
   const before=G.s, p=before.t;
   const rem=before.q[p].length===MAXP?before.q[p][0]:null;
   G.feedback=null;
-  let blunder=null;
-  if(byHuman && mode==='fix'){
-    const j=judge(before,c);
-    if(j) blunder={kind:j.kind, playedCell:c, correct:j.suggest};
-  }
   const r=applyMove(before,c);
   G.s=r.state; G.lastCell=c;
+  // 人類落子：先讓棋子出現，再做糾正判斷（判斷不阻塞畫面）
+  if(byHuman && mode==='fix' && !r.win){
+    G.judging=true;
+    render();
+    setTimeout(()=>{
+      G.judging=false;
+      const j=judge(before,c);
+      finishMove(before,c,p,rem,r,j?{kind:j.kind,playedCell:c,correct:j.suggest}:null);
+    },40);
+    return;
+  }
+  finishMove(before,c,p,rem,r,null);
+}
+function finishMove(before,c,p,rem,r,blunder){
   if(r.win){
     G.over=true; G.win=r.win;
     G.msg=mode==='two'?`${r.win===1?'X':'O'} 獲勝！`:(r.win===G.human?'你獲勝！':'電腦獲勝。');
@@ -529,20 +538,25 @@ function doMove(c,byHuman){
     G.over=true;
     const msgs={drop:'這一步讓你的優勢消失了，遊戲停止。',lose:'這一步之後電腦可以強制獲勝，遊戲停止。',faster:'你已處於不利局面，這一步讓結束更快，遊戲停止。',slip:'這一步明顯不如其他走法，遊戲停止。'};
     G.msg=msgs[blunder.kind];
-    G.blunder={playedCell:c, after:r.state, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state};
+    G.blunder={playedCell:c, after:G.s, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state};
   }
   if(!G.over && rem!==null){
     G.anim={cell:rem,piece:p};
     render();
-    setTimeout(()=>{ G.anim=null; render(); if(needsComputer()) setTimeout(computerTurn,300); },700);
+    setTimeout(()=>{ G.anim=null; render(); scheduleComputer(); },700);
     return;
   }
   render();
-  if(needsComputer()) setTimeout(computerTurn,450);
+  scheduleComputer();
+}
+// 電腦思考前先等畫面繪製完成（兩個動畫影格 + 短暫停頓），使用者能先看到自己的棋子
+function scheduleComputer(){
+  if(!needsComputer()) return;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(computerTurn,250)));
 }
 function needsComputer(){ return mode!=='two' && G && !G.over && G.s.t!==G.human; }
 function onCell(i){
-  if(!S || !G || G.over || G.anim || G.s.b[i]) return;
+  if(!S || !G || G.over || G.anim || G.judging || G.s.b[i]) return;
   if(mode!=='two' && G.s.t!==G.human) return;
   doMove(i,true);
 }
@@ -593,7 +607,7 @@ function render(){
     if(wl && wl.includes(i)) cls_+=' win';
     btn.className=cls_;
     if(p) btn.innerHTML=pieceHTML(p,prevB[i]===0);
-    btn.disabled=!(!p && !G.over && !G.anim && (mode==='two' || mover===G.human));
+    btn.disabled=!(!p && !G.over && !G.anim && !G.judging && (mode==='two' || mover===G.human));
     btn.onclick=()=>onCell(i);
     board.appendChild(btn);
   }
@@ -602,7 +616,8 @@ function render(){
   else if(G.anim) txt=`${G.anim.piece===1?'X':'O'} 最早的棋子消失了`;
   else if(mode==='two') txt=`輪到 ${mover===1?'X':'O'}（${mover===1?'先手':'後手'}）`;
   else txt=`輪到${mover===G.human?'你':'電腦'}（${mover===1?'X':'O'}）`;
-  if(!G.over && !G.anim && mode!=='two' && mover!==G.human) txt+='\n電腦思考中…';
+  if(G.judging) txt='';
+  else if(!G.over && !G.anim && mode!=='two' && mover!==G.human) txt+='\n電腦思考中…';
   $('status').textContent=txt;
   const fb=$('feedback');
   if(G.feedback){ fb.textContent=G.feedback.text; fb.className=G.feedback.type; }
@@ -626,7 +641,7 @@ function renderModes(){
 function newGame(h){
   G={s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null};
   render();
-  if(S && G.s.t!==G.human) setTimeout(computerTurn,450);
+  if(S && G.s.t!==G.human) scheduleComputer();
 }
 
 // ---------- 新手教學 ----------
@@ -659,7 +674,7 @@ function setMode(m){
   $('net').hidden=m!=='net';
   if(m==='tut'){ tutStep=0; renderTut(); }
   else if(m==='net'){ netRender(); }
-  else if(G){ render(); if(S && needsComputer()) setTimeout(computerTurn,450); }
+  else if(G){ render(); if(S) scheduleComputer(); }
   renderModes();
 }
 
