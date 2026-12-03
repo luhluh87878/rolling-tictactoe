@@ -1,562 +1,1462 @@
 /**
- * 部件六：幾何造型系統與多風格特效渲染管線 (js/cosmetics.js)
- * 版本：v1.4.0（精準幾何邊界校準、多風格高質感造型、無越界保證）
+ * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
+ * 版本：v1.5.0（整合 PWA 一鍵安裝按鈕、全模式統一結算、電腦 AI 同步玩家造型）
  */
 
-import { CONFIG } from './config.js';
+import { CONFIG, getTaiwanDateKey } from './config.js';
+import {
+  createInitialState,
+  applyMove,
+  getDoomedCell,
+  hasImmediateThreat,
+  isLegalMove
+} from './engine.js';
+import {
+  initAccount,
+  subscribeAccount,
+  getCurrentUser,
+  getTierByScore,
+  previewMatchDelta,
+  recordDailyPuzzleClear,
+  claimAchievement,
+  popToastQueue
+} from './account.js';
+import {
+  initNetwork,
+  getServerNow,
+  joinQueue,
+  leaveQueue,
+  createCustomRoom,
+  joinCustomRoom,
+  claimCustomSeat,
+  restartCustomRoom,
+  getLiveClocks,
+  submitMove,
+  claimTimeout,
+  resign,
+  offerDraw,
+  respondDraw,
+  detachRoomListeners,
+  tryResumeRankedRoom
+} from './network.js';
+import {
+  resolveSeatAppearance,
+  resolvePieceSVG,
+  getVanishSpec,
+  applyBoardTheme,
+  renderWinLine,
+  clearWinLine,
+  renderIdentityBadge
+} from './cosmetics.js';
+import {
+  unlockAudio,
+  setAudioPack,
+  play as playSfx,
+  getAudioSettings,
+  setMuted
+} from './audio.js';
+import { initHub, mountHub, unmountHub } from './hub.js';
 
-const P = CONFIG.ECONOMY.prices;
+const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
 
-export const COSMETIC_REGISTRY = Object.freeze([
-  // -------------------- 1. 棋子形態 (piece) - 全部嚴格校準於 60x60 安全區內 --------------------
-  {
-    id: 'piece_default',
-    slot: 'piece',
-    name: '極簡線條',
-    desc: '乾淨俐落的經典高對比幾何（X / O / △）',
-    unlockType: 'free',
-    price: 0,
-    spec: {
-      strokeWidth: 5.2,
-      glow: false,
-      shapes: [
-        '<path pathLength="100" d="M15 15 L45 45"/><path pathLength="100" d="M45 15 L15 45"/>',
-        '<circle pathLength="100" cx="30" cy="30" r="16"/>',
-        '<polygon pathLength="100" points="30,12 47,44 13,44"/>'
-      ]
+let activeTab = 'play';
+let lobbyModeId = 'classic_1v1';
+let cleanView = false;
+try { cleanView = localStorage.getItem(STORAGE_CLEAN_VIEW) === '1'; } catch (_) {}
+
+let aiWorker = null;
+let workerReqSeq = 0;
+let workerSessionId = `sess_${Date.now()}`;
+const pendingWorkerReqs = new Map();
+
+let cachedDailyPuzzle = null;
+let generatingDailyPromise = null;
+
+let session = null;
+let inputLocked = false;
+let clockRafId = null;
+const lastClockStr = [];
+
+function waitAnimation(el, fallbackMs = 480) {
+  if (!el) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      el.removeEventListener('animationend', onEnd);
+      el.removeEventListener('animationcancel', onCancel);
+      resolve();
+    };
+    const onEnd = (e) => { if (e.target === el) cleanup(); };
+    const onCancel = (e) => { if (e.target === el) cleanup(); };
+    el.addEventListener('animationend', onEnd);
+    el.addEventListener('animationcancel', onCancel);
+    const timer = setTimeout(cleanup, fallbackMs);
+  });
+}
+
+function renderStarsText(stars) {
+  const s = Math.max(1, Math.min(5, Number(stars) || 1));
+  return '★'.repeat(s) + '☆'.repeat(5 - s);
+}
+
+/* ---------- 持久化 25 格 DOM 棋盤池 ---------- */
+const BoardPool = {
+  container: null,
+  winlineSvg: null,
+  cells: [],
+
+  init(containerEl, winlineSvgEl, onCellClick) {
+    this.container = containerEl;
+    this.winlineSvg = winlineSvgEl;
+    this.container.innerHTML = '';
+    this.cells = [];
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < CONFIG.APP.cellCount; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cell';
+      btn.dataset.cell = String(i);
+
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 60 60');
+      svg.setAttribute('class', 'piece-slot');
+      btn.appendChild(svg);
+
+      const badge = document.createElement('span');
+      badge.className = 'order-badge';
+      btn.appendChild(badge);
+
+      btn.addEventListener('click', () => onCellClick(i));
+      frag.appendChild(btn);
+
+      this.cells.push({ btn, svg, badge, owner: 0, pieceId: '', doomed: false, highlight: false });
     }
-  },
-  {
-    id: 'piece_origami',
-    slot: 'piece',
-    name: '立體折紙',
-    desc: '多面體折痕與分區明暗切面，呈現立體紙雕質感',
-    unlockType: 'shop',
-    price: P.piece.common,
-    spec: {
-      strokeWidth: 2.6,
-      glow: false,
-      shapes: [
-        // X：四葉立體風車折面
-        '<polygon points="30,30 14,14 23,11" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 14,14 11,23" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 46,14 49,23" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 46,14 37,11" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 46,46 37,49" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 46,46 49,37" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 14,46 11,37" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 14,46 23,49" fill="currentColor" fill-opacity="0.18"/>',
-        // O：八角鑽石切面環
-        '<polygon points="30,11 43,17 49,30 43,43 30,49 17,43 11,30 17,17" fill="currentColor" fill-opacity="0.22"/><polygon points="30,19 38,22 41,30 38,38 30,41 22,38 19,30 22,22" fill="var(--bg-cell)"/><path d="M30,11 V19 M43,17 L38,22 M49,30 H41 M43,43 L38,38 M30,49 V41 M17,43 L22,38 M11,30 H19 M17,17 L22,22"/>',
-        // △：三角錐三面立體折痕（重心 30,33）
-        '<polygon points="30,11 48,45 30,34" fill="currentColor" fill-opacity="0.48"/><polygon points="30,11 12,45 30,34" fill="currentColor" fill-opacity="0.22"/><polygon points="12,45 48,45 30,34" fill="currentColor" fill-opacity="0.1"/>'
-      ]
-    }
-  },
-  {
-    id: 'piece_eclipse',
-    slot: 'piece',
-    name: '日蝕金環',
-    desc: '粗實心建築結構搭配雙層偏心日蝕幾何',
-    unlockType: 'shop',
-    price: P.piece.common,
-    spec: {
-      strokeWidth: 3.8,
-      glow: false,
-      shapes: [
-        // X：雙重交錯粗十字
-        '<path pathLength="100" d="M14 14 L46 46 M46 14 L14 46" stroke-width="6.5"/><rect x="23" y="23" width="14" height="14" transform="rotate(45 30 30)" fill="var(--bg-cell)" stroke-width="3"/>',
-        // O：日蝕偏心雙環
-        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-width="4.5"/><circle cx="33" cy="27" r="9" fill="currentColor" fill-opacity="0.35" stroke-width="2.5"/>',
-        // △：雙層重疊實心三角（完全內含）
-        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.18"/><polygon points="30,22 41,42 19,42" fill="currentColor" fill-opacity="0.45" stroke="none"/>'
-      ]
-    }
-  },
-  {
-    id: 'piece_neon_core',
-    slot: 'piece',
-    name: '霓虹星核',
-    desc: '發光外框搭配實心能量核心',
-    unlockType: 'shop',
-    price: P.piece.common,
-    spec: {
-      strokeWidth: 3.4,
-      glow: true,
-      shapes: [
-        '<polygon pathLength="100" points="30,10 36,24 50,30 36,36 30,50 24,36 10,30 24,24" fill="currentColor" fill-opacity="0.22"/><circle cx="30" cy="30" r="3.5" fill="currentColor"/>',
-        '<circle pathLength="100" cx="30" cy="30" r="17" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="30" r="9"/><circle cx="30" cy="30" r="3" fill="currentColor"/>',
-        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.2"/><polygon pathLength="100" points="30,24 38,39 22,39"/>'
-      ]
-    }
-  },
-  {
-    id: 'piece_cyber_hex',
-    slot: 'piece',
-    name: '賽博裝甲',
-    desc: '銳利機甲切角與戰術準星',
-    unlockType: 'shop',
-    price: P.piece.rare,
-    spec: {
-      strokeWidth: 3.6,
-      glow: false,
-      shapes: [
-        '<path pathLength="100" d="M13 18 L18 13 L30 25 L42 13 L47 18 L35 30 L47 42 L42 47 L30 35 L18 47 L13 42 L25 30 Z" fill="currentColor" fill-opacity="0.26"/>',
-        '<polygon pathLength="100" points="30,10 47,20 47,40 30,50 13,40 13,20" fill="currentColor" fill-opacity="0.2"/><path pathLength="100" d="M22 30 H38 M30 22 V38"/>',
-        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.22"/><line x1="30" y1="22" x2="30" y2="39"/><line x1="22" y1="33" x2="38" y2="33"/>'
-      ]
-    }
-  },
-  {
-    id: 'piece_runic',
-    slot: 'piece',
-    name: '神聖徽印',
-    desc: '對稱古典紋章與雙重幾何結界',
-    unlockType: 'shop',
-    price: P.piece.rare,
-    spec: {
-      strokeWidth: 3.0,
-      glow: false,
-      shapes: [
-        // X：紋章尖矛十字
-        '<path pathLength="100" d="M14 14 L46 46 M46 14 L14 46" stroke-width="4.2"/><circle cx="14" cy="14" r="2.8" fill="currentColor"/><circle cx="46" cy="14" r="2.8" fill="currentColor"/><circle cx="14" cy="46" r="2.8" fill="currentColor"/><circle cx="46" cy="46" r="2.8" fill="currentColor"/>',
-        // O：雙環羅盤印記
-        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-width="3.5"/><circle pathLength="100" cx="30" cy="30" r="12" stroke-dasharray="4 4"/><path d="M30 10 V16 M30 44 V50 M10 30 H16 M44 30 H50"/>',
-        // △：三角結界（內含小三角與頂點圓珠）
-        '<polygon pathLength="100" points="30,12 47,44 13,44" stroke-width="3.5"/><polygon points="30,22 39,39 21,39" fill="currentColor" fill-opacity="0.3"/><circle cx="30" cy="12" r="2.5" fill="currentColor"/>'
-      ]
-    }
-  },
-  {
-    id: 'piece_orbital',
-    slot: 'piece',
-    name: '星軌共鳴',
-    desc: '精準比例行星軌道與內切星環（完美貼合邊界）',
-    unlockType: 'shop',
-    price: P.piece.epic,
-    spec: {
-      strokeWidth: 3.2,
-      glow: true,
-      shapes: [
-        // X：雙橢圓軌道 + 中心恆星
-        '<ellipse pathLength="100" cx="30" cy="30" rx="19" ry="7.5" transform="rotate(45 30 30)"/><ellipse pathLength="100" cx="30" cy="30" rx="19" ry="7.5" transform="rotate(-45 30 30)"/><circle cx="30" cy="30" r="4.5" fill="currentColor"/>',
-        // O：斷裂星環 + 實心行星
-        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-dasharray="16 6"/><circle cx="30" cy="30" r="9.5" fill="currentColor" fill-opacity="0.32"/>',
-        // △：外三角 + 嚴格內切的小圓環（cy=34.5, r=7.5，完全在三角形內部不突出！）
-        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="34.5" r="7.5"/><circle cx="30" cy="34.5" r="2.5" fill="currentColor"/>'
-      ]
-    }
+    this.container.appendChild(frag);
   },
 
-  // -------------------- 2. 消失特效 (vanish) --------------------
-  {
-    id: 'vanish_default',
-    slot: 'vanish',
-    name: '微縮淡出',
-    desc: '俐落縮小並淡出棋盤',
-    unlockType: 'free',
-    price: 0,
-    spec: { cssClass: 'vfx-default', durationMs: 320 }
-  },
-  {
-    id: 'vanish_fold',
-    slot: 'vanish',
-    name: '空間折疊',
-    desc: '如紙張般沿中軸對折壓扁後消失',
-    unlockType: 'shop',
-    price: P.vanish.common,
-    spec: { cssClass: 'vfx-fold', durationMs: 380 }
-  },
-  {
-    id: 'vanish_shockwave',
-    slot: 'vanish',
-    name: '超新星爆裂',
-    desc: '瞬間膨脹閃光後震盪瓦解',
-    unlockType: 'shop',
-    price: P.vanish.common,
-    spec: { cssClass: 'vfx-shockwave', durationMs: 420 }
-  },
-  {
-    id: 'vanish_glitch',
-    slot: 'vanish',
-    name: '故障訊號',
-    desc: '賽博錯位閃爍並撕裂消散',
-    unlockType: 'shop',
-    price: P.vanish.rare,
-    spec: { cssClass: 'vfx-glitch', durationMs: 400 }
-  },
-  {
-    id: 'vanish_bokeh',
-    slot: 'vanish',
-    name: '光學散景',
-    desc: '柔焦過曝擴散如光暈融化',
-    unlockType: 'shop',
-    price: P.vanish.rare,
-    spec: { cssClass: 'vfx-bokeh', durationMs: 420 }
-  },
-  {
-    id: 'vanish_singularity',
-    slot: 'vanish',
-    name: '黑洞漩渦',
-    desc: '高速旋轉扭曲並吸入奇點',
-    unlockType: 'shop',
-    price: P.vanish.epic,
-    spec: { cssClass: 'vfx-singularity', durationMs: 460 }
+  reset() {
+    clearWinLine(this.winlineSvg);
+    for (const c of this.cells) {
+      c.btn.className = 'cell';
+      c.btn.disabled = false;
+      c.svg.innerHTML = '';
+      c.badge.textContent = '';
+      c.owner = 0;
+      c.pieceId = '';
+      c.doomed = false;
+      c.highlight = false;
+    }
   },
 
-  // -------------------- 3. 勝利連線光束 (line) --------------------
-  {
-    id: 'line_default',
-    slot: 'line',
-    name: '標準光束',
-    desc: '單道俐落雷射貫穿連線',
-    unlockType: 'free',
-    price: 0,
-    spec: { style: 'solid', strokeWidth: 6 }
-  },
-  {
-    id: 'line_ribbon',
-    slot: 'line',
-    name: '幾何緞帶',
-    desc: '雙色立體緞帶與斜紋切邊（無發光純幾何風格）',
-    unlockType: 'shop',
-    price: P.line.common,
-    spec: { style: 'ribbon', strokeWidth: 12 }
-  },
-  {
-    id: 'line_dual',
-    slot: 'line',
-    name: '雙軌電漿',
-    desc: '兩道平行光束加上中央白熱核心',
-    unlockType: 'shop',
-    price: P.line.common,
-    spec: { style: 'dual', strokeWidth: 4.5, offsetPx: 8 }
-  },
-  {
-    id: 'line_aurora',
-    slot: 'line',
-    name: '彩虹極光',
-    desc: '多層寬幅漸層流光帶',
-    unlockType: 'shop',
-    price: P.line.rare,
-    spec: { style: 'aurora', strokeWidth: 10 }
-  },
-  {
-    id: 'line_pulse',
-    slot: 'line',
-    name: '高壓雷電',
-    desc: '雙重鋸齒閃電電弧貫穿勝利格位',
-    unlockType: 'shop',
-    price: P.line.epic,
-    spec: { style: 'pulse', strokeWidth: 5 }
-  },
-
-  // -------------------- 4. 名牌框 (frame) --------------------
-  {
-    id: 'frame_default',
-    slot: 'frame',
-    name: '素雅細框',
-    desc: '低調乾淨的預設銘牌邊框',
-    unlockType: 'free',
-    price: 0,
-    spec: { cssClass: 'frame-default' }
-  },
-  {
-    id: 'frame_rosegold',
-    slot: 'frame',
-    name: '鎏金徽框',
-    desc: '金屬漸層高質感銘牌框',
-    unlockType: 'shop',
-    price: P.frame.common,
-    spec: { cssClass: 'frame-rosegold' }
-  },
-  {
-    id: 'frame_prism',
-    slot: 'frame',
-    name: '流光稜鏡',
-    desc: '動態流動變色銘牌框',
-    unlockType: 'shop',
-    price: P.frame.rare,
-    spec: { cssClass: 'frame-prism' }
-  },
-
-  // -------------------- 5. 保留槽位 (title - 預設空白) --------------------
-  {
-    id: 'title_none',
-    slot: 'title',
-    name: '無',
-    desc: '不顯示額外文字',
-    unlockType: 'free',
-    price: 0,
-    spec: { text: '' }
-  },
-
-  // -------------------- 6. 棋盤主題 (theme) --------------------
-  {
-    id: 'theme_obsidian',
-    slot: 'theme',
-    name: '深空黑曜',
-    desc: '預設深色高對比競技主題',
-    unlockType: 'free',
-    price: 0,
-    spec: {
-      vars: {
-        '--bg-app': '#0c1018',
-        '--bg-surface': '#151c28',
-        '--bg-cell': '#1b2434',
-        '--bg-cell-hover': '#233045',
-        '--border-subtle': 'rgba(255, 255, 255, 0.09)',
-        '--text-primary': '#f1f5f9',
-        '--text-muted': '#94a3b8',
-        '--accent': '#38bdf8',
-        '--p1-color': '#38bdf8',
-        '--p1-glow': 'rgba(56, 189, 248, 0.55)',
-        '--p2-color': '#fb7185',
-        '--p2-glow': 'rgba(251, 113, 133, 0.55)',
-        '--p3-color': '#fbbf24',
-        '--p3-glow': 'rgba(251, 191, 36, 0.55)',
-        '--danger': '#ef4444'
+  sync(state, appearances, { interactable = false, tutorialTarget = -1, hintCell = -1, showOrder = false, forceRedraw = false } = {}) {
+    if (!state) return;
+    const doomedSet = new Set();
+    if (state.status === 'playing') {
+      for (let p = 1; p < state.alive.length; p++) {
+        const d = getDoomedCell(state, p);
+        if (d >= 0) doomedSet.add(d);
       }
     }
-  },
-  {
-    id: 'theme_washi',
-    slot: 'theme',
-    name: '和紙墨韻',
-    desc: '溫潤淺色和紙底色搭配高反差印泥與靛藍',
-    unlockType: 'shop',
-    price: P.theme.common,
-    spec: {
-      vars: {
-        '--bg-app': '#f5f1e8',
-        '--bg-surface': '#ebe4d5',
-        '--bg-cell': '#fbf9f4',
-        '--bg-cell-hover': '#f0e9da',
-        '--border-subtle': 'rgba(30, 41, 59, 0.14)',
-        '--text-primary': '#1e293b',
-        '--text-muted': '#64748b',
-        '--accent': '#2563eb',
-        '--p1-color': '#1d4ed8',
-        '--p1-glow': 'rgba(29, 78, 216, 0.35)',
-        '--p2-color': '#dc2626',
-        '--p2-glow': 'rgba(220, 38, 38, 0.35)',
-        '--p3-color': '#0f766e',
-        '--p3-glow': 'rgba(15, 118, 110, 0.35)',
-        '--danger': '#dc2626'
+
+    for (let i = 0; i < this.cells.length; i++) {
+      const cache = this.cells[i];
+      const owner = state.board[i];
+      const app = owner > 0 ? appearances[owner - 1] : null;
+      const pieceId = app ? app.pieceId : '';
+      const isDoomed = owner > 0 && doomedSet.has(i);
+      const isHighlight = i === tutorialTarget || i === hintCell;
+
+      if (forceRedraw || cache.owner !== owner || cache.pieceId !== pieceId) {
+        cache.btn.classList.remove('p1', 'p2', 'p3', 'drop');
+        if (owner > 0) {
+          cache.btn.classList.add(`p${owner}`);
+          cache.svg.innerHTML = resolvePieceSVG(pieceId, owner - 1);
+        } else {
+          cache.svg.innerHTML = '';
+        }
+        cache.owner = owner;
+        cache.pieceId = pieceId;
       }
-    }
-  },
-  {
-    id: 'theme_cyber',
-    slot: 'theme',
-    name: '霓虹賽博',
-    desc: '極致深紫夜幕搭配螢光青、桃紅與電光黃',
-    unlockType: 'shop',
-    price: P.theme.rare,
-    spec: {
-      vars: {
-        '--bg-app': '#090414',
-        '--bg-surface': '#140a29',
-        '--bg-cell': '#1e113d',
-        '--bg-cell-hover': '#2b1957',
-        '--border-subtle': 'rgba(0, 245, 212, 0.22)',
-        '--text-primary': '#f8fafc',
-        '--text-muted': '#a78bfa',
-        '--accent': '#00f5d4',
-        '--p1-color': '#00f5d4',
-        '--p1-glow': 'rgba(0, 245, 212, 0.65)',
-        '--p2-color': '#ff2a85',
-        '--p2-glow': 'rgba(255, 42, 133, 0.65)',
-        '--p3-color': '#fee440',
-        '--p3-glow': 'rgba(254, 228, 64, 0.65)',
-        '--danger': '#ff2a55'
+
+      if (showOrder && owner > 0) {
+        const orderIdx = state.queues[owner].indexOf(i);
+        cache.badge.textContent = orderIdx >= 0 ? String(orderIdx + 1) : '';
+      } else {
+        cache.badge.textContent = '';
       }
+
+      if (cache.doomed !== isDoomed) {
+        cache.btn.classList.toggle('doomed', isDoomed);
+        cache.doomed = isDoomed;
+      }
+      if (cache.highlight !== isHighlight) {
+        cache.btn.classList.toggle('tutorial-highlight', isHighlight);
+        cache.highlight = isHighlight;
+      }
+
+      const canClick =
+        interactable &&
+        !inputLocked &&
+        state.status === 'playing' &&
+        (tutorialTarget >= 0 ? i === tutorialTarget : isLegalMove(state, i));
+      cache.btn.disabled = !canClick;
     }
   },
 
-  // -------------------- 7. 聲學套件 (audio) --------------------
-  {
-    id: 'audio_crystal',
-    slot: 'audio',
-    name: '玻璃晶體',
-    desc: '清脆高頻泛音，預設純淨聲學套件',
-    unlockType: 'free',
-    price: 0,
-    spec: { packId: 'audio_crystal' }
-  },
-  {
-    id: 'audio_wood',
-    slot: 'audio',
-    name: '原木棋枰',
-    desc: '溫潤低頻瞬態，模擬實木落子手感',
-    unlockType: 'shop',
-    price: P.audio.common,
-    spec: { packId: 'audio_wood' }
-  },
-  {
-    id: 'audio_shutter',
-    slot: 'audio',
-    name: '機械快門',
-    desc: '雙段俐落機械脈衝，節奏感鮮明',
-    unlockType: 'shop',
-    price: P.audio.rare,
-    spec: { packId: 'audio_shutter' }
-  },
-  {
-    id: 'audio_analog',
-    slot: 'audio',
-    name: '類比合成器',
-    desc: '柔和電子掃頻與微降調尾韻',
-    unlockType: 'shop',
-    price: P.audio.epic,
-    spec: { packId: 'audio_analog' }
+  async playDeltaTransition(delta, nextState, appearances) {
+    if (!delta) return;
+    inputLocked = true;
+    const tasks = [];
+
+    if (delta.type === 'move') {
+      if (delta.expiredCell >= 0) {
+        const expCache = this.cells[delta.expiredCell];
+        const app = appearances[delta.player - 1];
+        const vSpec = getVanishSpec(app?.vanishId);
+        expCache.badge.textContent = '';
+        expCache.svg.classList.add(vSpec.cssClass);
+        playSfx('vanish');
+        tasks.push(
+          waitAnimation(expCache.svg, vSpec.durationMs + 100).then(() => {
+            expCache.svg.classList.remove(vSpec.cssClass);
+            expCache.svg.innerHTML = '';
+            expCache.owner = 0;
+            expCache.pieceId = '';
+          })
+        );
+      }
+
+      const placedCache = this.cells[delta.placedCell];
+      const app = appearances[delta.player - 1];
+      placedCache.btn.classList.remove('p1', 'p2', 'p3', 'drop');
+      placedCache.btn.classList.add(`p${delta.player}`);
+      placedCache.svg.innerHTML = resolvePieceSVG(app?.pieceId, delta.player - 1);
+      void placedCache.btn.offsetWidth;
+      placedCache.btn.classList.add('drop');
+      placedCache.owner = delta.player;
+      placedCache.pieceId = app?.pieceId || 'piece_default';
+      playSfx('place', { seatIdx: delta.player - 1 });
+    } else if (delta.type === 'elimination' && delta.clearedCells?.length) {
+      const app = appearances[delta.player - 1];
+      const vSpec = getVanishSpec(app?.vanishId);
+      playSfx('vanish');
+      for (const idx of delta.clearedCells) {
+        const c = this.cells[idx];
+        c.svg.classList.add(vSpec.cssClass);
+        tasks.push(
+          waitAnimation(c.svg, vSpec.durationMs + 100).then(() => {
+            c.svg.classList.remove(vSpec.cssClass);
+            c.svg.innerHTML = '';
+            c.owner = 0;
+            c.pieceId = '';
+          })
+        );
+      }
+    }
+
+    if (tasks.length > 0) await Promise.all(tasks);
+
+    if (nextState.status === 'won' && nextState.winLine) {
+      const winApp = appearances[nextState.winner - 1];
+      renderWinLine(this.winlineSvg, nextState.winLine, nextState.winner, winApp?.lineId);
+      playSfx('win');
+    }
+    inputLocked = false;
   }
-]);
+};
 
-const ITEM_MAP = new Map(COSMETIC_REGISTRY.map(item => [item.id, item]));
-
-export function getCosmeticItem(itemId) {
-  return ITEM_MAP.get(itemId) || null;
+/* ---------- 全模式統一結算視窗 ---------- */
+async function collectAndAutoClaimNewTrophies() {
+  const user = getCurrentUser();
+  if (!user || !user.achievements) return [];
+  const claimedTrophies = [];
+  for (const ach of CONFIG.ACHIEVEMENTS) {
+    const rec = user.achievements[ach.id];
+    if (rec && !rec.claimed) {
+      const res = await claimAchievement(ach.id, getServerNow()).catch(() => ({ ok: false }));
+      if (res?.ok) {
+        claimedTrophies.push({ desc: ach.desc, coins: res.grantedCoins || ach.rewardCoins });
+      }
+    }
+  }
+  return claimedTrophies;
 }
 
-export function getCosmeticsBySlot(slot) {
-  return COSMETIC_REGISTRY.filter(item => item.slot === slot);
-}
+function showMatchSummaryModal(summaryData) {
+  if (!summaryData) return;
+  if (session) session.lastSummary = summaryData;
 
-export function resolveSeatAppearance(seatIdx, rawLoadout = {}, { isSelf = false, cleanView = false } = {}) {
-  const def = CONFIG.COSMETIC_SLOTS.defaults;
-  const safeId = (slot, id) => {
-    const item = ITEM_MAP.get(id);
-    return item && item.slot === slot ? item.id : def[slot];
+  const {
+    outcomeType = 'win',
+    headline = '對局結束',
+    subline = '',
+    scoreLine = '',
+    coinsEarned = 0,
+    extraCoinsNote = '',
+    trophies = [],
+    replayLabel = '再來一局',
+    onReplay = null,
+    onExit = () => exitCurrentSession()
+  } = summaryData;
+
+  const accentColor =
+    outcomeType === 'win' || outcomeType === 'clear'
+      ? 'var(--accent)'
+      : outcomeType === 'loss'
+        ? 'var(--danger)'
+        : 'var(--p3-color)';
+
+  const totalTrophyCoins = trophies.reduce((sum, t) => sum + (t.coins || 0), 0);
+  const totalDisplayCoins = (coinsEarned || 0) + totalTrophyCoins;
+
+  const trophiesHtml = trophies.length > 0 ? `
+    <div style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);">
+      <div style="font-size:12px;font-weight:700;color:var(--p3-color);margin-bottom:6px;">🏆 解鎖新獎盃（已自動領取獎勵）</div>
+      ${trophies.map(t => `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-top:4px;gap:8px;">
+          <span>${escapeHtml(t.desc)}</span>
+          <strong style="color:var(--p3-color);flex-shrink:0;">+${t.coins} ◈</strong>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  const html = `
+    <div style="text-align:center;margin-bottom:12px;">
+      <div style="font-size:22px;font-weight:800;color:${accentColor};letter-spacing:0.5px;">${escapeHtml(headline)}</div>
+      ${subline ? `<div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${escapeHtml(subline)}</div>` : ''}
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--bg-cell);font-size:13px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="color:var(--text-muted);">天梯分數</span>
+        <strong>${escapeHtml(scoreLine || '練習模式（不計排位分）')}</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="color:var(--text-muted);">獲得時光幣</span>
+        <strong style="color:var(--p3-color);">+${totalDisplayCoins} ◈ ${extraCoinsNote ? `<small style="font-weight:400;color:var(--text-muted);">(${escapeHtml(extraCoinsNote)})</small>` : ''}</strong>
+      </div>
+    </div>
+
+    ${trophiesHtml}
+
+    <div style="display:flex;gap:8px;margin-top:14px;">
+      <button class="btn-ghost" id="btn-summary-exit" style="flex:1;">返回大廳</button>
+      ${onReplay ? `<button class="btn-primary" id="btn-summary-replay" style="flex:1.4;">${escapeHtml(replayLabel)}</button>` : ''}
+    </div>
+    <div style="text-align:center;margin-top:8px;">
+      <button class="btn-ghost btn-xs" id="btn-summary-peek" style="border:none;">查看最終棋盤</button>
+    </div>
+  `;
+
+  openModal(html);
+
+  document.getElementById('btn-summary-exit').onclick = () => {
+    closeModal();
+    onExit();
   };
-
-  const forceMinimal = cleanView && !isSelf;
-  const pieceId = forceMinimal ? def.piece : safeId('piece', rawLoadout?.piece);
-  const vanishId = forceMinimal ? def.vanish : safeId('vanish', rawLoadout?.vanish);
-  const lineId = forceMinimal ? def.line : safeId('line', rawLoadout?.line);
-  const frameId = safeId('frame', rawLoadout?.frame);
-  return { seatIdx, pieceId, vanishId, lineId, frameId, titleId: 'title_none', titleText: '' };
-}
-
-export function getAiLoadout(profileKey = 'lv2') {
-  const presets = {
-    lv1: { piece: 'piece_default', vanish: 'vanish_default', line: 'line_default', frame: 'frame_default' },
-    lv2: { piece: 'piece_origami', vanish: 'vanish_fold',    line: 'line_ribbon',  frame: 'frame_default' },
-    lv3: { piece: 'piece_eclipse', vanish: 'vanish_glitch',  line: 'line_dual',    frame: 'frame_rosegold' },
-    lv4: { piece: 'piece_orbital', vanish: 'vanish_singularity', line: 'line_pulse', frame: 'frame_prism' }
+  document.getElementById('btn-summary-peek').onclick = () => {
+    closeModal();
   };
-  return presets[profileKey] || presets.lv2;
-}
-
-export function resolvePieceSVG(pieceId, seatIdx) {
-  const item = ITEM_MAP.get(pieceId) || ITEM_MAP.get('piece_default');
-  const idx = Math.max(0, Math.min(2, Number(seatIdx) || 0));
-  const shapeMarkup = item.spec.shapes[idx] || item.spec.shapes[0];
-  const sw = item.spec.strokeWidth || 4.5;
-  const glowStyle = item.spec.glow ? 'style="filter: drop-shadow(0 0 4px currentColor);"' : '';
-  return `<g ${glowStyle} fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${shapeMarkup}</g>`;
-}
-
-export function getVanishSpec(vanishId) {
-  const item = ITEM_MAP.get(vanishId) || ITEM_MAP.get('vanish_default');
-  return item.spec;
-}
-
-export function applyBoardTheme(themeId) {
-  if (typeof document === 'undefined') return;
-  const item = ITEM_MAP.get(themeId) || ITEM_MAP.get('theme_obsidian');
-  const root = document.documentElement;
-  for (const [k, v] of Object.entries(item.spec.vars)) {
-    root.style.setProperty(k, v);
+  if (onReplay) {
+    document.getElementById('btn-summary-replay').onclick = () => {
+      closeModal();
+      onReplay();
+    };
   }
 }
 
-export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_default') {
-  if (!svgLayer || !Array.isArray(winLine) || winLine.length < 2) return;
+async function triggerLocalMatchSummary() {
+  if (!session || session.summaryShown) return;
+  session.summaryShown = true;
 
-  const item = ITEM_MAP.get(lineId) || ITEM_MAP.get('line_default');
-  const spec = item.spec;
-  const N = CONFIG.APP.boardSize;
-  const cellCenter = (idx) => ({
-    x: (idx % N) * 100 + 50,
-    y: Math.floor(idx / N) * 100 + 50
+  await new Promise(r => setTimeout(r, 850));
+  if (!session) return;
+
+  const st = session.state;
+  const trophies = await collectAndAutoClaimNewTrophies();
+
+  if (session.type === 'local_ai') {
+    const isWin = st.status === 'won' && st.winner === 1;
+    const isDraw = st.status === 'draw';
+    const modeLabel = CONFIG.MODES[session.modeId]?.label || '單機練習';
+    showMatchSummaryModal({
+      outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
+      headline: isWin ? '勝利！擊敗 AI 對手' : isDraw ? '雙方和局' : '惜敗，再試一局！',
+      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 共 ${st.ply} 手`,
+      scoreLine: '單機練習（不增減排位分）',
+      coinsEarned: 0,
+      extraCoinsNote: '線上排位可賺幣',
+      trophies,
+      replayLabel: '再戰一場',
+      onReplay: () => startLocalAiSession(session.modeId, session.aiProfile)
+    });
+  } else if (session.type === 'local_passplay') {
+    const isDraw = st.status === 'draw';
+    showMatchSummaryModal({
+      outcomeType: isDraw ? 'draw' : 'win',
+      headline: isDraw ? '雙方和局' : `玩家 ${st.winner} 獲勝！`,
+      subline: `同機對戰 · 共 ${st.ply} 手`,
+      scoreLine: '同機模式（不增減排位分）',
+      coinsEarned: 0,
+      trophies,
+      replayLabel: '再來一局',
+      onReplay: () => startPassPlaySession(session.modeId)
+    });
+  } else if (session.type === 'tutorial') {
+    showMatchSummaryModal({
+      outcomeType: 'clear',
+      headline: '新手教學完成！',
+      subline: '你已經掌握棋子輪轉與連線規則，可以開始實戰了',
+      scoreLine: '教學模式',
+      coinsEarned: 0,
+      trophies,
+      replayLabel: '直接挑戰 AI',
+      onReplay: () => startLocalAiSession(session.modeId, 'lv2')
+    });
+  }
+}
+
+/* ---------- Worker 封裝 ---------- */
+function initWorker() {
+  try {
+    aiWorker = new Worker('./js/worker.js', { type: 'module' });
+    aiWorker.onmessage = (e) => {
+      const { reqId, type, payload } = e.data || {};
+      const entry = pendingWorkerReqs.get(reqId);
+      if (!entry) return;
+      if (type === 'PROGRESS') { entry.onProgress?.(payload); return; }
+      pendingWorkerReqs.delete(reqId);
+      if (type === 'ERROR') entry.reject(new Error(payload?.message || 'Worker error'));
+      else entry.resolve(payload);
+    };
+    aiWorker.postMessage({ reqId: ++workerReqSeq, type: 'INIT', payload: { sessionId: workerSessionId } });
+  } catch (err) {
+    console.warn('[App] Web Worker unavailable:', err);
+  }
+}
+
+function startNewWorkerSession() {
+  workerSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  for (const [, entry] of pendingWorkerReqs) entry.reject(new Error('cancelled'));
+  pendingWorkerReqs.clear();
+  aiWorker?.postMessage({ reqId: ++workerReqSeq, type: 'NEW_SESSION', payload: { sessionId: workerSessionId } });
+}
+
+function sendWorkerRequest(type, payload, onProgress = null) {
+  if (!aiWorker) return Promise.reject(new Error('No worker'));
+  const reqId = ++workerReqSeq;
+  return new Promise((resolve, reject) => {
+    pendingWorkerReqs.set(reqId, { resolve, reject, onProgress });
+    aiWorker.postMessage({ reqId, type, payload: { ...payload, sessionId: workerSessionId } });
+  });
+}
+
+function cancelWorkerAll() {
+  aiWorker?.postMessage({ reqId: ++workerReqSeq, type: 'CANCEL', payload: {} });
+  for (const [, entry] of pendingWorkerReqs) entry.reject(new Error('cancelled'));
+  pendingWorkerReqs.clear();
+}
+
+async function ensureDailyPuzzleLoaded() {
+  const dateKey = getTaiwanDateKey(getServerNow());
+  if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) {
+    return cachedDailyPuzzle;
+  }
+  if (generatingDailyPromise) return generatingDailyPromise;
+
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey })
+    .then((res) => {
+      if (res?.puzzle) cachedDailyPuzzle = res.puzzle;
+      return cachedDailyPuzzle;
+    })
+    .finally(() => {
+      generatingDailyPromise = null;
+    });
+
+  return generatingDailyPromise;
+}
+
+/* ---------- 銘牌與棋鐘 ---------- */
+function formatClockText(ms, warningMs) {
+  const clamped = Math.max(0, ms);
+  if (clamped < warningMs) return (clamped / 1000).toFixed(1) + 's';
+  const totalSec = Math.ceil(clamped / 1000);
+  return `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
+}
+
+function renderSeatPlaques() {
+  const topEl = document.getElementById('plaques-top');
+  const botEl = document.getElementById('plaques-bottom');
+  if (!session || !topEl || !botEl) return;
+
+  const is3p = session.modeId === 'ffa_3p';
+  const state = session.state;
+
+  const buildPlaqueHtml = (seatIdx) => {
+    const seat = session.seats[seatIdx] || { name: `空位 ${seatIdx + 1}` };
+    const app = session.appearances[seatIdx];
+    const player = seatIdx + 1;
+    const isTurn = state.status === 'playing' && state.turn === player;
+    const isElim = !state.alive[player];
+
+    const isThreat =
+      is3p &&
+      state.status === 'playing' &&
+      seatIdx !== session.mySeat &&
+      hasImmediateThreat(state, player);
+
+    const deltaObj = session.previewDeltas?.[seatIdx];
+    const deltaText = deltaObj ? `勝 +${deltaObj.winDelta} / 負 ${deltaObj.lossDelta}` : (isElim ? '已出局' : '');
+
+    const cls = ['seat-plaque', isTurn ? 'active-turn' : '', isElim ? 'eliminated' : '', isThreat ? 'threat-alert' : '']
+      .filter(Boolean).join(' ');
+
+    return `
+      <div class="${cls}" data-plaque-seat="${seatIdx}">
+        <svg class="plaque-symbol p${player}" viewBox="0 0 60 60">
+          ${resolvePieceSVG(app?.pieceId || 'piece_default', seatIdx)}
+        </svg>
+        <div class="plaque-meta">
+          <span class="plaque-name">${escapeHtml(seat.name || `玩家 ${player}`)}</span>
+          ${deltaText ? `<span class="plaque-delta">${deltaText}</span>` : ''}
+        </div>
+        ${session.hasClock ? `<span class="plaque-clock" id="clock-seat-${seatIdx}">--:--</span>` : ''}
+      </div>
+    `;
+  };
+
+  if (is3p) {
+    topEl.innerHTML = [0, 1, 2].map(buildPlaqueHtml).join('');
+    botEl.innerHTML = '';
+  } else {
+    const mySeat = session.mySeat >= 0 ? session.mySeat : 0;
+    topEl.innerHTML = buildPlaqueHtml(1 - mySeat);
+    botEl.innerHTML = buildPlaqueHtml(mySeat);
+  }
+  lastClockStr.length = 0;
+}
+
+function startClockLoop() {
+  stopClockLoop();
+  if (!session || !session.hasClock) return;
+  const clockCfg = CONFIG.CLOCKS[CONFIG.MODES[session.modeId].clockKey];
+
+  const tick = () => {
+    if (!session || !session.hasClock) return;
+    const clocks = getLiveClocks(session.roomData);
+    const activeSeat = (session.state?.turn || 1) - 1;
+
+    for (let i = 0; i < clocks.length; i++) {
+      const ms = clocks[i];
+      const str = formatClockText(ms, clockCfg.warningMs);
+      if (lastClockStr[i] !== str) {
+        lastClockStr[i] = str;
+        const el = document.getElementById(`clock-seat-${i}`);
+        if (el) {
+          el.textContent = str;
+          const isWarn = session.state?.status === 'playing' && i === activeSeat && ms > 0 && ms < clockCfg.warningMs;
+          el.classList.toggle('clock-warn', isWarn);
+          if (isWarn && i === session.mySeat) playSfx('clock_warn');
+        }
+      }
+
+      if (
+        (session.type === 'ranked_online' || session.type === 'custom_online') &&
+        session.roomData?.meta?.status === 'playing' &&
+        i === activeSeat && ms <= 0
+      ) {
+        const hLen = (session.roomData.state?.h || '').length;
+        session.timeoutClaimedForLen = session.timeoutClaimedForLen || new Set();
+        if (!session.timeoutClaimedForLen.has(hLen)) {
+          session.timeoutClaimedForLen.add(hLen);
+          claimTimeout(activeSeat, hLen);
+        }
+      }
+    }
+    clockRafId = requestAnimationFrame(tick);
+  };
+  clockRafId = requestAnimationFrame(tick);
+}
+
+function stopClockLoop() {
+  if (clockRafId) { cancelAnimationFrame(clockRafId); clockRafId = null; }
+}
+
+/* ---------- 會話管理 ---------- */
+function enterArenaUI(modeLabel) {
+  document.getElementById('play-lobby').classList.add('hidden');
+  document.getElementById('game-arena').classList.remove('hidden');
+  document.getElementById('arena-mode-badge').textContent = modeLabel;
+  document.getElementById('bottom-nav').classList.add('dimmed');
+  BoardPool.reset();
+}
+
+function exitCurrentSession() {
+  stopClockLoop();
+  cancelWorkerAll();
+  detachRoomListeners();
+  leaveQueue();
+  session = null;
+  inputLocked = false;
+  document.getElementById('game-arena').classList.add('hidden');
+  document.getElementById('play-lobby').classList.remove('hidden');
+  document.getElementById('arena-hint-bar').classList.add('hidden');
+  document.getElementById('bottom-nav').classList.remove('dimmed');
+  BoardPool.reset();
+}
+
+function updateArenaStatusText() {
+  const el = document.getElementById('arena-status-text');
+  if (!el || !session) return;
+  const st = session.state;
+  if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
+  else if (st.status === 'draw') el.textContent = '雙方和局';
+  else if (session.type === 'daily_puzzle') {
+    const remainMoves = Math.ceil(session.remainPlies / 2);
+    el.textContent = `${session.puzzle.stepsToWin} 步必勝 · 剩 ${remainMoves} 手`;
+  } else if (session.type === 'tutorial') {
+    el.textContent = `教學步驟 ${session.tutStep + 1} / ${session.tutSteps.length}`;
+  } else if (session.mySeat >= 0) {
+    el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
+  } else {
+    el.textContent = `觀戰中 · 輪到玩家 ${st.turn}`;
+  }
+}
+
+function renderArenaControls() {
+  const el = document.getElementById('arena-controls');
+  if (!el || !session) return;
+
+  const summaryBtnHtml = session.lastSummary
+    ? `<button class="btn-ghost btn-sm" id="btn-reopen-summary">查看結算</button>`
+    : '';
+
+  if (session.type === 'ranked_online') {
+    if (session.state.status !== 'playing') {
+      el.innerHTML = `${summaryBtnHtml}<button class="btn-primary btn-sm" id="btn-ranked-again">再配對一局</button>`;
+      el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
+      el.querySelector('#btn-ranked-again')?.addEventListener('click', async () => {
+        const m = session.modeId;
+        exitCurrentSession();
+        await joinQueue(m);
+      });
+      return;
+    }
+
+    const drawOfferedByOpp = session.roomData?.state?.drawOfferBy >= 0 && session.roomData.state.drawOfferBy !== session.mySeat;
+    if (drawOfferedByOpp) {
+      el.innerHTML = `<button class="btn-primary btn-sm" id="btn-accept-draw">接受提和</button><button class="btn-ghost btn-sm" id="btn-decline-draw">拒絕提和</button>`;
+      el.querySelector('#btn-accept-draw').onclick = () => respondDraw(true);
+      el.querySelector('#btn-decline-draw').onclick = () => respondDraw(false);
+    } else {
+      const canOfferDraw = session.modeId === 'classic_1v1' && session.state.ply >= CONFIG.MODES.classic_1v1.drawOfferAfter;
+      el.innerHTML = `${canOfferDraw ? `<button class="btn-secondary btn-sm" id="btn-offer-draw">提議和局</button>` : ''}<button class="btn-ghost btn-sm" id="btn-resign">認輸</button>`;
+      el.querySelector('#btn-offer-draw')?.addEventListener('click', () => offerDraw());
+      el.querySelector('#btn-resign')?.addEventListener('click', () => resign());
+    }
+  } else if (session.type === 'custom_online') {
+    const modeCfg = CONFIG.MODES[session.modeId];
+    const seats = session.roomData?.seats || {};
+    const seatBtns = [];
+    for (let i = 0; i < modeCfg.players; i++) {
+      if (!seats[i] || !seats[i].uid) seatBtns.push(`<button class="btn-secondary btn-sm" data-claim-seat="${i}">入座 ${i + 1}</button>`);
+    }
+    const isFinished = session.roomData?.meta?.status === 'finished';
+    el.innerHTML = `<span class="arena-mode-badge">房號：${session.roomId}</span>${seatBtns.join('')}${summaryBtnHtml}${isFinished && session.mySeat >= 0 ? `<button class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}`;
+    el.querySelectorAll('[data-claim-seat]').forEach(b => { b.onclick = () => claimCustomSeat(Number(b.dataset.claimSeat)); });
+    el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
+    el.querySelector('#btn-custom-restart')?.addEventListener('click', () => restartCustomRoom());
+  } else if (session.type === 'local_ai' || session.type === 'local_passplay') {
+    el.innerHTML = `${summaryBtnHtml}<button class="btn-secondary btn-sm" id="btn-local-restart">重新開局</button>`;
+    el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
+    el.querySelector('#btn-local-restart').onclick = () => {
+      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile);
+      else startPassPlaySession(session.modeId);
+    };
+  } else if (session.type === 'daily_puzzle') {
+    const playing = session.state.status === 'playing';
+    el.innerHTML = `
+      ${summaryBtnHtml}
+      ${playing ? `<button class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出當下最佳步)</button>` : ''}
+      <button class="btn-ghost btn-sm" id="btn-puzzle-reset">重置本題</button>
+    `;
+    el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
+    el.querySelector('#btn-puzzle-hint')?.addEventListener('click', async () => {
+      if (!session || session.type !== 'daily_puzzle' || inputLocked || session.state.status !== 'playing') return;
+      inputLocked = true;
+      try {
+        const res = await sendWorkerRequest('PUZZLE_HINT', {
+          puzzleState: session.state,
+          maxRemainPlies: session.remainPlies
+        });
+        if (res?.hintCell >= 0) {
+          session.hintCell = res.hintCell;
+          session.usedHint = true;
+          playSfx('ui_click');
+          showToast('已用高亮框標出當下必勝的最佳落點！');
+          BoardPool.sync(session.state, session.appearances, {
+            interactable: true,
+            hintCell: session.hintCell,
+            showOrder: session.puzzle.stars <= 2
+          });
+        }
+      } finally {
+        inputLocked = false;
+      }
+    });
+    el.querySelector('#btn-puzzle-reset')?.addEventListener('click', () => {
+      startDailyPuzzleSession();
+    });
+  } else {
+    el.innerHTML = summaryBtnHtml;
+    el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
+  }
+}
+
+function startLocalAiSession(modeId, aiProfile = 'lv2') {
+  startNewWorkerSession();
+  const user = getCurrentUser();
+  const myLoadout = user?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const modeCfg = CONFIG.MODES[modeId];
+
+  const seats = [{ name: user?.profile?.name || '你' }];
+  const appearances = [resolveSeatAppearance(0, myLoadout, { isSelf: true, cleanView })];
+  for (let i = 1; i < modeCfg.players; i++) {
+    seats.push({ name: `AI (${aiProfile.toUpperCase()}) #${i}` });
+    appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: false, cleanView }));
+  }
+
+  session = { type: 'local_ai', modeId, aiProfile, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false };
+  enterArenaUI(`${modeCfg.label} · 單機 AI`);
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+}
+
+async function triggerLocalAiTurnIfNeeded() {
+  if (!session || session.type !== 'local_ai' || session.state.status !== 'playing') return;
+  if (session.state.turn === session.mySeat + 1) return;
+
+  inputLocked = true;
+  updateArenaStatusText();
+  try {
+    const res = await sendWorkerRequest('AI_MOVE', { modeId: session.modeId, state: session.state, profileKey: session.aiProfile });
+    if (!session || session.type !== 'local_ai' || res.bestMove < 0) return;
+    const moveRes = applyMove(session.state, res.bestMove);
+    if (moveRes.valid) {
+      session.state = moveRes.state;
+      await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
+      renderSeatPlaques();
+      updateArenaStatusText();
+      renderArenaControls();
+      BoardPool.sync(session.state, session.appearances, { interactable: session.state.turn === session.mySeat + 1 });
+
+      if (session.state.status !== 'playing') {
+        await triggerLocalMatchSummary();
+        renderArenaControls();
+        return;
+      }
+
+      if (session.state.turn !== session.mySeat + 1) {
+        setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
+      }
+    }
+  } catch (_) { inputLocked = false; }
+}
+
+function startPassPlaySession(modeId) {
+  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const modeCfg = CONFIG.MODES[modeId];
+  const seats = Array.from({ length: modeCfg.players }, (_, i) => ({ name: `玩家 ${i + 1}` }));
+  const appearances = Array.from({ length: modeCfg.players }, (_, i) => resolveSeatAppearance(i, eq, { isSelf: true, cleanView: false }));
+
+  session = { type: 'local_passplay', modeId, state: createInitialState(modeId), mySeat: -1, seats, appearances, hasClock: false };
+  enterArenaUI(`${modeCfg.label} · 同機對戰`);
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+}
+
+async function startDailyPuzzleSession() {
+  const btn = document.getElementById('btn-start-daily-puzzle');
+  if (btn) btn.disabled = true;
+
+  try {
+    const puzzle = await ensureDailyPuzzleLoaded();
+    if (!puzzle) {
+      showToast('殘局引擎初始化失敗，請重新整理網頁');
+      return;
+    }
+
+    const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+    const showOrder = puzzle.stars <= 2;
+
+    session = {
+      type: 'daily_puzzle',
+      modeId: 'classic_1v1',
+      puzzle,
+      initialState: puzzle.state,
+      state: puzzle.state,
+      remainPlies: puzzle.plies,
+      hintCell: -1,
+      usedHint: false,
+      mySeat: 0,
+      seats: [{ name: '挑戰者 (你)' }, { name: '殘局守關 AI' }],
+      appearances: [
+        resolveSeatAppearance(0, eq, { isSelf: true, cleanView: false }),
+        resolveSeatAppearance(1, eq, { isSelf: false, cleanView })
+      ],
+      hasClock: false,
+      startedAt: performance.now(),
+      attempts: 1
+    };
+
+    switchTab('play', true);
+    enterArenaUI(`每日殘局 · ${renderStarsText(puzzle.stars)}`);
+
+    const hintBar = document.getElementById('arena-hint-bar');
+    const orderNote = showOrder
+      ? '棋子右上角 1~4 為落子順序（1 號下一手會消失）。'
+      : '高星級挑戰已隱藏序號（僅保留最舊虛線框），請自行推算輪轉順序！';
+    hintBar.textContent = `【${puzzle.title}｜${puzzle.stepsToWin} 步必勝】${orderNote}`;
+    hintBar.classList.remove('hidden');
+
+    renderSeatPlaques();
+    renderArenaControls();
+    updateArenaStatusText();
+    BoardPool.sync(session.state, session.appearances, {
+      interactable: true,
+      showOrder,
+      forceRedraw: true
+    });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function startTutorialSession(modeId = 'classic_1v1') {
+  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const is3p = modeId === 'ffa_3p';
+
+  const tutSteps = is3p ? [
+    { cell: 12, text: '三人教學 (1/3)：三人混戰在 5×5 棋盤進行，每人最多留 3 顆棋子，先連成 3 顆就獲勝！' },
+    { cell: 13, text: '三人教學 (2/3)：再下一顆連成兩子！如果場上某位對手快要連成 3 顆，他的名牌會亮起紅色警戒圈。' },
+    { cell: 14, text: '三人教學 (3/3)：完成三子連線奪冠！記住：下第 4 顆時最舊的虛線棋子會先消失喔。' }
+  ] : [
+    { cell: 6,  text: '雙人教學 (1/4)：點擊高亮格落子。雙人模式目標是連成 4 顆棋子。' },
+    { cell: 12, text: '雙人教學 (2/4)：繼續延伸斜線（每人場上最多同時保留 4 顆棋子）。' },
+    { cell: 18, text: '雙人教學 (3/4)：場上滿 4 顆時，最舊的棋子會出現「虛線框」，代表下一手它會消失。' },
+    { cell: 24, text: '雙人教學 (4/4)：完成四子連線！記住：棋子剛消失的那一格，當回合不能馬上重下。' }
+  ];
+
+  const seats = is3p
+    ? [{ name: '學員 (你)' }, { name: '教學對手 A' }, { name: '教學對手 B' }]
+    : [{ name: '學員 (你)' }, { name: '教學對手' }];
+
+  const appearances = seats.map((_, i) =>
+    resolveSeatAppearance(i, eq, { isSelf: i === 0, cleanView: false })
+  );
+
+  session = { type: 'tutorial', modeId, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false, tutSteps, tutStep: 0 };
+  enterArenaUI(is3p ? '三人混戰新手教學' : '雙人對戰新手教學');
+
+  const hintBar = document.getElementById('arena-hint-bar');
+  hintBar.textContent = tutSteps[0].text;
+  hintBar.classList.remove('hidden');
+
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: tutSteps[0].cell, forceRedraw: true });
+}
+
+async function onBoardCellClick(cell) {
+  if (!session || inputLocked || session.state.status !== 'playing') return;
+
+  if (session.type === 'ranked_online' || session.type === 'custom_online') {
+    if (session.mySeat < 0 || session.state.turn !== session.mySeat + 1) return;
+    inputLocked = true;
+    const res = await submitMove(cell);
+    inputLocked = false;
+    if (!res.ok) showToast('落子無效或已超時');
+    return;
+  }
+
+  if (session.type === 'local_passplay' || session.type === 'local_ai') {
+    const moveRes = applyMove(session.state, cell);
+    if (!moveRes.valid) return;
+    session.state = moveRes.state;
+    await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
+    renderSeatPlaques();
+    updateArenaStatusText();
+    renderArenaControls();
+    BoardPool.sync(session.state, session.appearances, { interactable: session.type === 'local_passplay' || session.state.turn === session.mySeat + 1 });
+
+    if (session.state.status !== 'playing') {
+      await triggerLocalMatchSummary();
+      renderArenaControls();
+      return;
+    }
+
+    if (session.type === 'local_ai') setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+    return;
+  }
+
+  if (session.type === 'daily_puzzle') {
+    inputLocked = true;
+    const showOrder = session.puzzle.stars <= 2;
+    try {
+      const res = await sendWorkerRequest('PUZZLE_STEP', {
+        puzzleState: session.state,
+        moveCell: cell,
+        maxRemainPlies: session.remainPlies
+      });
+
+      if (!res.validMove || res.blunder) {
+        playSfx('blunder');
+        session.attempts += 1;
+        showToast('這步無法在剩餘手數內必勝，再想想看（或點下方查看提示）！');
+        inputLocked = false;
+        return;
+      }
+
+      session.hintCell = -1;
+      const pMove = applyMove(session.state, cell);
+      session.state = pMove.state;
+      session.remainPlies -= 1;
+      await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
+
+      if (res.solved) {
+        const clearMs = Math.round(performance.now() - session.startedAt);
+        const effectiveAttempts = session.usedHint ? Math.max(2, session.attempts) : session.attempts;
+        const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow());
+        const trophies = await collectAndAutoClaimNewTrophies();
+
+        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder });
+        updateArenaStatusText();
+
+        await new Promise(r => setTimeout(r, 850));
+        showMatchSummaryModal({
+          outcomeType: 'clear',
+          headline: `${renderStarsText(session.puzzle.stars)} 殘局通關！`,
+          subline: `【${session.puzzle.title}】通關耗時 ${(clearMs / 1000).toFixed(1)} 秒`,
+          scoreLine: rec.ok ? `解謎連勝：${rec.streak} 天` : '今日已完成解謎',
+          coinsEarned: rec.ok ? (rec.grantedCoins || 0) : 0,
+          extraCoinsNote: rec.ok ? (effectiveAttempts === 1 ? '無失誤首通加成' : '通關獎勵') : '今日已領取',
+          trophies,
+          replayLabel: '再玩一次本題',
+          onReplay: () => startDailyPuzzleSession(),
+          onExit: () => { exitCurrentSession(); switchTab('puzzle', true); }
+        });
+        renderArenaControls();
+        return;
+      }
+
+      if (res.replyMove >= 0) {
+        const dMove = applyMove(session.state, res.replyMove);
+        session.state = dMove.state;
+        session.remainPlies -= 1;
+        await BoardPool.playDeltaTransition(dMove.delta, session.state, session.appearances);
+      }
+
+      renderSeatPlaques();
+      updateArenaStatusText();
+      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder });
+    } finally {
+      inputLocked = false;
+    }
+    return;
+  }
+
+  if (session.type === 'tutorial') {
+    const curStep = session.tutSteps[session.tutStep];
+    if (cell !== curStep.cell) return;
+    const pMove = applyMove(session.state, cell);
+    session.state = pMove.state;
+    await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
+
+    if (session.state.status === 'won') {
+      BoardPool.sync(session.state, session.appearances, { interactable: false });
+      updateArenaStatusText();
+      await triggerLocalMatchSummary();
+      renderArenaControls();
+      return;
+    }
+
+    const dummyPool = session.modeId === 'ffa_3p' ? [0, 4, 20, 24] : [0, 4, 20];
+    while (session.state.status === 'playing' && session.state.turn !== 1) {
+      const oppCell = dummyPool.find(c => session.state.board[c] === 0) ?? 1;
+      const oMove = applyMove(session.state, oppCell);
+      if (oMove.valid) {
+        session.state = oMove.state;
+        await BoardPool.playDeltaTransition(oMove.delta, session.state, session.appearances);
+      } else break;
+    }
+
+    session.tutStep += 1;
+    const nextStep = session.tutSteps[session.tutStep];
+    document.getElementById('arena-hint-bar').textContent = nextStep.text;
+    renderSeatPlaques();
+    updateArenaStatusText();
+    BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: nextStep.cell });
+  }
+}
+
+/* ---------- 白話規則速查彈窗 ---------- */
+function openRuleCornerModal() {
+  playSfx('ui_click');
+  const html = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3>玩法說明與動畫圖例</h3>
+      <button class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
+    </div>
+    <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆直接獲勝；超時的人棋子會全部清空，剩下兩人繼續打。</li>
+      <li><strong>輪轉消失規則</strong>：場上棋子滿了之後，再下新一顆時「最舊的那顆」會先消失，而且當回合不能立刻重下剛消失的那一格。</li>
+    </ul>
+    <h4 style="font-size:13px;">畫面提示圖例（點擊可重播動畫）</h4>
+    <div class="legend-list" id="rule-legend-list">
+      <div class="legend-row" data-demo="doomed">
+        <div class="legend-demo cell p1 doomed" style="color:var(--p1-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot">${resolvePieceSVG('piece_default', 0)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>虛線框（即將消失）</strong>
+          <small>代表這顆是你最舊的棋子，下一手落子前它就會消失，當回合不能重下這格。</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="vanish">
+        <div class="legend-demo cell p2" style="color:var(--p2-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>棋子退場特效</strong>
+          <small>超過數量上限時，最舊的棋子會自動退場消失（可在商店更換酷炫特效）。</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="threat">
+        <div class="legend-demo seat-plaque threat-alert" style="padding:4px;justify-content:center;">
+          <svg viewBox="0 0 60 60" style="width:26px;height:26px;color:var(--p3-color);">${resolvePieceSVG('piece_default', 2)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>三人局紅色警戒圈</strong>
+          <small>只有三人混戰會出現，提醒你這位對手下一手就要連成三顆贏了，快去擋他！</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="winbeam">
+        <div class="legend-demo" style="padding:2px;">
+          <svg viewBox="0 0 500 500" id="demo-win-svg" style="width:100%;height:100%;"></svg>
+        </div>
+        <div class="legend-text">
+          <strong>勝利連線光束</strong>
+          <small>成功連成一線立即獲勝（可在商店購買幾何緞帶、雙軌電漿、彩虹極光、高壓雷電）。</small>
+        </div>
+      </div>
+    </div>
+  `;
+
+  openModal(html);
+  const winSvg = document.getElementById('demo-win-svg');
+  renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_ribbon');
+
+  document.getElementById('btn-close-modal').onclick = closeModal;
+  document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const kind = row.dataset.demo;
+      if (kind === 'vanish') {
+        const el = document.getElementById('demo-vanish-svg');
+        el.classList.remove('vfx-fold');
+        void el.offsetWidth;
+        el.classList.add('vfx-fold');
+        playSfx('vanish');
+        setTimeout(() => el.classList.remove('vfx-fold'), 420);
+      } else if (kind === 'winbeam') {
+        clearWinLine(winSvg);
+        void winSvg.getBoundingClientRect();
+        renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_ribbon');
+        playSfx('win');
+      } else {
+        playSfx('ui_click');
+      }
+    });
+  });
+}
+
+function openModal(html) {
+  const root = document.getElementById('modal-root');
+  document.getElementById('modal-card').innerHTML = html;
+  root.classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modal-root').classList.add('hidden');
+  document.getElementById('modal-card').innerHTML = '';
+}
+
+function showToast(text) {
+  const box = document.getElementById('toast-container');
+  if (!box || !text) return;
+  const item = document.createElement('div');
+  item.className = 'toast-item';
+  item.textContent = text;
+  box.appendChild(item);
+  setTimeout(() => item.remove(), 3200);
+}
+
+function switchTab(tabId, force = false) {
+  if (!force && session && activeTab === 'play' && tabId !== 'play') {
+    if (session.state?.status === 'playing') {
+      if (!confirm('對局正在進行中，確定要離開目前棋盤嗎？')) return;
+    }
+    exitCurrentSession();
+  }
+  activeTab = tabId;
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.stage-view').forEach(v => v.classList.remove('active'));
+
+  if (tabId === 'play') {
+    unmountHub();
+    document.getElementById('view-play').classList.add('active');
+  } else if (tabId === 'puzzle') {
+    unmountHub();
+    document.getElementById('view-puzzle').classList.add('active');
+    renderDailyPuzzleLobbyCard();
+  } else {
+    const hubEl = document.getElementById('view-hub');
+    hubEl.classList.add('active');
+    mountHub(tabId, hubEl);
+  }
+}
+
+async function renderDailyPuzzleLobbyCard() {
+  const dateKey = getTaiwanDateKey(getServerNow());
+  document.getElementById('puzzle-date-tag').textContent = dateKey;
+  const box = document.getElementById('puzzle-card-meta');
+  box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">引擎正在演算並驗證今日殘局…</div>`;
+
+  const p = await ensureDailyPuzzleLoaded();
+  if (!p) {
+    box.innerHTML = `<div style="font-size:13px;color:var(--danger);margin:8px 0;">殘局生成異常，請重新整理網頁</div>`;
+    return;
+  }
+
+  const user = getCurrentUser();
+  const solved = Boolean(user?.daily?.[dateKey]?.puzzleSolved);
+  const streak = user?.stats?.dailyPuzzle?.currentStreak || 0;
+  box.innerHTML = `
+    <div style="font-size:13px;margin:8px 0;line-height:1.6;">
+      <div>今日題目：<strong>${escapeHtml(p.title)}</strong>（${p.stepsToWin} 步必勝）</div>
+      <div>難度星級：<span style="color:var(--p3-color);letter-spacing:1px;">${renderStarsText(p.stars)}</span>（${p.stars} 星）</div>
+      <div style="color:var(--text-muted);">狀態：${solved ? '今日已通關 ✓' : '尚未通關'} · 連續通關：${streak} 天</div>
+    </div>
+  `;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+async function lazyInitFirebase() {
+  if (!CONFIG.FIREBASE.apiKey || CONFIG.FIREBASE.apiKey === 'YOUR_API_KEY') return null;
+  try {
+    const base = 'https://www.gstatic.com/firebasejs/10.12.2';
+    await loadScript(`${base}/firebase-app-compat.js`);
+    await Promise.all([
+      loadScript(`${base}/firebase-auth-compat.js`),
+      loadScript(`${base}/firebase-database-compat.js`)
+    ]);
+    if (!window.firebase.apps.length) window.firebase.initializeApp(CONFIG.FIREBASE);
+    return {
+      auth: window.firebase.auth(),
+      db: window.firebase.database(),
+      GoogleAuthProvider: window.firebase.auth.GoogleAuthProvider,
+      ServerValue: window.firebase.database.ServerValue
+    };
+  } catch (err) {
+    console.warn('[App] Firebase lazy load failed:', err);
+    return null;
+  }
+}
+
+function setupPwaInstall() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const installBtn = document.getElementById('btn-install-app');
+  if (!installBtn) return;
+
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  if (isStandalone) return;
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installBtn.classList.remove('hidden');
   });
 
-  const p0 = cellCenter(winLine[0]);
-  const p1 = cellCenter(winLine[winLine.length - 1]);
-  const colorVar = `var(--p${winnerPlayer}-color)`;
+  if (isIos) installBtn.classList.remove('hidden');
 
-  let markup = '';
-
-  if (spec.style === 'ribbon') {
-    markup = `
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="16" stroke-opacity="0.32" stroke-linecap="butt"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="7" stroke-linecap="butt"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="var(--bg-app)" stroke-width="2" stroke-dasharray="10 8" stroke-linecap="butt"/>
-    `;
-  } else if (spec.style === 'dual') {
-    const dx = p1.x - p0.x;
-    const dy = p1.y - p0.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * (spec.offsetPx || 8);
-    const ny = (dx / len) * (spec.offsetPx || 8);
-    markup = `
-      <line class="win-beam" pathLength="100" x1="${p0.x + nx}" y1="${p0.y + ny}" x2="${p1.x + nx}" y2="${p1.y + ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x - nx}" y1="${p0.y - ny}" x2="${p1.x - nx}" y2="${p1.y - ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
-    `;
-  } else if (spec.style === 'pulse') {
-    const segments = 10;
-    const dx = p1.x - p0.x;
-    const dy = p1.y - p0.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const pts1 = [`${p0.x},${p0.y}`];
-    const pts2 = [`${p0.x},${p0.y}`];
-    for (let i = 1; i < segments; i++) {
-      const t = i / segments;
-      const amp = (i % 2 === 0 ? 1 : -1) * 14;
-      pts1.push(`${(p0.x + dx * t + nx * amp).toFixed(1)},${(p0.y + dy * t + ny * amp).toFixed(1)}`);
-      pts2.push(`${(p0.x + dx * t - nx * (amp * 0.65)).toFixed(1)},${(p0.y + dy * t - ny * (amp * 0.65)).toFixed(1)}`);
+  installBtn.onclick = async () => {
+    playSfx('ui_click');
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        installBtn.classList.add('hidden');
+        showToast('已開始安裝至桌面！');
+      }
+      deferredInstallPrompt = null;
+    } else if (isIos) {
+      openModal(`
+        <h3 style="margin-bottom:8px;">安裝到 iPhone / iPad 桌面</h3>
+        <ol style="font-size:13px;color:var(--text-muted);padding-left:18px;line-height:1.8;margin-bottom:14px;">
+          <li>點擊 Safari 瀏覽器底部（或右上角）的 <strong>「分享 ⬆」</strong> 圖示。</li>
+          <li>往下滑動選單，點擊 <strong>「加入主畫面」</strong> 即可建立全螢幕 App 圖示！</li>
+        </ol>
+        <button class="btn-primary btn-lg" id="btn-close-ios-guide">我知道了</button>
+      `);
+      document.getElementById('btn-close-ios-guide').onclick = closeModal;
     }
-    pts1.push(`${p1.x},${p1.y}`);
-    pts2.push(`${p1.x},${p1.y}`);
-    markup = `
-      <polyline class="win-beam win-beam-glow" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.32" stroke-linecap="round" stroke-linejoin="round"/>
-      <polyline class="win-beam" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>
-      <polyline class="win-beam" pathLength="100" points="${pts2.join(' ')}" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-    `;
-  } else if (spec.style === 'aurora') {
-    markup = `
-      <defs>
-        <linearGradient id="auroraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#38bdf8"/>
-          <stop offset="50%" stop-color="#f472b6"/>
-          <stop offset="100%" stop-color="#fbbf24"/>
-        </linearGradient>
-      </defs>
-      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="22" stroke-opacity="0.32" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.85" stroke-linecap="round"/>
-    `;
-  } else {
-    markup = `
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-    `;
-  }
-
-  svgLayer.innerHTML = markup;
+  };
 }
 
-export function clearWinLine(svgLayer) {
-  if (svgLayer) svgLayer.innerHTML = '';
+async function bootstrap() {
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  BoardPool.init(document.getElementById('board-grid'), document.getElementById('winline-layer'), onBoardCellClick);
+  setupPwaInstall();
+
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => { playSfx('ui_click'); switchTab(btn.dataset.tab); });
+  });
+
+  document.getElementById('btn-top-coins').onclick = () => switchTab('shop');
+  document.getElementById('btn-rule-corner').onclick = openRuleCornerModal;
+  document.getElementById('modal-backdrop').onclick = closeModal;
+  document.getElementById('btn-arena-exit').onclick = () => exitCurrentSession();
+
+  const muteBtn = document.getElementById('btn-top-mute');
+  const syncMuteIcon = () => { muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊'; };
+  syncMuteIcon();
+  muteBtn.onclick = () => { setMuted(!getAudioSettings().muted); syncMuteIcon(); };
+
+  document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(btn => {
+    btn.onclick = () => {
+      playSfx('ui_click');
+      lobbyModeId = btn.dataset.mode;
+      document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      updateLobbyTierCard(getCurrentUser());
+    };
+  });
+
+  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value);
+  document.getElementById('btn-start-passplay').onclick = () => startPassPlaySession(lobbyModeId);
+  document.getElementById('btn-start-tutorial').onclick = () => startTutorialSession(lobbyModeId);
+  document.getElementById('btn-start-daily-puzzle').onclick = () => startDailyPuzzleSession();
+
+  document.getElementById('btn-start-ranked').onclick = async () => {
+    const res = await joinQueue(lobbyModeId);
+    if (!res.ok) {
+      if (res.reason === 'cooldown') showToast(`排隊冷卻中，請於 ${res.remainSec} 秒後再試`);
+      else showToast('目前為離線模式，請先確認網路連線');
+    }
+  };
+
+  document.getElementById('btn-open-custom').onclick = () => {
+    openModal(`
+      <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
+      <button class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
+        <button class="btn-secondary" id="btn-modal-join-room">加入</button>
+      </div>
+    `);
+    document.getElementById('btn-modal-create-room').onclick = async () => {
+      const r = await createCustomRoom(lobbyModeId);
+      if (r.ok) { closeModal(); showToast(`已建立房間：${r.roomCode}`); }
+      else showToast('離線狀態無法建立房間');
+    };
+    document.getElementById('btn-modal-join-room').onclick = async () => {
+      const r = await joinCustomRoom(document.getElementById('input-room-code').value);
+      if (r.ok) closeModal();
+      else showToast('找不到該房間或房號格式錯誤');
+    };
+  };
+
+  initWorker();
+  ensureDailyPuzzleLoaded().then(() => {
+    if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
+  }).catch(() => {});
+
+  const fb = await lazyInitFirebase();
+  await initAccount(fb);
+
+  subscribeAccount((user) => {
+    if (!user) return;
+    applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
+    setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
+    document.getElementById('top-identity').innerHTML = renderIdentityBadge(user.profile?.name, user.profile?.equipped?.frame);
+    document.getElementById('top-coins-val').textContent = String(user.wallet?.coins ?? 0);
+    updateLobbyTierCard(user);
+    for (const t of popToastQueue()) {
+      showToast(String(t.text || '').replace('解鎖成就：undefined', '🏆 獲得新獎盃！'));
+    }
+  });
+
+  initNetwork(fb, {
+    onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
+    onQueueUpdate: (q) => {
+      if (q.active) {
+        openModal(`
+          <h3 style="margin-bottom:8px;">配對對手中…</h3>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">模式：${CONFIG.MODES[q.modeId].label} · 搜尋分差 ±${q.range}</p>
+          <div id="queue-ai-offer-slot"></div>
+          <button class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
+        `);
+        document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
+      } else if (document.getElementById('btn-cancel-queue')) closeModal();
+    },
+    onAiFillOffer: (modeId) => {
+      const slot = document.getElementById('queue-ai-offer-slot');
+      if (!slot) return;
+      slot.innerHTML = `<button class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
+      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3'); };
+    },
+    onRoomStateChange: async ({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) => {
+      closeModal();
+      const seatsArr = Object.values(roomData.seats || {});
+      const appearances = seatsArr.map((s, idx) => resolveSeatAppearance(idx, s?.loadoutSnapshot, { isSelf: idx === mySeat, cleanView }));
+      const isFirstEnter = !session || session.roomId !== roomId;
+      const prevLen = session?.lastDeltaCount ?? 0;
+
+      session = {
+        type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
+        roomId, modeId, mySeat, roomData, state: engineState, seats: seatsArr, appearances,
+        previewDeltas: roomType === 'ranked' ? previewMatchDelta(modeId, seatsArr) : null,
+        hasClock: true, lastDeltaCount: deltas.length,
+        summaryShown: isFirstEnter ? false : session?.summaryShown,
+        lastSummary: isFirstEnter ? null : session?.lastSummary
+      };
+
+      if (isFirstEnter) {
+        playSfx('match_found');
+        enterArenaUI(`${CONFIG.MODES[modeId].label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+      } else if (deltas.length === prevLen + 1) {
+        await BoardPool.playDeltaTransition(deltas[deltas.length - 1], engineState, appearances);
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1 });
+      } else {
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+      }
+
+      renderSeatPlaques();
+      renderArenaControls();
+      updateArenaStatusText();
+      startClockLoop();
+
+      if (roomType === 'custom' && engineState.status !== 'playing' && !session.summaryShown) {
+        session.summaryShown = true;
+        const trophies = await collectAndAutoClaimNewTrophies();
+        const isWin = engineState.status === 'won' && engineState.winner === mySeat + 1;
+        const isDraw = engineState.status === 'draw';
+        setTimeout(() => {
+          showMatchSummaryModal({
+            outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
+            headline: isWin ? '好友對戰獲勝！' : isDraw ? '雙方和局' : '好友對戰落敗',
+            subline: `房號：${roomId} · 共 ${engineState.ply} 手`,
+            scoreLine: '好友房（不增減排位分）',
+            coinsEarned: CONFIG.ECONOMY.rewards.customComplete,
+            trophies,
+            replayLabel: mySeat >= 0 ? '原地再戰' : null,
+            onReplay: mySeat >= 0 ? () => restartCustomRoom() : null
+          });
+          renderArenaControls();
+        }, 850);
+      }
+    },
+    onMatchSettled: async (report) => {
+      if (!report?.settled) return;
+      const dStr = report.delta >= 0 ? `+${report.delta}` : `${report.delta}`;
+      const trophies = await collectAndAutoClaimNewTrophies();
+      const modeId = session?.modeId || lobbyModeId;
+
+      if (session) session.summaryShown = true;
+      await new Promise(r => setTimeout(r, 850));
+
+      showMatchSummaryModal({
+        outcomeType: report.result,
+        headline: report.result === 'win' ? '排位賽勝利！' : report.result === 'draw' ? '雙方和局' : '排位賽落敗',
+        subline: `段位：${report.tierRes.nextTier.name}`,
+        scoreLine: `${report.tierRes.nextScore} 分（${dStr}）`,
+        coinsEarned: report.grantedCoins || 0,
+        trophies,
+        replayLabel: '再配對一局',
+        onReplay: async () => {
+          exitCurrentSession();
+          await joinQueue(modeId);
+        }
+      });
+      renderArenaControls();
+    },
+    onRoomError: (msg) => { showToast(msg); exitCurrentSession(); }
+  });
+
+  initHub(fb, {
+    getServerNow,
+    requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
+      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress).then(r => r?.report),
+    cancelPostAnalysis: cancelWorkerAll,
+    getCleanView: () => cleanView,
+    onCleanViewChange: (val) => {
+      cleanView = Boolean(val);
+      try { localStorage.setItem(STORAGE_CLEAN_VIEW, cleanView ? '1' : '0'); } catch (_) {}
+      showToast(cleanView ? '已開啟純淨視角' : '已關閉純淨視角');
+    },
+    onBadgeCountChange: (count) => {
+      const b = document.getElementById('nav-profile-badge');
+      if (!b) return;
+      b.textContent = String(count);
+      b.classList.toggle('hidden', count <= 0);
+    },
+    onToast: showToast
+  });
+
+  if (fb) setTimeout(() => tryResumeRankedRoom(), 800);
 }
 
-export function renderIdentityBadge(name, frameId = 'frame_default') {
-  const frameItem = ITEM_MAP.get(frameId) || ITEM_MAP.get('frame_default');
-  const safeName = escapeHtml(name || '旅人');
-  return `<span class="id-badge ${frameItem.spec.cssClass}"><span class="id-name">${safeName}</span></span>`;
+function updateLobbyTierCard(user) {
+  const el = document.getElementById('lobby-tier-info');
+  if (!el || !user) return;
+  const score = user.ratings?.[CONFIG.MODES[lobbyModeId].ratingKey]?.score ?? CONFIG.RATING.initialScore;
+  const tier = getTierByScore(score);
+  el.innerHTML = `<span>目前段位：<strong style="color:var(${tier.colorVar})">${tier.name}</strong></span><span><strong>${score}</strong> 分</span>`;
 }
 
 function escapeHtml(str) {
-  return String(str ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+  return String(str ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
+
+bootstrap();
