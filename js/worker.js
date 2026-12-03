@@ -43,8 +43,9 @@ function createMulberry32(seed) {
 }
 
 function encodeStateKey(state) {
-  return `${state.modeId}|${state.turn}|${state.forbiddenCell}|${state.queues[1].join(',')}|${state.queues[2].join(',')}|${state.queues[3].join(',')}`;
+  return `${state.modeId}|${state.turn}|${state.forbiddenCell}|${(state.queues[1] || []).join(',')}|${(state.queues[2] || []).join(',')}|${(state.queues[3] || []).join(',')}`;
 }
+
 
 function ttGet(key, depth) {
   const entry = transpositionTable.get(key);
