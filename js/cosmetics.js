@@ -1,73 +1,61 @@
 /**
- * 部件六：七大幾何造型系統與渲染管線 (js/cosmetics.js)
- * 版本：v1.0.2
- * - 七大槽位：5 個同步實體層 (piece, vanish, line, frame, title) + 2 個本地環境層 (theme, audio)
- * - 座位索引防撞：每套 piece 原生提供 3 組獨立 SVG 輪廓 shapes[0..2] (viewBox="0 0 60 60", pathLength="100")
- * - 色票分離：棋子顏色一律繼承本地棋盤主題注入的 CSS Variables (--p1-color ~ --p3-color)
- * - 純淨競技視角 (Clean View) 與未知 ID 安全降級
+ * 部件六：幾何造型系統與炫酷特效渲染管線 (js/cosmetics.js)
+ * 版本：v1.1.0（高辨識度棋子、炫酷霓虹光束、強化消失特效與名牌流光框）
  */
 
 import { CONFIG } from './config.js';
 
 const P = CONFIG.ECONOMY.prices;
 
-/* ==========================================================================
- * 一、 七大槽位宣告式造型註冊表 (COSMETIC_REGISTRY)
- * ========================================================================== */
-
 export const COSMETIC_REGISTRY = Object.freeze([
-  // -------------------- 1. 棋子形態 (piece - 實體層) --------------------
+  // -------------------- 1. 棋子形態 (piece) --------------------
   {
     id: 'piece_default',
     slot: 'piece',
-    name: '極簡幾何',
-    desc: '經典高對比幾何線條（X / O / △）',
+    name: '極簡線條',
+    desc: '經典高對比幾何（X / O / △）',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: {
-      strokeWidth: 4.8,
+      strokeWidth: 5.0,
       shapes: [
-        // 座位 0 (先手)
-        '<path pathLength="100" d="M16 16 L44 44"/><path pathLength="100" d="M44 16 L16 44"/>',
-        // 座位 1 (次手)
-        '<circle pathLength="100" cx="30" cy="30" r="15"/>',
-        // 座位 2 (三手)
-        '<polygon pathLength="100" points="30,13 46,43 14,43"/>'
+        '<path pathLength="100" d="M15 15 L45 45"/><path pathLength="100" d="M45 15 L15 45"/>',
+        '<circle pathLength="100" cx="30" cy="30" r="16"/>',
+        '<polygon pathLength="100" points="30,12 47,44 13,44"/>'
       ]
     }
   },
   {
-    id: 'piece_origami',
+    id: 'piece_neon_core',
     slot: 'piece',
-    name: '摺紙稜面',
-    desc: '低多邊形摺線與雙層幾何切面',
+    name: '霓虹星核',
+    desc: '雙層發光外框搭配實心能量核心',
     unlockType: 'shop',
     price: P.piece.common,
-    achievementId: null,
     spec: {
-      strokeWidth: 4.0,
+      strokeWidth: 3.6,
+      glow: true,
       shapes: [
-        '<polygon pathLength="100" points="30,10 36,24 50,30 36,36 30,50 24,36 10,30 24,24"/>',
-        '<polygon pathLength="100" points="30,12 45,21 45,39 30,48 15,39 15,21"/><polygon pathLength="100" points="30,20 39,30 30,40 21,30"/>',
-        '<polygon pathLength="100" points="30,11 48,44 12,44"/><path pathLength="100" d="M30 11 L30 44"/>'
+        '<polygon pathLength="100" points="30,8 37,23 52,30 37,37 30,52 23,37 8,30 23,23" fill="currentColor" fill-opacity="0.22"/><circle cx="30" cy="30" r="4" fill="currentColor"/>',
+        '<circle pathLength="100" cx="30" cy="30" r="18" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="30" r="9"/><circle cx="30" cy="30" r="3" fill="currentColor"/>',
+        '<polygon pathLength="100" points="30,9 50,45 10,45" fill="currentColor" fill-opacity="0.2"/><polygon pathLength="100" points="30,22 39,38 21,38"/>'
       ]
     }
   },
   {
-    id: 'piece_chess',
+    id: 'piece_cyber_hex',
     slot: 'piece',
-    name: '抽象棋紋',
-    desc: '取樣自西洋棋王冠、城堡與象的極簡線條',
+    name: '賽博裝甲',
+    desc: '銳利科技切角與機甲鎖定準星',
     unlockType: 'shop',
     price: P.piece.rare,
-    achievementId: null,
     spec: {
-      strokeWidth: 4.2,
+      strokeWidth: 4.0,
+      glow: true,
       shapes: [
-        '<path pathLength="100" d="M16 44 L44 44 L42 22 L35 30 L30 16 L25 30 L18 22 Z"/>',
-        '<path pathLength="100" d="M18 44 L42 44 M21 44 L21 20 L26 20 L26 25 L34 25 L34 20 L39 20 L39 44"/>',
-        '<path pathLength="100" d="M18 44 L42 44 M30 14 C22 22 22 36 24 44 M30 14 C38 22 38 36 36 44 M26 28 L34 28"/>'
+        '<path pathLength="100" d="M12 18 L18 12 L30 24 L42 12 L48 18 L36 30 L48 42 L42 48 L30 36 L18 48 L12 42 L24 30 Z" fill="currentColor" fill-opacity="0.25"/>',
+        '<polygon pathLength="100" points="30,9 48,19 48,41 30,51 12,41 12,19" fill="currentColor" fill-opacity="0.2"/><path pathLength="100" d="M22 30 H38 M30 22 V38"/>',
+        '<polygon pathLength="100" points="30,8 50,28 30,50 10,28" fill="currentColor" fill-opacity="0.25"/><circle cx="30" cy="29" r="5" fill="currentColor"/>'
       ]
     }
   },
@@ -75,21 +63,21 @@ export const COSMETIC_REGISTRY = Object.freeze([
     id: 'piece_orbital',
     slot: 'piece',
     name: '星軌共鳴',
-    desc: '交錯雙環與光核構成的軌道圖騰',
+    desc: '交錯行星軌道與高能光環',
     unlockType: 'shop',
     price: P.piece.epic,
-    achievementId: null,
     spec: {
-      strokeWidth: 3.8,
+      strokeWidth: 3.4,
+      glow: true,
       shapes: [
-        '<ellipse pathLength="100" cx="30" cy="30" rx="18" ry="8" transform="rotate(45 30 30)"/><ellipse pathLength="100" cx="30" cy="30" rx="18" ry="8" transform="rotate(-45 30 30)"/>',
-        '<circle pathLength="100" cx="30" cy="30" r="16"/><circle pathLength="100" cx="30" cy="30" r="7"/>',
-        '<polygon pathLength="100" points="30,11 47,42 13,42"/><circle pathLength="100" cx="30" cy="32" r="5"/>'
+        '<ellipse pathLength="100" cx="30" cy="30" rx="20" ry="8" transform="rotate(45 30 30)"/><ellipse pathLength="100" cx="30" cy="30" rx="20" ry="8" transform="rotate(-45 30 30)"/><circle cx="30" cy="30" r="5" fill="currentColor"/>',
+        '<circle pathLength="100" cx="30" cy="30" r="18" stroke-dasharray="14 6"/><circle pathLength="100" cx="30" cy="30" r="11" fill="currentColor" fill-opacity="0.28"/>',
+        '<polygon pathLength="100" points="30,10 49,44 11,44" fill="currentColor" fill-opacity="0.18"/><circle pathLength="100" cx="30" cy="31" r="12"/>'
       ]
     }
   },
 
-  // -------------------- 2. 消失特效 (vanish - 實體層) --------------------
+  // -------------------- 2. 消失特效 (vanish) --------------------
   {
     id: 'vanish_default',
     slot: 'vanish',
@@ -97,51 +85,46 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '俐落縮小並淡出棋盤',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: { cssClass: 'vfx-default', durationMs: 320 }
   },
   {
-    id: 'vanish_reverse',
+    id: 'vanish_shockwave',
     slot: 'vanish',
-    name: '筆跡倒帶',
-    desc: '沿著落子筆畫逆向收回消散',
+    name: '超新星爆裂',
+    desc: '瞬間膨脹閃光後震盪瓦解',
     unlockType: 'shop',
     price: P.vanish.common,
-    achievementId: null,
-    spec: { cssClass: 'vfx-reverse', durationMs: 380 }
+    spec: { cssClass: 'vfx-shockwave', durationMs: 420 }
   },
   {
-    id: 'vanish_fold',
+    id: 'vanish_glitch',
     slot: 'vanish',
-    name: '摺疊坍縮',
-    desc: '沿水平軸壓縮成細線後熄滅',
+    name: '故障訊號',
+    desc: '賽博錯位閃爍並撕裂消散',
     unlockType: 'shop',
     price: P.vanish.common,
-    achievementId: null,
-    spec: { cssClass: 'vfx-fold', durationMs: 360 }
+    spec: { cssClass: 'vfx-glitch', durationMs: 400 }
   },
   {
     id: 'vanish_bokeh',
     slot: 'vanish',
     name: '光學散景',
-    desc: '柔焦擴散如鏡頭失焦般消融',
+    desc: '柔焦過曝擴散如光暈融化',
     unlockType: 'shop',
     price: P.vanish.rare,
-    achievementId: null,
-    spec: { cssClass: 'vfx-bokeh', durationMs: 400 }
+    spec: { cssClass: 'vfx-bokeh', durationMs: 420 }
   },
   {
     id: 'vanish_singularity',
     slot: 'vanish',
-    name: '引力收束',
-    desc: '高速旋轉並坍縮至中心奇點',
+    name: '黑洞漩渦',
+    desc: '高速旋轉扭曲並吸入奇點',
     unlockType: 'shop',
     price: P.vanish.epic,
-    achievementId: null,
-    spec: { cssClass: 'vfx-singularity', durationMs: 420 }
+    spec: { cssClass: 'vfx-singularity', durationMs: 460 }
   },
 
-  // -------------------- 3. 勝利連線 (line - 實體層) --------------------
+  // -------------------- 3. 勝利連線光束 (line) --------------------
   {
     id: 'line_default',
     slot: 'line',
@@ -149,41 +132,37 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '單道俐落雷射貫穿連線',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
-    spec: { style: 'solid', strokeWidth: 5 }
+    spec: { style: 'solid', strokeWidth: 6 }
   },
   {
     id: 'line_dual',
     slot: 'line',
-    name: '雙軌平行',
-    desc: '兩道平行光束同步劃過棋盤',
+    name: '雙軌電漿',
+    desc: '兩道高能平行光束加上中央白熱核心',
     unlockType: 'shop',
     price: P.line.common,
-    achievementId: null,
-    spec: { style: 'dual', strokeWidth: 3.2, offsetPx: 4 }
+    spec: { style: 'dual', strokeWidth: 4.5, offsetPx: 8 }
   },
   {
     id: 'line_aurora',
     slot: 'line',
-    name: '極光漸層',
-    desc: '帶有流光漸層與外發光的寬幅光帶',
+    name: '彩虹極光',
+    desc: '多層霓虹發光寬幅彩虹流光帶',
     unlockType: 'shop',
     price: P.line.rare,
-    achievementId: null,
-    spec: { style: 'aurora', strokeWidth: 7 }
+    spec: { style: 'aurora', strokeWidth: 10 }
   },
   {
     id: 'line_pulse',
     slot: 'line',
-    name: '高壓脈衝',
-    desc: '折線電流脈衝貫穿勝利格位',
+    name: '高壓雷電',
+    desc: '雙重鋸齒閃電電弧貫穿勝利格位',
     unlockType: 'shop',
     price: P.line.epic,
-    achievementId: null,
-    spec: { style: 'pulse', strokeWidth: 4 }
+    spec: { style: 'pulse', strokeWidth: 5 }
   },
 
-  // -------------------- 4. 名牌框 (frame - 實體層) --------------------
+  // -------------------- 4. 名牌框 (frame) --------------------
   {
     id: 'frame_default',
     slot: 'frame',
@@ -191,133 +170,39 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '低調乾淨的預設銘牌邊框',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: { cssClass: 'frame-default' }
   },
   {
     id: 'frame_rosegold',
     slot: 'frame',
-    name: '玫瑰金絲',
-    desc: '微金屬光澤的玫瑰金細邊框',
+    name: '鎏金光暈',
+    desc: '金屬漸層外發光高質感銘牌框',
     unlockType: 'shop',
     price: P.frame.common,
-    achievementId: null,
     spec: { cssClass: 'frame-rosegold' }
   },
   {
     id: 'frame_prism',
     slot: 'frame',
-    name: '稜鏡光環',
-    desc: '多角切面漸層流光銘牌框',
+    name: '霓虹流光',
+    desc: '會流動變色的動態霓虹銘牌框',
     unlockType: 'shop',
     price: P.frame.rare,
-    achievementId: null,
     spec: { cssClass: 'frame-prism' }
   },
 
-  // -------------------- 5. 稱號 (title - 實體層) --------------------
+  // -------------------- 5. 保留槽位 (title - 預設空白) --------------------
   {
     id: 'title_none',
     slot: 'title',
-    name: '無稱號',
-    desc: '不顯示額外稱號',
+    name: '無',
+    desc: '不顯示額外文字',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: { text: '' }
   },
-  {
-    id: 'title_novice',
-    slot: 'title',
-    name: '初露鋒芒',
-    desc: '達成成就「初露鋒芒」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_first_win',
-    spec: { text: '初露鋒芒' }
-  },
-  {
-    id: 'title_unstoppable',
-    slot: 'title',
-    name: '連勝破竹',
-    desc: '達成成就「連勝破竹」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_streak_5',
-    spec: { text: '連勝破竹' }
-  },
-  {
-    id: 'title_time_assassin',
-    slot: 'title',
-    name: '時間刺客',
-    desc: '達成成就「時間刺客」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_time_assassin',
-    spec: { text: '時間刺客' }
-  },
-  {
-    id: 'title_clutch',
-    slot: 'title',
-    name: '生死一瞬',
-    desc: '達成成就「生死一瞬」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_clutch_win',
-    spec: { text: '生死一瞬' }
-  },
-  {
-    id: 'title_flash',
-    slot: 'title',
-    name: '閃電三連',
-    desc: '達成成就「閃電三連」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_flash_3p',
-    spec: { text: '閃電三連' }
-  },
-  {
-    id: 'title_strategist',
-    slot: 'title',
-    name: '亂世漁翁',
-    desc: '達成成就「亂世漁翁」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_chaos_victor',
-    spec: { text: '亂世漁翁' }
-  },
-  {
-    id: 'title_flawless',
-    slot: 'title',
-    name: '無瑕勝局',
-    desc: '達成成就「無瑕勝局」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_flawless_1v1',
-    spec: { text: '無瑕勝局' }
-  },
-  {
-    id: 'title_solver',
-    slot: 'title',
-    name: '七日解題者',
-    desc: '達成成就「七日解題者」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_puzzle_streak_7',
-    spec: { text: '七日解題者' }
-  },
-  {
-    id: 'title_collector',
-    slot: 'title',
-    name: '幾何收藏家',
-    desc: '達成成就「幾何收藏家」解鎖',
-    unlockType: 'achievement',
-    price: 0,
-    achievementId: 'ach_collector_10',
-    spec: { text: '幾何收藏家' }
-  },
 
-  // -------------------- 6. 棋盤主題 (theme - 本地環境層) --------------------
+  // -------------------- 6. 棋盤主題 (theme) --------------------
   {
     id: 'theme_obsidian',
     slot: 'theme',
@@ -325,7 +210,6 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '預設深色高對比競技主題',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: {
       vars: {
         '--bg-app': '#0c1018',
@@ -337,11 +221,11 @@ export const COSMETIC_REGISTRY = Object.freeze([
         '--text-muted': '#94a3b8',
         '--accent': '#38bdf8',
         '--p1-color': '#38bdf8',
-        '--p1-glow': 'rgba(56, 189, 248, 0.35)',
+        '--p1-glow': 'rgba(56, 189, 248, 0.55)',
         '--p2-color': '#fb7185',
-        '--p2-glow': 'rgba(251, 113, 133, 0.35)',
+        '--p2-glow': 'rgba(251, 113, 133, 0.55)',
         '--p3-color': '#fbbf24',
-        '--p3-glow': 'rgba(251, 191, 36, 0.35)',
+        '--p3-glow': 'rgba(251, 191, 36, 0.55)',
         '--danger': '#ef4444'
       }
     }
@@ -353,7 +237,6 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '溫潤淺色和紙底色搭配高反差印泥與靛藍',
     unlockType: 'shop',
     price: P.theme.common,
-    achievementId: null,
     spec: {
       vars: {
         '--bg-app': '#f5f1e8',
@@ -365,45 +248,44 @@ export const COSMETIC_REGISTRY = Object.freeze([
         '--text-muted': '#64748b',
         '--accent': '#2563eb',
         '--p1-color': '#1d4ed8',
-        '--p1-glow': 'rgba(29, 78, 216, 0.22)',
+        '--p1-glow': 'rgba(29, 78, 216, 0.35)',
         '--p2-color': '#dc2626',
-        '--p2-glow': 'rgba(220, 38, 38, 0.22)',
+        '--p2-glow': 'rgba(220, 38, 38, 0.35)',
         '--p3-color': '#0f766e',
-        '--p3-glow': 'rgba(15, 118, 110, 0.22)',
+        '--p3-glow': 'rgba(15, 118, 110, 0.35)',
         '--danger': '#dc2626'
       }
     }
   },
   {
-    id: 'theme_blueprint',
+    id: 'theme_cyber',
     slot: 'theme',
-    name: '工程藍圖',
-    desc: '深邃製圖藍底搭配高辨識度白、琥珀與翡翠線條',
+    name: '霓虹賽博',
+    desc: '極致深紫夜幕搭配螢光青、桃紅與電光黃',
     unlockType: 'shop',
     price: P.theme.rare,
-    achievementId: null,
     spec: {
       vars: {
-        '--bg-app': '#0a192f',
-        '--bg-surface': '#112240',
-        '--bg-cell': '#162d52',
-        '--bg-cell-hover': '#1d3b6b',
-        '--border-subtle': 'rgba(100, 255, 218, 0.15)',
-        '--text-primary': '#e6f1ff',
-        '--text-muted': '#8892b0',
-        '--accent': '#64ffda',
-        '--p1-color': '#64ffda',
-        '--p1-glow': 'rgba(100, 255, 218, 0.32)',
-        '--p2-color': '#ff9e64',
-        '--p2-glow': 'rgba(255, 158, 100, 0.32)',
-        '--p3-color': '#f472b6',
-        '--p3-glow': 'rgba(244, 114, 182, 0.32)',
-        '--danger': '#f87171'
+        '--bg-app': '#090414',
+        '--bg-surface': '#140a29',
+        '--bg-cell': '#1e113d',
+        '--bg-cell-hover': '#2b1957',
+        '--border-subtle': 'rgba(0, 245, 212, 0.22)',
+        '--text-primary': '#f8fafc',
+        '--text-muted': '#a78bfa',
+        '--accent': '#00f5d4',
+        '--p1-color': '#00f5d4',
+        '--p1-glow': 'rgba(0, 245, 212, 0.65)',
+        '--p2-color': '#ff2a85',
+        '--p2-glow': 'rgba(255, 42, 133, 0.65)',
+        '--p3-color': '#fee440',
+        '--p3-glow': 'rgba(254, 228, 64, 0.65)',
+        '--danger': '#ff2a55'
       }
     }
   },
 
-  // -------------------- 7. 聲學套件 (audio - 本地環境層) --------------------
+  // -------------------- 7. 聲學套件 (audio) --------------------
   {
     id: 'audio_crystal',
     slot: 'audio',
@@ -411,46 +293,38 @@ export const COSMETIC_REGISTRY = Object.freeze([
     desc: '清脆高頻泛音，預設純淨聲學套件',
     unlockType: 'free',
     price: 0,
-    achievementId: null,
     spec: { packId: 'audio_crystal' }
   },
   {
     id: 'audio_wood',
     slot: 'audio',
     name: '原木棋枰',
-    desc: '溫潤低頻瞬態與短噪音，模擬實木落子手感',
+    desc: '溫潤低頻瞬態，模擬實木落子手感',
     unlockType: 'shop',
     price: P.audio.common,
-    achievementId: null,
     spec: { packId: 'audio_wood' }
   },
   {
     id: 'audio_shutter',
     slot: 'audio',
     name: '機械快門',
-    desc: '雙段俐落機械瞬態脈衝，節奏感鮮明',
+    desc: '雙段俐落機械脈衝，節奏感鮮明',
     unlockType: 'shop',
     price: P.audio.rare,
-    achievementId: null,
     spec: { packId: 'audio_shutter' }
   },
   {
     id: 'audio_analog',
     slot: 'audio',
     name: '類比合成器',
-    desc: '柔和低通濾波掃頻與微降調尾韻',
+    desc: '柔和電子掃頻與微降調尾韻',
     unlockType: 'shop',
     price: P.audio.epic,
-    achievementId: null,
     spec: { packId: 'audio_analog' }
   }
 ]);
 
 const ITEM_MAP = new Map(COSMETIC_REGISTRY.map(item => [item.id, item]));
-
-/* ==========================================================================
- * 二、 查詢、安全降級與純淨競技視角
- * ========================================================================== */
 
 export function getCosmeticItem(itemId) {
   return ITEM_MAP.get(itemId) || null;
@@ -460,9 +334,6 @@ export function getCosmeticsBySlot(slot) {
   return COSMETIC_REGISTRY.filter(item => item.slot === slot);
 }
 
-/**
- * 解析單一座位的最終呈現規格（套用純淨競技視角與未知 ID 安全降級）
- */
 export function resolveSeatAppearance(seatIdx, rawLoadout = {}, { isSelf = false, cleanView = false } = {}) {
   const def = CONFIG.COSMETIC_SLOTS.defaults;
   const safeId = (slot, id) => {
@@ -475,51 +346,33 @@ export function resolveSeatAppearance(seatIdx, rawLoadout = {}, { isSelf = false
   const vanishId = forceMinimal ? def.vanish : safeId('vanish', rawLoadout?.vanish);
   const lineId = forceMinimal ? def.line : safeId('line', rawLoadout?.line);
   const frameId = safeId('frame', rawLoadout?.frame);
-  const titleId = safeId('title', rawLoadout?.title);
-  const titleText = ITEM_MAP.get(titleId)?.spec?.text || '';
-
-  return { seatIdx, pieceId, vanishId, lineId, frameId, titleId, titleText };
+  return { seatIdx, pieceId, vanishId, lineId, frameId, titleId: 'title_none', titleText: '' };
 }
 
-/**
- * 依 AI 難度配發固定幾何造型組合
- */
 export function getAiLoadout(profileKey = 'lv2') {
   const presets = {
-    lv1: { piece: 'piece_default', vanish: 'vanish_default', line: 'line_default', frame: 'frame_default', title: 'title_none' },
-    lv2: { piece: 'piece_origami', vanish: 'vanish_fold',    line: 'line_default', frame: 'frame_default', title: 'title_none' },
-    lv3: { piece: 'piece_chess',   vanish: 'vanish_reverse', line: 'line_dual',    frame: 'frame_rosegold', title: 'title_novice' },
-    lv4: { piece: 'piece_orbital', vanish: 'vanish_singularity', line: 'line_pulse', frame: 'frame_prism', title: 'title_flawless' }
+    lv1: { piece: 'piece_default',   vanish: 'vanish_default',     line: 'line_default', frame: 'frame_default' },
+    lv2: { piece: 'piece_neon_core', vanish: 'vanish_shockwave',   line: 'line_dual',    frame: 'frame_default' },
+    lv3: { piece: 'piece_cyber_hex', vanish: 'vanish_glitch',      line: 'line_aurora',  frame: 'frame_rosegold' },
+    lv4: { piece: 'piece_orbital',   vanish: 'vanish_singularity', line: 'line_pulse',   frame: 'frame_prism' }
   };
   return presets[profileKey] || presets.lv2;
 }
 
-/* ==========================================================================
- * 三、 SVG 棋子、消失特效、勝利光束與主題渲染函式
- * ========================================================================== */
-
-/**
- * 依造型 ID 與座位索引 (0|1|2) 產出防撞 SVG 內部片段
- */
 export function resolvePieceSVG(pieceId, seatIdx) {
   const item = ITEM_MAP.get(pieceId) || ITEM_MAP.get('piece_default');
   const idx = Math.max(0, Math.min(2, Number(seatIdx) || 0));
   const shapeMarkup = item.spec.shapes[idx] || item.spec.shapes[0];
   const sw = item.spec.strokeWidth || 4.5;
-  return `<g fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${shapeMarkup}</g>`;
+  const glowStyle = item.spec.glow ? 'style="filter: drop-shadow(0 0 5px currentColor);"' : '';
+  return `<g ${glowStyle} fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${shapeMarkup}</g>`;
 }
 
-/**
- * 取得消失特效 CSS class 與基準時長
- */
 export function getVanishSpec(vanishId) {
   const item = ITEM_MAP.get(vanishId) || ITEM_MAP.get('vanish_default');
   return item.spec;
 }
 
-/**
- * 將本地棋盤主題 CSS Variables 一次性寫入 :root
- */
 export function applyBoardTheme(themeId) {
   if (typeof document === 'undefined') return;
   const item = ITEM_MAP.get(themeId) || ITEM_MAP.get('theme_obsidian');
@@ -529,13 +382,6 @@ export function applyBoardTheme(themeId) {
   }
 }
 
-/**
- * 於棋盤上層 SVG 容器繪製勝者連線光束
- * @param {SVGSVGElement} svgLayer (viewBox="0 0 500 500")
- * @param {number[]} winLine 勝利格位陣列 (例如 [0, 6, 12, 18])
- * @param {number} winnerPlayer 1 | 2 | 3
- * @param {string} lineId
- */
 export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_default') {
   if (!svgLayer || !Array.isArray(winLine) || winLine.length < 2) return;
 
@@ -557,34 +403,54 @@ export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_de
     const dx = p1.x - p0.x;
     const dy = p1.y - p0.y;
     const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * (spec.offsetPx || 4);
-    const ny = (dx / len) * (spec.offsetPx || 4);
+    const nx = (-dy / len) * (spec.offsetPx || 8);
+    const ny = (dx / len) * (spec.offsetPx || 8);
     markup = `
+      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="18" stroke-opacity="0.25" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x + nx}" y1="${p0.y + ny}" x2="${p1.x + nx}" y2="${p1.y + ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x - nx}" y1="${p0.y - ny}" x2="${p1.x - nx}" y2="${p1.y - ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
     `;
   } else if (spec.style === 'pulse') {
-    const segments = 8;
+    const segments = 10;
     const dx = p1.x - p0.x;
     const dy = p1.y - p0.y;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
-    const pts = [`${p0.x},${p0.y}`];
+    const pts1 = [`${p0.x},${p0.y}`];
+    const pts2 = [`${p0.x},${p0.y}`];
     for (let i = 1; i < segments; i++) {
       const t = i / segments;
-      const amp = (i % 2 === 0 ? 1 : -1) * 7;
-      pts.push(`${(p0.x + dx * t + nx * amp).toFixed(1)},${(p0.y + dy * t + ny * amp).toFixed(1)}`);
+      const amp = (i % 2 === 0 ? 1 : -1) * 14;
+      pts1.push(`${(p0.x + dx * t + nx * amp).toFixed(1)},${(p0.y + dy * t + ny * amp).toFixed(1)}`);
+      pts2.push(`${(p0.x + dx * t - nx * (amp * 0.65)).toFixed(1)},${(p0.y + dy * t - ny * (amp * 0.65)).toFixed(1)}`);
     }
-    pts.push(`${p1.x},${p1.y}`);
-    markup = `<polyline class="win-beam" pathLength="100" points="${pts.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    pts1.push(`${p1.x},${p1.y}`);
+    pts2.push(`${p1.x},${p1.y}`);
+    markup = `
+      <polyline class="win-beam win-beam-glow" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline class="win-beam" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline class="win-beam" pathLength="100" points="${pts2.join(' ')}" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    `;
   } else if (spec.style === 'aurora') {
     markup = `
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth + 6}" stroke-opacity="0.28" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
+      <defs>
+        <linearGradient id="auroraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#38bdf8"/>
+          <stop offset="50%" stop-color="#f472b6"/>
+          <stop offset="100%" stop-color="#fbbf24"/>
+        </linearGradient>
+      </defs>
+      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="24" stroke-opacity="0.35" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="3" stroke-opacity="0.85" stroke-linecap="round"/>
     `;
   } else {
-    markup = `<line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>`;
+    markup = `
+      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.3" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
+    `;
   }
 
   svgLayer.innerHTML = markup;
@@ -594,17 +460,10 @@ export function clearWinLine(svgLayer) {
   if (svgLayer) svgLayer.innerHTML = '';
 }
 
-/**
- * 渲染統一的名牌框與稱號 HTML（供排行榜、個人檔案與對戰銘牌共用）
- */
-export function renderIdentityBadge(name, frameId = 'frame_default', titleId = 'title_none') {
+export function renderIdentityBadge(name, frameId = 'frame_default') {
   const frameItem = ITEM_MAP.get(frameId) || ITEM_MAP.get('frame_default');
-  const titleItem = ITEM_MAP.get(titleId) || ITEM_MAP.get('title_none');
   const safeName = escapeHtml(name || '旅人');
-  const titleText = titleItem.spec.text;
-  const titleHtml = titleText ? `<span class="id-title">${escapeHtml(titleText)}</span>` : '';
-
-  return `<span class="id-badge ${frameItem.spec.cssClass}"><span class="id-name">${safeName}</span>${titleHtml}</span>`;
+  return `<span class="id-badge ${frameItem.spec.cssClass}"><span class="id-name">${safeName}</span></span>`;
 }
 
 function escapeHtml(str) {
