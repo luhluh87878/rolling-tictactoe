@@ -1,10 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v1.0.2
- * - 無痛匿名建檔與 Google 帳號綁定（含 credential-already-in-use 衝突處理）
- * - 賽前預期加減分試算 (previewMatchDelta)
- * - 個人獨立冪等結算 (Independent Idempotent Settlement)：對 /users/{uid} 執行單一原子交易
- * - 經濟錢包、每日任務（UTC+8 確定性抽樣）、每日難題連續天數、宣告式成就與六大即時榜同步
+ * 版本：v3.1.0（補齊解謎連勝回傳 streak、修正獎盃吐司文案、report 帶入 matchType、換框即時同步榜單）
  */
 
 import {
@@ -61,7 +57,7 @@ export function popToastQueue() {
 }
 
 /**
- * 輸出 5 個同步實體層造型快照，供部件五入座寫入房間
+ * 輸出同步實體層造型快照，供部件五入座寫入房間
  */
 export function getLoadoutSnapshot() {
   const eq = userData?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
@@ -373,7 +369,6 @@ export function getDailyTasksForDate(dateKey) {
   const pool = CONFIG.DAILY_TASKS.pool;
   const count = Math.min(CONFIG.DAILY_TASKS.dailyCount, pool.length);
 
-  // 簡易確定性雜湊種子
   let hash = 2166136261;
   for (let i = 0; i < dateKey.length; i++) {
     hash ^= dateKey.charCodeAt(i);
@@ -532,7 +527,7 @@ function trimObjectByTimestamp(obj, limit, tsField = 'ts') {
 }
 
 /* ==========================================================================
- * 五、 個人獨立冪等結算 (Independent Idempotent Settlement - Patch v1.0.2)
+ * 五、 個人獨立冪等結算 (Independent Idempotent Settlement)
  * ========================================================================== */
 
 /**
@@ -619,7 +614,6 @@ export async function settleMatch(payload) {
         maxStreak: Math.max(prevR.maxStreak || 0, nextStreak)
       };
 
-      // 更新先後手細項戰績
       user.stats = user.stats || {};
       if (mySeat === 0) {
         user.stats.firstGames = (user.stats.firstGames || 0) + 1;
@@ -697,6 +691,7 @@ export async function settleMatch(payload) {
     report = {
       settled: true,
       matchId,
+      matchType,
       result,
       delta,
       grantedCoins,
@@ -730,7 +725,7 @@ export async function settleMatch(payload) {
     toastQueue.push({ type: 'tier_up', text: `恭喜晉升至【${report.tierRes.nextTier.name}】！` });
   }
   for (const ach of report?.unlockedAchievements || []) {
-    toastQueue.push({ type: 'achievement', text: `解鎖成就：${ach.name}` });
+    toastQueue.push({ type: 'achievement', text: `🏆 獲得新獎盃：${ach.desc || ach.name || ''}` });
   }
 
   return report || { settled: false };
@@ -748,6 +743,7 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
   const yesterdayKey = getTaiwanDateKey(serverNowMs - 86_400_000);
   let grantedCoins = 0;
   let unlocked = [];
+  let finalStreak = 1;
 
   const updater = (user) => {
     if (!user) return user;
@@ -768,6 +764,7 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
     };
 
     const nextStreak = dp.lastSolvedDate === yesterdayKey ? dp.currentStreak + 1 : 1;
+    finalStreak = nextStreak;
     const nextTotal = dp.totalSolved + 1;
     const nextTotalMs = dp.totalClearTimeMs + Math.max(100, Math.floor(clearTimeMs));
 
@@ -801,9 +798,9 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
   }
 
   for (const ach of unlocked) {
-    toastQueue.push({ type: 'achievement', text: `解鎖成就：${ach.name}` });
+    toastQueue.push({ type: 'achievement', text: `🏆 獲得新獎盃：${ach.desc || ach.name || ''}` });
   }
-  return { ok: true, grantedCoins, unlocked };
+  return { ok: true, grantedCoins, unlocked, streak: finalStreak };
 }
 
 /**
@@ -816,7 +813,6 @@ export async function recordAbortPenalty(serverNowMs = Date.now()) {
   const updater = (user) => {
     if (!user) return user;
     const prev = user.penalty || { abortCount: 0, cooldownUntil: 0, lastAbortAt: 0 };
-    // 若距離上次違規超過 24 小時則重置違規階梯
     const isReset = serverNowMs - (prev.lastAbortAt || 0) > 86_400_000;
     const nextCount = isReset ? 1 : prev.abortCount + 1;
     const cdSec = table[Math.min(nextCount - 1, table.length - 1)];
@@ -884,7 +880,7 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
 }
 
 /**
- * 裝備造型（支援七大槽位：5 實體層 + 2 環境層）
+ * 裝備造型（支援所有實體層與環境層槽位）
  */
 export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs = Date.now()) {
   const allSlots = [
@@ -903,13 +899,16 @@ export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs
 
   if (!isOwned) return { ok: false, reason: 'not_unlocked' };
 
+  if (userData?.profile?.equipped) {
+    userData.profile.equipped[slot] = itemId;
+  }
+
   if (fbDb && currentUid !== 'local_offline_guest') {
     await fbDb.ref(`users/${currentUid}/profile/equipped/${slot}`).set(itemId);
     if (slot === 'frame' || slot === 'title') {
       await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
     }
   } else {
-    userData.profile.equipped[slot] = itemId;
     notifyStore(['profile']);
   }
 
