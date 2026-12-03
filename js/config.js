@@ -91,14 +91,15 @@ const RAW_CONFIG = {
       abortMs: 30_000,
       timeoutGraceMs: 500
     },
-    clock_3p: {
+        clock_3p: {
       initialMs: 120_000,
       incrementMs: 3_000,
       capMs: 180_000,
       warningMs: 15_000,
       abortMs: 30_000,
       timeoutGraceMs: 500
-      ｝
+    }
+
   },
 
   RATING: {
