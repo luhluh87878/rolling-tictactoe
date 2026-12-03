@@ -614,44 +614,71 @@ input[type="range"] {
 
 .preview-pieces, .preview-row, .shop-preview-row {
   display: flex;
+  flex-direction: row;
   justify-content: space-around;
   align-items: center;
   gap: 8px;
   background: var(--bg-cell);
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 12px 8px;
 }
+
 .preview-cell {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   font-size: 11px;
   color: var(--text-muted);
+  min-width: 0;
+  flex: 1;
 }
-.preview-cell svg { width: 46px; height: 46px; }
+
+.preview-cell svg,
+.preview-pieces svg,
+.preview-row svg {
+  width: 40px !important;
+  height: 40px !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+  flex-shrink: 0;
+}
 
 .shop-grid, .item-grid, .cosmetic-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
 }
 
 .shop-card, .item-card, .cosmetic-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 10px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
+
+.shop-card svg, .item-card svg, .cosmetic-card svg {
+  width: 36px !important;
+  height: 36px !important;
+  max-width: 36px !important;
+  max-height: 36px !important;
+  margin: 0 auto;
+}
+
 .shop-card.equipped, .item-card.equipped, .cosmetic-card.equipped,
 .shop-card.selected, .item-card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+
 
 /* 檔案頁卡片、數據格與設定列 */
 .profile-card, .hub-card, .card {
