@@ -450,10 +450,59 @@ export function resolvePieceSVG(pieceId, seatIdx) {
   return `<g ${glowStyle} fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${shapeMarkup}</g>`;
 }
 
+let vfxStylesInjected = false;
+function ensureVfxStylesInjected() {
+  if (vfxStylesInjected || typeof document === 'undefined') return;
+  vfxStylesInjected = true;
+  if (document.getElementById('vfx-injected-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'vfx-injected-styles';
+  style.textContent = `
+    .piece-slot { transform-origin: center; transform-box: fill-box; }
+    .vfx-default { animation: vfxDefault 0.34s ease-in forwards !important; }
+    @keyframes vfxDefault { to { transform: scale(0.45); opacity: 0; } }
+    .vfx-fold { animation: vfxFold 0.4s cubic-bezier(0.4, 0, 0.2, 1) forwards !important; }
+    @keyframes vfxFold {
+      0%   { transform: scale(1, 1); opacity: 1; }
+      45%  { transform: scale(1.18, 0.06); opacity: 0.92; }
+      100% { transform: scale(0, 0); opacity: 0; }
+    }
+    .vfx-shockwave { animation: vfxShockwave 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards !important; }
+    @keyframes vfxShockwave {
+      0%   { transform: scale(1); opacity: 1; filter: brightness(1); }
+      35%  { transform: scale(1.55); opacity: 1; filter: brightness(2.6) drop-shadow(0 0 12px currentColor); }
+      70%  { transform: scale(0.8); opacity: 0.7; filter: brightness(1.8); }
+      100% { transform: scale(1.75); opacity: 0; filter: brightness(3); }
+    }
+    .vfx-glitch { animation: vfxGlitch 0.42s steps(2, end) forwards !important; }
+    @keyframes vfxGlitch {
+      0%   { transform: translate(0, 0) skewX(0deg); opacity: 1; }
+      25%  { transform: translate(-7px, 2px) skewX(20deg); opacity: 0.85; }
+      50%  { transform: translate(7px, -2px) skewX(-20deg); opacity: 0.7; }
+      75%  { transform: translate(-4px, -1px) scale(0.8); opacity: 0.4; }
+      100% { transform: translate(0, 0) scale(0.3); opacity: 0; }
+    }
+    .vfx-bokeh { animation: vfxBokeh 0.44s ease-out forwards !important; }
+    @keyframes vfxBokeh {
+      0%   { transform: scale(1); opacity: 1; filter: blur(0px); }
+      100% { transform: scale(1.6); opacity: 0; filter: blur(6px) brightness(1.9); }
+    }
+    .vfx-singularity { animation: vfxSingularity 0.48s cubic-bezier(0.55, 0, 1, 0.45) forwards !important; }
+    @keyframes vfxSingularity {
+      0%   { transform: rotate(0deg) scale(1); opacity: 1; }
+      50%  { transform: rotate(180deg) scale(0.75); opacity: 0.9; filter: brightness(1.7); }
+      100% { transform: rotate(540deg) scale(0); opacity: 0; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 export function getVanishSpec(vanishId) {
+  ensureVfxStylesInjected();
   const item = ITEM_MAP.get(vanishId) || ITEM_MAP.get('vanish_default');
   return item.spec;
 }
+
 
 export function applyBoardTheme(themeId) {
   if (typeof document === 'undefined') return;
