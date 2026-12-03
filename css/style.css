@@ -1,6 +1,6 @@
 /* ==========================================================================
    5×5 輪轉井字棋 全域樣式表 (css/style.css)
-   版本：v3.0.0（完整修復 Hub 商店/排行/檔案排版、SVG 尺寸約束、6 款消失特效）
+   版本：v3.1.0（完整對齊 hub.js 商店/排行/檔案/重播抽屜 Class、補齊宗師色碼與 6 款消失特效）
    ========================================================================== */
 
 :root {
@@ -25,6 +25,7 @@
   --tier-platinum: #2dd4bf;
   --tier-diamond: #60a5fa;
   --tier-master: #c084fc;
+  --tier-grandmaster: #f43f5e;
 }
 
 * {
@@ -504,7 +505,7 @@ input[type="range"] {
   pointer-events: none;
 }
 
-/* ---------- 6 款棋子消失特效（含超新星爆裂與空間折疊） ---------- */
+/* ---------- 6 款棋子消失特效 ---------- */
 .vfx-default { animation: vfxDefault 0.34s ease-in forwards !important; }
 @keyframes vfxDefault {
   to { transform: scale(0.45); opacity: 0; }
@@ -606,21 +607,24 @@ input[type="range"] {
   border-radius: 999px;
 }
 
-/* ---------- Hub（商店 / 排行 / 檔案）完整相容樣式 ---------- */
+/* ==========================================================================
+   Hub 中心樣式（完整對齊 hub.js：排行 / 商店 / 檔案 / 任務 / 獎盃 / 重播抽屜）
+   ========================================================================== */
 #view-hub {
   display: none;
   flex-direction: column;
-  gap: 10px;
+  flex: 1;
 }
 #view-hub.active { display: flex; }
 
-/* 子分頁按鈕列（含結構選擇器保底） */
-.sub-tabs,
-.hub-tabs,
-.hub-subtabs,
-.tab-bar,
-.seg-tabs,
-#view-hub > div:first-child:has(button + button) {
+.hub-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.hub-tabs-bar {
   display: flex;
   flex-direction: row;
   gap: 6px;
@@ -628,14 +632,11 @@ input[type="range"] {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+  scrollbar-width: none;
 }
+.hub-tabs-bar::-webkit-scrollbar { display: none; }
 
-.sub-tab,
-.hub-tab,
-.hub-subtab-btn,
-.tab-btn,
-.seg-btn,
-#view-hub > div:first-child:has(button + button) > button {
+.hub-tab-btn {
   background: var(--bg-surface);
   color: var(--text-muted);
   border: 1px solid var(--border-subtle);
@@ -646,127 +647,243 @@ input[type="range"] {
   white-space: nowrap;
   flex-shrink: 0;
 }
-
-.sub-tab.active,
-.hub-tab.active,
-.hub-subtab-btn.active,
-.tab-btn.active,
-.seg-btn.active,
-#view-hub > div:first-child:has(button + button) > button.active {
+.hub-tab-btn.active {
   background: var(--accent);
   color: #08101c;
   border-color: var(--accent);
 }
 
-/* 嚴格限制 Hub 內預覽 SVG 尺寸，防止巨型圖示失控 */
-#view-hub svg {
-  width: 40px;
-  height: 40px;
-  max-width: 44px;
-  max-height: 44px;
-  transform-origin: center;
-  transform-box: fill-box;
-}
-#view-hub svg[viewBox="0 0 500 500"] {
-  width: 100%;
-  height: 48px;
-  max-width: 100%;
-  max-height: 48px;
+.hub-loading, .hub-empty {
+  text-align: center;
+  padding: 28px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 12px;
 }
 
-/* 商店預覽舞台與商品網格 */
-.shop-stage,
-.preview-stage,
-.preview-panel {
+/* ---------- 1. 排行榜 (hub-ranks) ---------- */
+.ranks-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ranks-meta { font-weight: 600; }
+
+.ranks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.rank-row {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rank-row.is-self {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.rank-num {
+  width: 30px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--p3-color);
+  flex-shrink: 0;
+}
+.rank-player { flex: 1; min-width: 0; }
+.rank-metrics {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.metric-main { font-size: 13px; font-weight: 800; color: var(--text-primary); }
+.metric-sub { font-size: 11px; color: var(--text-muted); }
+
+.ranks-sticky-self {
+  margin-top: auto;
+  padding-top: 4px;
+}
+.self-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--accent);
+  font-size: 12px;
+}
+
+/* ---------- 2. 商店 (hub-shop) ---------- */
+.shop-preview-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  padding: 12px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+.shop-preview-card h4 { font-size: 15px; margin-bottom: 2px; }
+
+.preview-pieces-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.preview-pieces,
-.preview-row,
-.shop-preview,
-.shop-preview-row,
-.preview-box,
-.preview-strip {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-around;
-  align-items: center;
-  gap: 8px;
+.preview-mini-cell {
   background: var(--bg-cell);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  padding: 12px 8px;
-}
-
-.preview-cell,
-.preview-item,
-.preview-slot {
+  padding: 10px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 11px;
+}
+.preview-mini-cell svg {
+  width: 40px;
+  height: 40px;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.preview-mini-cell small {
+  font-size: 10px;
   color: var(--text-muted);
-  flex: 1;
-  min-width: 0;
+  white-space: nowrap;
+}
+.preview-mini-cell.p1 { color: var(--p1-color); }
+.preview-mini-cell.p2 { color: var(--p2-color); }
+.preview-mini-cell.p3 { color: var(--p3-color); }
+.preview-mini-cell.doomed {
+  border: 1.5px dashed currentColor;
+  opacity: 0.76;
 }
 
-.shop-grid,
-.item-grid,
-.cosmetic-grid,
-.catalog-grid {
+.preview-vanish-box,
+.preview-line-box,
+.preview-theme-box,
+.preview-audio-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--bg-cell);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.preview-vanish-box .preview-mini-cell {
+  width: 64px;
+  height: 64px;
+  background: var(--bg-surface);
+}
+
+.preview-mini-board-svg {
+  width: 110px;
+  height: 110px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.theme-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.shop-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-.shop-card,
-.shop-item,
-.item-card,
-.cosmetic-card,
-.cosmetic-item,
-.catalog-card,
-.grid-card {
+.shop-item-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 12px;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  text-align: left;
   min-width: 0;
-  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-
-.shop-card.equipped,
-.shop-item.equipped,
-.item-card.equipped,
-.cosmetic-card.equipped,
-.cosmetic-item.equipped,
-.shop-card.selected,
-.shop-item.selected,
-.item-card.selected,
-.cosmetic-item.selected {
+.shop-item-card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+.shop-item-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.shop-item-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  flex: 1;
+}
 
-/* 檔案、排行、任務、獎盃、歷史棋譜卡片與列 */
-.profile-card,
-.hub-card,
-.rank-card,
-.quest-card,
-.trophy-card,
-.history-card,
-.card {
+.shop-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.shop-tag.equipped {
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--accent);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.shop-tag.owned {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+.shop-tag.price {
+  background: rgba(251, 191, 36, 0.15);
+  color: var(--p3-color);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+/* ---------- 3. 檔案、任務、純獎盃牆與歷史棋譜 (hub-profile) ---------- */
+.profile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profile-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -776,51 +893,194 @@ input[type="range"] {
   gap: 10px;
 }
 
-.stat-grid,
-.rating-grid,
-.profile-stats-grid {
+.nickname-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.nickname-form input { flex: 1; min-width: 120px; }
+
+.tier-cards-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
-
-.stat-box,
-.stat-card,
-.rating-box {
+.tier-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-
-.hub-list,
-.rank-list,
-.quest-list,
-.trophy-list,
-.history-list {
+.tier-head {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.tier-score {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.tier-meta { font-size: 11px; color: var(--text-muted); }
+
+.stats-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.stats-summary > div {
+  background: var(--bg-cell);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.stats-summary span { color: var(--text-muted); }
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  padding: 4px 0;
+  cursor: pointer;
 }
 
-.hub-row,
-.rank-row,
-.quest-row,
-.trophy-row,
-.history-row,
-.setting-row {
+.task-row {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.progress-bar {
+  height: 6px;
+  background: var(--bg-cell);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 6px 0 4px;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.trophy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--p3-color);
+}
+.trophy-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.trophy-icon { font-size: 22px; flex-shrink: 0; }
+.trophy-main { flex: 1; font-size: 13px; line-height: 1.4; }
+.trophy-reward { font-size: 11px; color: var(--p3-color); margin-top: 2px; }
+
+.history-row {
+  width: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 10px 12px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
+  text-align: left;
   font-size: 13px;
+}
+
+/* ---------- 歷史棋譜重播抽屜 ---------- */
+.replay-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+}
+.replay-drawer.open { display: flex; }
+
+.drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 7, 13, 0.78);
+  backdrop-filter: blur(2px);
+}
+.drawer-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 18px 18px 0 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+.replay-mini-grid {
+  width: min(76vw, 280px);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  gap: 4px;
+  background: var(--bg-app);
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+}
+.replay-cell {
+  background: var(--bg-cell);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.replay-cell svg { width: 74%; height: 74%; }
+.replay-cell.p1 { color: var(--p1-color); }
+.replay-cell.p2 { color: var(--p2-color); }
+.replay-cell.p3 { color: var(--p3-color); }
+.replay-cell.doomed { border: 1.5px dashed currentColor; opacity: 0.72; }
+
+.replay-slider { width: 100%; }
+.replay-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 
 /* ---------- 規則說明圖例 ---------- */
