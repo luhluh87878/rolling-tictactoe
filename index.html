@@ -406,7 +406,7 @@ function search2(pos,depth,alpha,beta,ply){
 }
 
 // 根節點：每個合法走法都求精確分數（供糾正判斷使用）
-function searchRoot2(pos,timeMs,maxDepth){
+function searchRoot2(pos,timeMs,maxDepth,fullDepth){
   maxDepth=maxDepth||14;
   deadline2=Date.now()+timeMs; nodes2=0;
   let results=null;
@@ -423,8 +423,10 @@ function searchRoot2(pos,timeMs,maxDepth){
         res.push({c,score:v});
       }
       res.sort((a,b)=>b.score-a.score);
+      res.depth=d;
       results=res; order=res.map(x=>x.c);
-      if(res[0].score>=NEAR2) break;
+      // 一般搜尋：找到強制獲勝即停止；糾正判斷（fullDepth）需完整搜尋到六手，才能確定每一步的結果
+      if(fullDepth ? d>=LOSE_WITHIN : res[0].score>=NEAR2) break;
     }catch(e){ if(e!==TIMEOUT2) throw e; break; }
   }
   return results;
@@ -450,18 +452,19 @@ function searchRootDepth2(pos,d,deadline,order){
     }
   }catch(e){ if(e===TIMEOUT2) return null; throw e; }
   res.sort((a,b)=>b.score-a.score);
+  res.depth=d;
   return res;
 }
 // 對外介面：每次搜尋前重設置換表與排序資訊
 // 所有搜尋的時間上限：不超過 3 秒（保留 0.2 秒餘裕給瀏覽器與畫面更新）
 const SEARCH_CAP_MS=2800;
-function searchFast(s,timeMs){
+function searchFast(s,timeMs,fullDepth){
   const budget=Math.min(Math.max(0,timeMs),SEARCH_CAP_MS);
   const pos=posFromState(s);
   TT=new Map();
   killers.forEach(k=>{k[0]=-1;k[1]=-1;});
   history.fill(0);
-  return searchRoot2(pos,budget);
+  return searchRoot2(pos,budget,14,fullDepth);
 }
 
 // ===== 介面與遊戲流程 =====
@@ -533,26 +536,32 @@ function startPrecompute(s,timeMs){
     const r=searchRootDepth2(posFromState(s),d,pre.deadline,order);
     if(!r){ pre.done=true; return; }
     pre.res=r; order=r.map(x=>x.c);
-    if(r[0].score>=NEAR_WIN){ pre.done=true; return; }
+    if(r[0].score>=NEAR_WIN && d>=LOSE_WITHIN){ pre.done=true; return; }
     setTimeout(()=>step(d+1),0);
   };
   setTimeout(()=>step(1),0);
 }
 function cls(v){ return v>=NEAR_WIN?'W':(v<=-NEAR_WIN?'L':'D'); }
 const RANK={L:0,D:1,W:2};
+// 糾正規則（手 = 半手，含使用者這一手）：
+//  1. 使用者這一步之後，電腦能在 LOSE_WITHIN 手內強制獲勝，且其他走法不會如此 → 糾正
+//  2. 使用者原本 LOSE_WITHIN 手內可強制獲勝，這一步卻失去此能力 → 糾正（需已完整搜尋到六手，才能確定失去）
+const LOSE_WITHIN = 6;
+const LOSE_SCORE_LIMIT = -(WIN_SCORE - (LOSE_WITHIN - 1));   // 分數 <= 此值 => 六手內必輸
+const WIN_SCORE_LIMIT  =  (WIN_SCORE - (LOSE_WITHIN - 1));   // 分數 >= 此值 => 六手內必勝
 function judge(s,c){
-  const res=(G && G.pre && G.pre.res && G.pre.key===stateKey(s)) ? G.pre.res : searchFast(s,1200);
+  const res=(G && G.pre && G.pre.res && G.pre.key===stateKey(s)) ? G.pre.res : searchFast(s,1200,true);
   if(!res) return null;
-  const best=res[0];
   const ch=res.find(x=>x.c===c);
   if(!ch) return null;
-  const cb=cls(best.score), cc=cls(ch.score);
-  if(RANK[cc]<RANK[cb]){
-    if(cc==='L') return {kind:'lose', chosen:c, suggest:best.c};
-    return {kind:'drop', chosen:c, suggest:best.c};
+  const best=res[0];
+  if(ch.score<=LOSE_SCORE_LIMIT && best.score>LOSE_SCORE_LIMIT){
+    return {kind:'lose', chosen:c, suggest:best.c, plies:WIN_SCORE+ch.score+1};
   }
-  if(cb==='L' && cc==='L' && ch.score<best.score) return {kind:'faster', chosen:c, suggest:best.c};
-  if(cb==='D' && cc==='D' && best.score-ch.score>300) return {kind:'slip', chosen:c, suggest:best.c};
+  if(best.score>=WIN_SCORE_LIMIT && ch.score<WIN_SCORE_LIMIT && (res.depth||0)>=LOSE_WITHIN){
+    const winners=res.filter(x=>x.score>=WIN_SCORE_LIMIT).map(x=>({c:x.c, plies:WIN_SCORE-x.score+1})).sort((a,b)=>a.plies-b.plies||a.c-b.c);
+    return {kind:'win', chosen:c, winners, plies:winners[0].plies};
+  }
   return null;
 }
 
@@ -577,7 +586,7 @@ function doMove(c,byHuman){
     setTimeout(()=>{
       G.judging=false;
       const j=judge(before,c);
-      finishMove(before,c,p,r,j?{kind:j.kind,playedCell:c,correct:j.suggest}:null,250);
+      finishMove(before,c,p,r,j?{kind:j.kind,playedCell:c,winners:j.winners,plies:j.plies}:null,250);
     }, rem!==null?750:650);
     return;
   }
@@ -590,15 +599,16 @@ function finishMove(before,c,p,r,blunder,afterMs){
     sfxWin();
   }else if(blunder){
     G.over=true;
-    const msgs={drop:'這一步讓你的優勢消失了，遊戲停止。',lose:'這一步之後電腦可以強制獲勝，遊戲停止。',faster:'你已處於不利局面，這一步讓結束更快，遊戲停止。',slip:'這一步明顯不如其他走法，遊戲停止。'};
-    G.msg=msgs[blunder.kind];
-    G.blunder={playedCell:c, after:G.s, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state, line:[]};
+    G.msg=blunder.kind==='lose'
+      ? `這一步之後，電腦可以在 ${blunder.plies} 手內強制獲勝，遊戲停止。`
+      : `你原本可以在 ${blunder.plies} 手內強制獲勝，這一步失去了這個機會，遊戲停止。`;
+    G.blunder={kind:blunder.kind, playedCell:c, before:before, after:G.s, winners:blunder.winners||[], plies:blunder.plies, line:[]};
     sfxBad();
   }
   render();
-  if(G.blunder && G.blunder.line.length===0) startLossLine(G.s);
+  if(G.blunder && G.blunder.kind==='lose' && G.blunder.line.length===0) startLossLine(G.s);
   if(!G.over) scheduleComputer(afterMs);
-  if(!G.over && G.s.t===G.human && mode==='fix') setTimeout(()=>{ if(G && !G.over && G.s.t===G.human) startPrecompute(G.s,1000); }, 900);
+  if(!G.over && G.s.t===G.human && mode==='fix') setTimeout(()=>{ if(G && !G.over && G.s.t===G.human) startPrecompute(G.s,2500); }, 900);
 }
 
 // 逐步顯示劣勢走向（每一手都由搜尋給出，快速顯示）
@@ -606,7 +616,7 @@ function startLossLine(s0){
   const b=G.blunder; if(!b) return;
   let s=s0, steps=0;
   const step=()=>{
-    if(G.blunder!==b || steps>=8) return;
+    if(G.blunder!==b || steps>=6) return;
     const res=searchFast(s,150);
     if(!res||!res.length) return;
     const c=res[0].c, by=s.t, r=applyMove(s,c);
@@ -656,22 +666,21 @@ function renderBlunder(){
   if(!G || !G.blunder) return;
   const b=G.blunder;
   const h=document.createElement('div'); h.className='bh';
-  h.textContent='依搜尋估計，建議改下標示的位置。';
-  bp.appendChild(h);
-  const row=document.createElement('div'); row.className='brow';
-  row.appendChild(mini(b.after,b.playedCell,'你下的這一步'));
-  row.appendChild(mini(b.correctState,b.correct,'建議的一步'));
-  bp.appendChild(row);
-  if(b.line && b.line.length){
-    const lt=document.createElement('div'); lt.className='mt';
-    lt.style.textAlign='center'; lt.style.margin='16px 0 8px';
-    lt.textContent='接下來的劣勢走向（依搜尋估計）';
-    bp.appendChild(lt);
+  if(b.kind==='lose'){
+    h.textContent=`你這一步之後，電腦可以在 ${b.plies} 手內強制獲勝。接下來的步數如下（依搜尋估計）：`;
+    bp.appendChild(h);
     const lr=document.createElement('div'); lr.className='brow';
     b.line.forEach((f,k)=>lr.appendChild(mini(f.state,f.cell,`第 ${k+1} 手：${f.by===G.human?'你':'電腦'}`)));
     bp.appendChild(lr);
+  }else{
+    h.textContent=`你原本可以在 ${b.plies} 手內強制獲勝，應該下在以下位置（依搜尋估計）：`;
+    bp.appendChild(h);
+    const wr=document.createElement('div'); wr.className='brow';
+    b.winners.forEach(w=>wr.appendChild(mini(b.before,w.c,`下在此處：${w.plies} 手獲勝`)));
+    bp.appendChild(wr);
   }
 }
+
 function render(){
   const s=G.s, mover=s.t;
   const board=$('board'); board.innerHTML='';
@@ -778,7 +787,7 @@ function newGame(h){
   G={id:++gameSeq,s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false};
   render();
   if(S && G.s.t!==G.human) scheduleComputer();
-  if(S && mode==='fix' && G.s.t===G.human) setTimeout(()=>{ if(G && G.s.t===G.human && !G.over) startPrecompute(G.s,1000); }, 900);
+  if(S && mode==='fix' && G.s.t===G.human) setTimeout(()=>{ if(G && G.s.t===G.human && !G.over) startPrecompute(G.s,2500); }, 900);
 }
 
 // ---------- 新手教學 ----------
@@ -816,7 +825,7 @@ function setMode(m){
 }
 
 // ---------- 連線對戰（Firebase）----------
-const FIREBASE_CONFIG={ apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4", authDomain:"rolling-tictactoe.firebaseapp.com", databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app", projectId:"rolling-tictactoe", appId:"1:947551071754:web:5ac8eb77f63589b187f9f3" };
+https://www.google.com/search?q=const+FIREBASE_CONFIG%3D%7B+apiKey%3A%22AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4%22%2C+authDomain%3A%22rolling-tictactoe.firebaseapp.com%22%2C+databaseURL%3A%22https%3A%2F%2Frolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app%22%2C+projectId%3A%22rolling-tictactoe%22%2C+appId%3A%221%3A947551071754%3Aweb%3A5ac8eb77f63589b187f9f3%22+%7D%3B&client=tablet-android-lenovo-rvo3&sourceid=chrome-mobile&source=chrome.ob&ie=UTF-8
 const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
 function netMsg(t){ $('netMsg').textContent=t; }
 async function fbInit(){
