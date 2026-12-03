@@ -1,9 +1,9 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v1.1.0（白話規則、解謎順序標號 1~4、三人教學、三人對戰隱藏自己紅圈）
+ * 版本：v1.2.0（確定性每日動態殘局、1~5 星難度標示、高星級隱藏序號、多路徑驗證與即時提示按鈕）
  */
 
-import { CONFIG, getTaiwanDateKey, getDailyPuzzleIndex } from './config.js';
+import { CONFIG, getTaiwanDateKey } from './config.js';
 import {
   createInitialState,
   applyMove,
@@ -69,7 +69,9 @@ let workerReqSeq = 0;
 let workerSessionId = `sess_${Date.now()}`;
 const pendingWorkerReqs = new Map();
 
-let puzzleCatalog = [];
+let cachedDailyPuzzle = null;
+let generatingDailyPromise = null;
+
 let session = null;
 let inputLocked = false;
 let clockRafId = null;
@@ -93,6 +95,11 @@ function waitAnimation(el, fallbackMs = 480) {
     el.addEventListener('animationcancel', onCancel);
     const timer = setTimeout(cleanup, fallbackMs);
   });
+}
+
+function renderStarsText(stars) {
+  const s = Math.max(1, Math.min(5, Number(stars) || 1));
+  return '★'.repeat(s) + '☆'.repeat(5 - s);
 }
 
 /* ---------- 持久化 25 格 DOM 棋盤池 ---------- */
@@ -145,7 +152,7 @@ const BoardPool = {
     }
   },
 
-  sync(state, appearances, { interactable = false, tutorialTarget = -1, showOrder = false, forceRedraw = false } = {}) {
+  sync(state, appearances, { interactable = false, tutorialTarget = -1, hintCell = -1, showOrder = false, forceRedraw = false } = {}) {
     if (!state) return;
     const doomedSet = new Set();
     if (state.status === 'playing') {
@@ -161,7 +168,7 @@ const BoardPool = {
       const app = owner > 0 ? appearances[owner - 1] : null;
       const pieceId = app ? app.pieceId : '';
       const isDoomed = owner > 0 && doomedSet.has(i);
-      const isHighlight = i === tutorialTarget;
+      const isHighlight = i === tutorialTarget || i === hintCell;
 
       if (forceRedraw || cache.owner !== owner || cache.pieceId !== pieceId) {
         cache.btn.classList.remove('p1', 'p2', 'p3', 'drop');
@@ -175,7 +182,6 @@ const BoardPool = {
         cache.pieceId = pieceId;
       }
 
-      // 解謎模式：顯示每顆棋子的落子順序 (1 = 最舊、下一手會消失)
       if (showOrder && owner > 0) {
         const orderIdx = state.queues[owner].indexOf(i);
         cache.badge.textContent = orderIdx >= 0 ? String(orderIdx + 1) : '';
@@ -304,6 +310,25 @@ function cancelWorkerAll() {
   pendingWorkerReqs.clear();
 }
 
+async function ensureDailyPuzzleLoaded() {
+  const dateKey = getTaiwanDateKey(getServerNow());
+  if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) {
+    return cachedDailyPuzzle;
+  }
+  if (generatingDailyPromise) return generatingDailyPromise;
+
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey })
+    .then((res) => {
+      if (res?.puzzle) cachedDailyPuzzle = res.puzzle;
+      return cachedDailyPuzzle;
+    })
+    .finally(() => {
+      generatingDailyPromise = null;
+    });
+
+  return generatingDailyPromise;
+}
+
 /* ---------- 銘牌與棋鐘 ---------- */
 function formatClockText(ms, warningMs) {
   const clamped = Math.max(0, ms);
@@ -327,7 +352,6 @@ function renderSeatPlaques() {
     const isTurn = state.status === 'playing' && state.turn === player;
     const isElim = !state.alive[player];
 
-    // 三人混戰：只對「對手」顯示紅色聽牌警戒圈，隱藏自己以免劇透
     const isThreat =
       is3p &&
       state.status === 'playing' &&
@@ -440,10 +464,16 @@ function updateArenaStatusText() {
   const st = session.state;
   if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
   else if (st.status === 'draw') el.textContent = '雙方和局';
-  else if (session.type === 'daily_puzzle') el.textContent = '找出唯一必勝步';
-  else if (session.type === 'tutorial') el.textContent = `教學步驟 ${session.tutStep + 1} / ${session.tutSteps.length}`;
-  else if (session.mySeat >= 0) el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
-  else el.textContent = `觀戰中 · 輪到玩家 ${st.turn}`;
+  else if (session.type === 'daily_puzzle') {
+    const remainMoves = Math.ceil(session.remainPlies / 2);
+    el.textContent = `${session.puzzle.stepsToWin} 步必勝 · 剩 ${remainMoves} 手`;
+  } else if (session.type === 'tutorial') {
+    el.textContent = `教學步驟 ${session.tutStep + 1} / ${session.tutSteps.length}`;
+  } else if (session.mySeat >= 0) {
+    el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
+  } else {
+    el.textContent = `觀戰中 · 輪到玩家 ${st.turn}`;
+  }
 }
 
 function renderArenaControls() {
@@ -479,6 +509,38 @@ function renderArenaControls() {
       if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile);
       else startPassPlaySession(session.modeId);
     };
+  } else if (session.type === 'daily_puzzle') {
+    const playing = session.state.status === 'playing';
+    el.innerHTML = `
+      ${playing ? `<button class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出當下最佳步)</button>` : ''}
+      <button class="btn-ghost btn-sm" id="btn-puzzle-reset">重置本題</button>
+    `;
+    el.querySelector('#btn-puzzle-hint')?.addEventListener('click', async () => {
+      if (!session || session.type !== 'daily_puzzle' || inputLocked || session.state.status !== 'playing') return;
+      inputLocked = true;
+      try {
+        const res = await sendWorkerRequest('PUZZLE_HINT', {
+          puzzleState: session.state,
+          maxRemainPlies: session.remainPlies
+        });
+        if (res?.hintCell >= 0) {
+          session.hintCell = res.hintCell;
+          session.usedHint = true;
+          playSfx('ui_click');
+          showToast('已用高亮框標出當下必勝的最佳落點！');
+          BoardPool.sync(session.state, session.appearances, {
+            interactable: true,
+            hintCell: session.hintCell,
+            showOrder: session.puzzle.stars <= 2
+          });
+        }
+      } finally {
+        inputLocked = false;
+      }
+    });
+    el.querySelector('#btn-puzzle-reset')?.addEventListener('click', () => {
+      startDailyPuzzleSession();
+    });
   } else {
     el.innerHTML = '';
   }
@@ -543,49 +605,63 @@ function startPassPlaySession(modeId) {
   BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
 }
 
-function buildStateFromPuzzle(puzzle) {
-  let state = createInitialState('classic_1v1');
-  const maxLen = Math.max(puzzle.a.length, puzzle.b.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (i < puzzle.a.length) state = applyMove(state, puzzle.a[i]).state;
-    if (i < puzzle.b.length) state = applyMove(state, puzzle.b[i]).state;
+async function startDailyPuzzleSession() {
+  const btn = document.getElementById('btn-start-daily-puzzle');
+  if (btn) btn.disabled = true;
+
+  try {
+    const puzzle = await ensureDailyPuzzleLoaded();
+    if (!puzzle) {
+      showToast('殘局引擎初始化失敗，請重新整理網頁');
+      return;
+    }
+
+    const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+    const showOrder = puzzle.stars <= 2;
+
+    session = {
+      type: 'daily_puzzle',
+      modeId: 'classic_1v1',
+      puzzle,
+      initialState: puzzle.state,
+      state: puzzle.state,
+      remainPlies: puzzle.plies,
+      hintCell: -1,
+      usedHint: false,
+      mySeat: 0,
+      seats: [{ name: '挑戰者 (你)' }, { name: '殘局守關 AI' }],
+      appearances: [
+        resolveSeatAppearance(0, eq, { isSelf: true, cleanView: false }),
+        resolveSeatAppearance(1, getAiLoadout('lv4'), { isSelf: false, cleanView })
+      ],
+      hasClock: false,
+      startedAt: performance.now(),
+      attempts: 1
+    };
+
+    switchTab('play', true);
+    enterArenaUI(`每日殘局 · ${renderStarsText(puzzle.stars)}`);
+
+    const hintBar = document.getElementById('arena-hint-bar');
+    const orderNote = showOrder
+      ? '棋子右上角 1~4 為落子順序（1 號下一手會消失）。'
+      : '高星級挑戰已隱藏序號（僅保留最舊虛線框），請自行推算輪轉順序！';
+    hintBar.textContent = `【${puzzle.title}｜${puzzle.stepsToWin} 步必勝】${orderNote}`;
+    hintBar.classList.remove('hidden');
+
+    renderSeatPlaques();
+    renderArenaControls();
+    updateArenaStatusText();
+    BoardPool.sync(session.state, session.appearances, {
+      interactable: true,
+      showOrder,
+      forceRedraw: true
+    });
+  } finally {
+    if (btn) btn.disabled = false;
   }
-  return state;
 }
 
-function startDailyPuzzleSession() {
-  if (puzzleCatalog.length === 0) { showToast('題庫尚未載入完成'); return; }
-  startNewWorkerSession();
-  const idx = getDailyPuzzleIndex(puzzleCatalog.length, getServerNow());
-  const puzzle = puzzleCatalog[idx];
-  const initState = buildStateFromPuzzle(puzzle);
-  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
-
-  session = {
-    type: 'daily_puzzle', modeId: 'classic_1v1', puzzle, initialState: initState, state: initState, mySeat: 0,
-    seats: [{ name: '挑戰者 (你)' }, { name: '殘局守關 AI' }],
-    appearances: [
-      resolveSeatAppearance(0, eq, { isSelf: true, cleanView: false }),
-      resolveSeatAppearance(1, getAiLoadout('lv4'), { isSelf: false, cleanView })
-    ],
-    hasClock: false, startedAt: performance.now(), attempts: 1
-  };
-
-  switchTab('play', true);
-  enterArenaUI(`每日殘局 · ${puzzle.tag}`);
-  const hintBar = document.getElementById('arena-hint-bar');
-  hintBar.textContent = `【${puzzle.title}】${puzzle.hint}`;
-  hintBar.classList.remove('hidden');
-
-  renderSeatPlaques();
-  renderArenaControls();
-  updateArenaStatusText();
-  BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true, forceRedraw: true });
-}
-
-/**
- * 雙模式互動新手教學（依大廳選擇自動進入雙人或三人教學）
- */
 function startTutorialSession(modeId = 'classic_1v1') {
   const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const is3p = modeId === 'ffa_3p';
@@ -648,27 +724,37 @@ async function onBoardCellClick(cell) {
 
   if (session.type === 'daily_puzzle') {
     inputLocked = true;
+    const showOrder = session.puzzle.stars <= 2;
     try {
-      const res = await sendWorkerRequest('PUZZLE_STEP', { puzzleState: session.state, moveCell: cell });
+      const res = await sendWorkerRequest('PUZZLE_STEP', {
+        puzzleState: session.state,
+        moveCell: cell,
+        maxRemainPlies: session.remainPlies
+      });
+
       if (!res.validMove || res.blunder) {
         playSfx('blunder');
         session.attempts += 1;
-        showToast('這步無法必勝，觀察一下棋子上的 1~4 順序再試一次！');
+        showToast(`這步無法在剩餘手數內必勝，再想想看（或點下方查看提示）！`);
         inputLocked = false;
         return;
       }
 
+      session.hintCell = -1;
       const pMove = applyMove(session.state, cell);
       session.state = pMove.state;
+      session.remainPlies -= 1;
       await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
 
       if (res.solved) {
         const clearMs = Math.round(performance.now() - session.startedAt);
-        const rec = await recordDailyPuzzleClear(clearMs, session.attempts, getServerNow());
+        const effectiveAttempts = session.usedHint ? Math.max(2, session.attempts) : session.attempts;
+        const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow());
         showToast(rec.ok
-          ? `通關成功！耗時 ${(clearMs / 1000).toFixed(1)}s，獲得 +${rec.grantedCoins} 時光幣`
-          : `通關成功！耗時 ${(clearMs / 1000).toFixed(1)}s`);
-        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder: true });
+          ? `🎉 ${session.puzzle.stars} 星殘局通關！耗時 ${(clearMs / 1000).toFixed(1)}s，獲得 +${rec.grantedCoins} 時光幣`
+          : `🎉 ${session.puzzle.stars} 星殘局通關！耗時 ${(clearMs / 1000).toFixed(1)}s`);
+        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder });
+        renderArenaControls();
         updateArenaStatusText();
         return;
       }
@@ -676,11 +762,13 @@ async function onBoardCellClick(cell) {
       if (res.replyMove >= 0) {
         const dMove = applyMove(session.state, res.replyMove);
         session.state = dMove.state;
+        session.remainPlies -= 1;
         await BoardPool.playDeltaTransition(dMove.delta, session.state, session.appearances);
       }
 
       renderSeatPlaques();
-      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true });
+      updateArenaStatusText();
+      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder });
     } finally {
       inputLocked = false;
     }
@@ -701,7 +789,6 @@ async function onBoardCellClick(cell) {
       return;
     }
 
-    // 教學對手依序在角落落子
     const dummyPool = session.modeId === 'ffa_3p' ? [0, 4, 20, 24] : [0, 4, 20];
     while (session.state.status === 'playing' && session.state.turn !== 1) {
       const oppCell = dummyPool.find(c => session.state.board[c] === 0) ?? 1;
@@ -849,20 +936,26 @@ function switchTab(tabId, force = false) {
   }
 }
 
-function renderDailyPuzzleLobbyCard() {
+async function renderDailyPuzzleLobbyCard() {
   const dateKey = getTaiwanDateKey(getServerNow());
   document.getElementById('puzzle-date-tag').textContent = dateKey;
   const box = document.getElementById('puzzle-card-meta');
-  if (puzzleCatalog.length === 0) { box.textContent = '題庫載入中…'; return; }
-  const idx = getDailyPuzzleIndex(puzzleCatalog.length, getServerNow());
-  const p = puzzleCatalog[idx];
+  box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">引擎正在演算並驗證今日殘局…</div>`;
+
+  const p = await ensureDailyPuzzleLoaded();
+  if (!p) {
+    box.innerHTML = `<div style="font-size:13px;color:var(--danger);margin:8px 0;">殘局生成異常，請重新整理網頁</div>`;
+    return;
+  }
+
   const user = getCurrentUser();
   const solved = Boolean(user?.daily?.[dateKey]?.puzzleSolved);
   const streak = user?.stats?.dailyPuzzle?.currentStreak || 0;
   box.innerHTML = `
-    <div style="font-size:13px;margin:8px 0;">
-      <div>今日題目：<strong>${escapeHtml(p.title)}</strong>（${escapeHtml(p.tag)}）</div>
-      <div style="color:var(--text-muted);margin-top:4px;">狀態：${solved ? '今日已通關 ✓' : '尚未通關'} · 連續通關：${streak} 天</div>
+    <div style="font-size:13px;margin:8px 0;line-height:1.6;">
+      <div>今日題目：<strong>${escapeHtml(p.title)}</strong>（${p.stepsToWin} 步必勝）</div>
+      <div>難度星級：<span style="color:var(--p3-color);letter-spacing:1px;">${renderStarsText(p.stars)}</span>（${p.stars} 星）</div>
+      <div style="color:var(--text-muted);">狀態：${solved ? '今日已通關 ✓' : '尚未通關'} · 連續通關：${streak} 天</div>
     </div>
   `;
 }
@@ -962,13 +1055,10 @@ async function bootstrap() {
   };
 
   initWorker();
-  fetch('./data/puzzles.json')
-    .then(r => r.json())
-    .then(data => {
-      puzzleCatalog = Array.isArray(data?.puzzles) ? data.puzzles : [];
-      if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
-    })
-    .catch(() => {});
+  // 背景預先生成今日確定性殘局，點開解謎頁秒開
+  ensureDailyPuzzleLoaded().then(() => {
+    if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
+  }).catch(() => {});
 
   const fb = await lazyInitFirebase();
   await initAccount(fb);
