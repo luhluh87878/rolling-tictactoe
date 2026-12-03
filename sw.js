@@ -3,7 +3,8 @@
  * 版本：v3.0.0（網路優先策略、ignoreSearch 離線相容、自動清除舊版快取）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.0.0';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.1.0';
+
 
 const CORE_ASSETS = [
   './',
