@@ -1,12 +1,13 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v1.5.1（強制刷新 Worker 快取、PWA 一鍵安裝按鈕、全模式統一結算）
+ * 版本：v2.0.0（全模式費雪加秒棋鐘、AI 1.5 秒防卡死備援、PWA 安裝、統一結算）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
 import {
   createInitialState,
   applyMove,
+  getLegalMoves,
   getDoomedCell,
   hasImmediateThreat,
   isLegalMove
@@ -65,6 +66,7 @@ let cleanView = false;
 try { cleanView = localStorage.getItem(STORAGE_CLEAN_VIEW) === '1'; } catch (_) {}
 
 let aiWorker = null;
+let workerHealthy = false;
 let workerReqSeq = 0;
 let workerSessionId = `sess_${Date.now()}`;
 const pendingWorkerReqs = new Map();
@@ -100,6 +102,43 @@ function waitAnimation(el, fallbackMs = 480) {
 function renderStarsText(stars) {
   const s = Math.max(1, Math.min(5, Number(stars) || 1));
   return '★'.repeat(s) + '☆'.repeat(5 - s);
+}
+
+/* ---------- 主執行緒 AI 備援演算法（Worker 異常或超時 1.5 秒時立刻接手，絕不卡死） ---------- */
+function computeFallbackAiMove(state) {
+  const legal = getLegalMoves(state);
+  if (!legal.length) return -1;
+
+  const myPlayer = state.turn;
+  // 1. 優先找一步必殺
+  for (const cell of legal) {
+    const r = applyMove(state, cell);
+    if (r.valid && r.state.status === 'won' && r.state.winner === myPlayer) return cell;
+  }
+
+  // 2. 優先封堵任何活著對手的一步殺
+  const numPlayers = state.alive.length - 1;
+  for (let p = 1; p <= numPlayers; p++) {
+    if (p === myPlayer || !state.alive[p]) continue;
+    for (const cell of legal) {
+      const sim = {
+        ...state,
+        board: state.board.slice(),
+        queues: state.queues.map(q => (Array.isArray(q) ? q.slice() : [])),
+        turn: p,
+        forbiddenCell: -1
+      };
+      const r = applyMove(sim, cell);
+      if (r.valid && r.state.status === 'won' && r.state.winner === p) return cell;
+    }
+  }
+
+  // 3. 偏好中腹高價值格位
+  const centerOrder = [12, 6, 7, 8, 11, 13, 16, 17, 18, 2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23, 0, 4, 20, 24];
+  for (const c of centerOrder) {
+    if (legal.includes(c)) return c;
+  }
+  return legal[0];
 }
 
 /* ---------- 持久化 25 格 DOM 棋盤池 ---------- */
@@ -183,7 +222,7 @@ const BoardPool = {
       }
 
       if (showOrder && owner > 0) {
-        const orderIdx = state.queues[owner].indexOf(i);
+        const orderIdx = (state.queues[owner] || []).indexOf(i);
         cache.badge.textContent = orderIdx >= 0 ? String(orderIdx + 1) : '';
       } else {
         cache.badge.textContent = '';
@@ -355,24 +394,17 @@ function showMatchSummaryModal(summaryData) {
 
   openModal(html);
 
-  document.getElementById('btn-summary-exit').onclick = () => {
-    closeModal();
-    onExit();
-  };
-  document.getElementById('btn-summary-peek').onclick = () => {
-    closeModal();
-  };
+  document.getElementById('btn-summary-exit').onclick = () => { closeModal(); onExit(); };
+  document.getElementById('btn-summary-peek').onclick = () => { closeModal(); };
   if (onReplay) {
-    document.getElementById('btn-summary-replay').onclick = () => {
-      closeModal();
-      onReplay();
-    };
+    document.getElementById('btn-summary-replay').onclick = () => { closeModal(); onReplay(); };
   }
 }
 
-async function triggerLocalMatchSummary() {
+async function triggerLocalMatchSummary(extraReason = '') {
   if (!session || session.summaryShown) return;
   session.summaryShown = true;
+  stopClockLoop();
 
   await new Promise(r => setTimeout(r, 850));
   if (!session) return;
@@ -387,7 +419,7 @@ async function triggerLocalMatchSummary() {
     showMatchSummaryModal({
       outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
       headline: isWin ? '勝利！擊敗 AI 對手' : isDraw ? '雙方和局' : '惜敗，再試一局！',
-      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 共 ${st.ply} 手`,
+      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: '單機練習（不增減排位分）',
       coinsEarned: 0,
       extraCoinsNote: '線上排位可賺幣',
@@ -400,7 +432,7 @@ async function triggerLocalMatchSummary() {
     showMatchSummaryModal({
       outcomeType: isDraw ? 'draw' : 'win',
       headline: isDraw ? '雙方和局' : `玩家 ${st.winner} 獲勝！`,
-      subline: `同機對戰 · 共 ${st.ply} 手`,
+      subline: `同機對戰 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: '同機模式（不增減排位分）',
       coinsEarned: 0,
       trophies,
@@ -421,72 +453,175 @@ async function triggerLocalMatchSummary() {
   }
 }
 
-/* ---------- Worker 封裝（加上 ?v=1.5.1 強制破除舊快取） ---------- */
+/* ---------- Worker 封裝（含錯誤監聽與逾時保護） ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=1.5.1', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=2.0.0', { type: 'module' });
+    workerHealthy = true;
+
+    aiWorker.onerror = (err) => {
+      console.warn('[App] Worker runtime error, switching to fallback AI:', err);
+      workerHealthy = false;
+      for (const [, entry] of pendingWorkerReqs) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error('worker_error'));
+      }
+      pendingWorkerReqs.clear();
+    };
+
     aiWorker.onmessage = (e) => {
       const { reqId, type, payload } = e.data || {};
       const entry = pendingWorkerReqs.get(reqId);
       if (!entry) return;
       if (type === 'PROGRESS') { entry.onProgress?.(payload); return; }
+      clearTimeout(entry.timer);
       pendingWorkerReqs.delete(reqId);
       if (type === 'ERROR') entry.reject(new Error(payload?.message || 'Worker error'));
       else entry.resolve(payload);
     };
+
     aiWorker.postMessage({ reqId: ++workerReqSeq, type: 'INIT', payload: { sessionId: workerSessionId } });
   } catch (err) {
     console.warn('[App] Web Worker unavailable:', err);
+    workerHealthy = false;
   }
 }
 
 function startNewWorkerSession() {
   workerSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  for (const [, entry] of pendingWorkerReqs) entry.reject(new Error('cancelled'));
+  for (const [, entry] of pendingWorkerReqs) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error('cancelled'));
+  }
   pendingWorkerReqs.clear();
-  aiWorker?.postMessage({ reqId: ++workerReqSeq, type: 'NEW_SESSION', payload: { sessionId: workerSessionId } });
+  if (aiWorker && workerHealthy) {
+    aiWorker.postMessage({ reqId: ++workerReqSeq, type: 'NEW_SESSION', payload: { sessionId: workerSessionId } });
+  }
 }
 
-function sendWorkerRequest(type, payload, onProgress = null) {
-  if (!aiWorker) return Promise.reject(new Error('No worker'));
+function sendWorkerRequest(type, payload, onProgress = null, timeoutMs = 4500) {
+  if (!aiWorker || !workerHealthy) return Promise.reject(new Error('No healthy worker'));
   const reqId = ++workerReqSeq;
   return new Promise((resolve, reject) => {
-    pendingWorkerReqs.set(reqId, { resolve, reject, onProgress });
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          pendingWorkerReqs.delete(reqId);
+          reject(new Error('worker_timeout'));
+        }, timeoutMs)
+      : null;
+    pendingWorkerReqs.set(reqId, { resolve, reject, onProgress, timer });
     aiWorker.postMessage({ reqId, type, payload: { ...payload, sessionId: workerSessionId } });
   });
 }
 
 function cancelWorkerAll() {
-  aiWorker?.postMessage({ reqId: ++workerReqSeq, type: 'CANCEL', payload: {} });
-  for (const [, entry] of pendingWorkerReqs) entry.reject(new Error('cancelled'));
+  if (aiWorker && workerHealthy) {
+    aiWorker.postMessage({ reqId: ++workerReqSeq, type: 'CANCEL', payload: {} });
+  }
+  for (const [, entry] of pendingWorkerReqs) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error('cancelled'));
+  }
   pendingWorkerReqs.clear();
 }
 
 async function ensureDailyPuzzleLoaded() {
   const dateKey = getTaiwanDateKey(getServerNow());
-  if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) {
-    return cachedDailyPuzzle;
-  }
+  if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) return cachedDailyPuzzle;
   if (generatingDailyPromise) return generatingDailyPromise;
 
-  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey })
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 8000)
     .then((res) => {
       if (res?.puzzle) cachedDailyPuzzle = res.puzzle;
       return cachedDailyPuzzle;
     })
-    .finally(() => {
-      generatingDailyPromise = null;
-    });
+    .catch(() => null)
+    .finally(() => { generatingDailyPromise = null; });
 
   return generatingDailyPromise;
 }
 
-/* ---------- 銘牌與棋鐘 ---------- */
+/* ---------- 銘牌與全模式費雪加秒棋鐘 ---------- */
 function formatClockText(ms, warningMs) {
   const clamped = Math.max(0, ms);
   if (clamped < warningMs) return (clamped / 1000).toFixed(1) + 's';
   const totalSec = Math.ceil(clamped / 1000);
   return `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
+}
+
+function commitLocalClockOnMove(moverSeat) {
+  if (!session || !session.isLocalClock) return;
+  const clockCfg = CONFIG.CLOCKS[CONFIG.MODES[session.modeId].clockKey];
+  const now = performance.now();
+  const elapsed = Math.max(0, now - session.lastClockTickAt);
+  const remain = Math.max(0, session.localClocks[moverSeat] - elapsed);
+  session.localClocks[moverSeat] = Math.min(clockCfg.capMs, remain + clockCfg.incrementMs);
+  session.lastClockTickAt = now;
+}
+
+async function handleLocalTimeout(timedOutSeat) {
+  if (!session || !session.isLocalClock || session.state.status !== 'playing' || session.timeoutHandling) return;
+  session.timeoutHandling = true;
+  session.localClocks[timedOutSeat] = 0;
+
+  const st = session.state;
+  const player = timedOutSeat + 1;
+
+  if (session.modeId === 'classic_1v1') {
+    st.status = 'won';
+    st.winner = player === 1 ? 2 : 1;
+    renderSeatPlaques();
+    updateArenaStatusText();
+    renderArenaControls();
+    BoardPool.sync(st, session.appearances, { interactable: false });
+    await triggerLocalMatchSummary(`${session.seats[timedOutSeat]?.name || `玩家 ${player}`} 超時判負`);
+    renderArenaControls();
+    return;
+  }
+
+  // 三人混戰：超時者棋子全部清空並淘汰，剩下兩人繼續打
+  const clearedCells = (st.queues[player] || []).slice();
+  st.alive[player] = false;
+  st.queues[player] = [];
+  for (const c of clearedCells) st.board[c] = 0;
+
+  const delta = { type: 'elimination', player, clearedCells };
+  await BoardPool.playDeltaTransition(delta, st, session.appearances);
+
+  const alivePlayers = [];
+  for (let p = 1; p < st.alive.length; p++) {
+    if (st.alive[p]) alivePlayers.push(p);
+  }
+
+  if (alivePlayers.length <= 1) {
+    st.status = 'won';
+    st.winner = alivePlayers[0] || 1;
+    renderSeatPlaques();
+    updateArenaStatusText();
+    renderArenaControls();
+    BoardPool.sync(st, session.appearances, { interactable: false });
+    await triggerLocalMatchSummary('對手超時淘汰');
+    renderArenaControls();
+    return;
+  }
+
+  // 輪轉到下一位存活玩家
+  const n = st.alive.length - 1;
+  for (let step = 1; step <= n; step++) {
+    const cand = ((st.turn - 1 + step) % n) + 1;
+    if (st.alive[cand]) { st.turn = cand; break; }
+  }
+  session.lastClockTickAt = performance.now();
+  session.timeoutHandling = false;
+
+  showToast(`${session.seats[timedOutSeat]?.name || `玩家 ${player}`} 超時淘汰！`);
+  renderSeatPlaques();
+  updateArenaStatusText();
+  BoardPool.sync(st, session.appearances, { interactable: session.type === 'local_passplay' || st.turn === session.mySeat + 1 });
+
+  if (session.type === 'local_ai' && st.turn !== session.mySeat + 1) {
+    setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
+  }
 }
 
 function renderSeatPlaques() {
@@ -548,8 +683,17 @@ function startClockLoop() {
 
   const tick = () => {
     if (!session || !session.hasClock) return;
-    const clocks = getLiveClocks(session.roomData);
     const activeSeat = (session.state?.turn || 1) - 1;
+    let clocks = [];
+
+    if (session.isLocalClock) {
+      const elapsed = session.state?.status === 'playing' ? Math.max(0, performance.now() - session.lastClockTickAt) : 0;
+      clocks = session.localClocks.map((ms, idx) =>
+        idx === activeSeat && session.state?.status === 'playing' ? Math.max(0, ms - elapsed) : ms
+      );
+    } else {
+      clocks = getLiveClocks(session.roomData);
+    }
 
     for (let i = 0; i < clocks.length; i++) {
       const ms = clocks[i];
@@ -561,20 +705,20 @@ function startClockLoop() {
           el.textContent = str;
           const isWarn = session.state?.status === 'playing' && i === activeSeat && ms > 0 && ms < clockCfg.warningMs;
           el.classList.toggle('clock-warn', isWarn);
-          if (isWarn && i === session.mySeat) playSfx('clock_warn');
+          if (isWarn && (session.mySeat < 0 || i === session.mySeat)) playSfx('clock_warn');
         }
       }
 
-      if (
-        (session.type === 'ranked_online' || session.type === 'custom_online') &&
-        session.roomData?.meta?.status === 'playing' &&
-        i === activeSeat && ms <= 0
-      ) {
-        const hLen = (session.roomData.state?.h || '').length;
-        session.timeoutClaimedForLen = session.timeoutClaimedForLen || new Set();
-        if (!session.timeoutClaimedForLen.has(hLen)) {
-          session.timeoutClaimedForLen.add(hLen);
-          claimTimeout(activeSeat, hLen);
+      if (session.state?.status === 'playing' && i === activeSeat && ms <= 0) {
+        if (session.isLocalClock) {
+          handleLocalTimeout(activeSeat);
+        } else if (session.roomData?.meta?.status === 'playing') {
+          const hLen = (session.roomData.state?.h || '').length;
+          session.timeoutClaimedForLen = session.timeoutClaimedForLen || new Set();
+          if (!session.timeoutClaimedForLen.has(hLen)) {
+            session.timeoutClaimedForLen.add(hLen);
+            claimTimeout(activeSeat, hLen);
+          }
         }
       }
     }
@@ -624,7 +768,7 @@ function updateArenaStatusText() {
   } else if (session.mySeat >= 0) {
     el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
   } else {
-    el.textContent = `觀戰中 · 輪到玩家 ${st.turn}`;
+    el.textContent = `輪到玩家 ${st.turn} 行動`;
   }
 }
 
@@ -693,7 +837,7 @@ function renderArenaControls() {
         const res = await sendWorkerRequest('PUZZLE_HINT', {
           puzzleState: session.state,
           maxRemainPlies: session.remainPlies
-        });
+        }, null, 2500);
         if (res?.hintCell >= 0) {
           session.hintCell = res.hintCell;
           session.usedHint = true;
@@ -705,13 +849,13 @@ function renderArenaControls() {
             showOrder: session.puzzle.stars <= 2
           });
         }
+      } catch (_) {
+        showToast('提示引擎忙碌中，請再試一次');
       } finally {
         inputLocked = false;
       }
     });
-    el.querySelector('#btn-puzzle-reset')?.addEventListener('click', () => {
-      startDailyPuzzleSession();
-    });
+    el.querySelector('#btn-puzzle-reset')?.addEventListener('click', () => startDailyPuzzleSession());
   } else {
     el.innerHTML = summaryBtnHtml;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
@@ -723,6 +867,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2') {
   const user = getCurrentUser();
   const myLoadout = user?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const modeCfg = CONFIG.MODES[modeId];
+  const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
 
   const seats = [{ name: user?.profile?.name || '你' }];
   const appearances = [resolveSeatAppearance(0, myLoadout, { isSelf: true, cleanView })];
@@ -731,12 +876,26 @@ function startLocalAiSession(modeId, aiProfile = 'lv2') {
     appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: false, cleanView }));
   }
 
-  session = { type: 'local_ai', modeId, aiProfile, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false };
+  session = {
+    type: 'local_ai',
+    modeId,
+    aiProfile,
+    state: createInitialState(modeId),
+    mySeat: 0,
+    seats,
+    appearances,
+    hasClock: true,
+    isLocalClock: true,
+    localClocks: Array(modeCfg.players).fill(clockCfg.initialMs),
+    lastClockTickAt: performance.now(),
+    timeoutHandling: false
+  };
   enterArenaUI(`${modeCfg.label} · 單機 AI`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
   BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+  startClockLoop();
 }
 
 async function triggerLocalAiTurnIfNeeded() {
@@ -745,11 +904,37 @@ async function triggerLocalAiTurnIfNeeded() {
 
   inputLocked = true;
   updateArenaStatusText();
+
+  const currentSessionRef = session;
+  let chosenMove = -1;
+
   try {
-    const res = await sendWorkerRequest('AI_MOVE', { modeId: session.modeId, state: session.state, profileKey: session.aiProfile });
-    if (!session || session.type !== 'local_ai' || res.bestMove < 0) return;
-    const moveRes = applyMove(session.state, res.bestMove);
+    // 呼叫 Worker，強制 1.5 秒超時保底，絕不卡死
+    const res = await sendWorkerRequest(
+      'AI_MOVE',
+      { modeId: session.modeId, state: session.state, profileKey: session.aiProfile },
+      null,
+      1500
+    );
+    chosenMove = res?.bestMove ?? -1;
+  } catch (_) {
+    chosenMove = computeFallbackAiMove(currentSessionRef.state);
+  }
+
+  if (!session || session !== currentSessionRef || session.state.status !== 'playing') {
+    inputLocked = false;
+    return;
+  }
+
+  if (chosenMove < 0 || !isLegalMove(session.state, chosenMove)) {
+    chosenMove = computeFallbackAiMove(session.state);
+  }
+
+  if (chosenMove >= 0) {
+    const moverSeat = session.state.turn - 1;
+    const moveRes = applyMove(session.state, chosenMove);
     if (moveRes.valid) {
+      commitLocalClockOnMove(moverSeat);
       session.state = moveRes.state;
       await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
       renderSeatPlaques();
@@ -766,22 +951,38 @@ async function triggerLocalAiTurnIfNeeded() {
       if (session.state.turn !== session.mySeat + 1) {
         setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
       }
+      return;
     }
-  } catch (_) { inputLocked = false; }
+  }
+  inputLocked = false;
 }
 
 function startPassPlaySession(modeId) {
   const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const modeCfg = CONFIG.MODES[modeId];
+  const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
   const seats = Array.from({ length: modeCfg.players }, (_, i) => ({ name: `玩家 ${i + 1}` }));
   const appearances = Array.from({ length: modeCfg.players }, (_, i) => resolveSeatAppearance(i, eq, { isSelf: true, cleanView: false }));
 
-  session = { type: 'local_passplay', modeId, state: createInitialState(modeId), mySeat: -1, seats, appearances, hasClock: false };
+  session = {
+    type: 'local_passplay',
+    modeId,
+    state: createInitialState(modeId),
+    mySeat: -1,
+    seats,
+    appearances,
+    hasClock: true,
+    isLocalClock: true,
+    localClocks: Array(modeCfg.players).fill(clockCfg.initialMs),
+    lastClockTickAt: performance.now(),
+    timeoutHandling: false
+  };
   enterArenaUI(`${modeCfg.label} · 同機對戰`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
   BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+  startClockLoop();
 }
 
 async function startDailyPuzzleSession() {
@@ -831,11 +1032,7 @@ async function startDailyPuzzleSession() {
     renderSeatPlaques();
     renderArenaControls();
     updateArenaStatusText();
-    BoardPool.sync(session.state, session.appearances, {
-      interactable: true,
-      showOrder,
-      forceRedraw: true
-    });
+    BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder, forceRedraw: true });
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -860,9 +1057,7 @@ function startTutorialSession(modeId = 'classic_1v1') {
     ? [{ name: '學員 (你)' }, { name: '教學對手 A' }, { name: '教學對手 B' }]
     : [{ name: '學員 (你)' }, { name: '教學對手' }];
 
-  const appearances = seats.map((_, i) =>
-    resolveSeatAppearance(i, eq, { isSelf: i === 0, cleanView: false })
-  );
+  const appearances = seats.map((_, i) => resolveSeatAppearance(i, eq, { isSelf: i === 0, cleanView: false }));
 
   session = { type: 'tutorial', modeId, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false, tutSteps, tutStep: 0 };
   enterArenaUI(is3p ? '三人混戰新手教學' : '雙人對戰新手教學');
@@ -890,8 +1085,10 @@ async function onBoardCellClick(cell) {
   }
 
   if (session.type === 'local_passplay' || session.type === 'local_ai') {
+    const moverSeat = session.state.turn - 1;
     const moveRes = applyMove(session.state, cell);
     if (!moveRes.valid) return;
+    commitLocalClockOnMove(moverSeat);
     session.state = moveRes.state;
     await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
     renderSeatPlaques();
@@ -917,7 +1114,7 @@ async function onBoardCellClick(cell) {
         puzzleState: session.state,
         moveCell: cell,
         maxRemainPlies: session.remainPlies
-      });
+      }, null, 3500);
 
       if (!res.validMove || res.blunder) {
         playSfx('blunder');
@@ -969,6 +1166,8 @@ async function onBoardCellClick(cell) {
       renderSeatPlaques();
       updateArenaStatusText();
       BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder });
+    } catch (_) {
+      showToast('驗證引擎回應逾時，請再點一次');
     } finally {
       inputLocked = false;
     }
@@ -1018,8 +1217,8 @@ function openRuleCornerModal() {
       <button class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
     </div>
     <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
-      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝。</li>
-      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆直接獲勝；超時的人棋子會全部清空，剩下兩人繼續打。</li>
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝（初始 3 分鐘，每步 +5 秒）。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆獲勝（初始 2 分鐘，每步 +3 秒）；超時者棋子清空淘汰，剩下兩人繼續打。</li>
       <li><strong>輪轉消失規則</strong>：場上棋子滿了之後，再下新一顆時「最舊的那顆」會先消失，而且當回合不能立刻重下剛消失的那一格。</li>
     </ul>
     <h4 style="font-size:13px;">畫面提示圖例（點擊可重播動畫）</h4>
@@ -1033,7 +1232,6 @@ function openRuleCornerModal() {
           <small>代表這顆是你最舊的棋子，下一手落子前它就會消失，當回合不能重下這格。</small>
         </div>
       </div>
-
       <div class="legend-row" data-demo="vanish">
         <div class="legend-demo cell p2" style="color:var(--p2-color);">
           <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
@@ -1043,7 +1241,6 @@ function openRuleCornerModal() {
           <small>超過數量上限時，最舊的棋子會自動退場消失（可在商店更換酷炫特效）。</small>
         </div>
       </div>
-
       <div class="legend-row" data-demo="threat">
         <div class="legend-demo seat-plaque threat-alert" style="padding:4px;justify-content:center;">
           <svg viewBox="0 0 60 60" style="width:26px;height:26px;color:var(--p3-color);">${resolvePieceSVG('piece_default', 2)}</svg>
@@ -1053,7 +1250,6 @@ function openRuleCornerModal() {
           <small>只有三人混戰會出現，提醒你這位對手下一手就要連成三顆贏了，快去擋他！</small>
         </div>
       </div>
-
       <div class="legend-row" data-demo="winbeam">
         <div class="legend-demo" style="padding:2px;">
           <svg viewBox="0 0 500 500" id="demo-win-svg" style="width:100%;height:100%;"></svg>
@@ -1076,11 +1272,11 @@ function openRuleCornerModal() {
       const kind = row.dataset.demo;
       if (kind === 'vanish') {
         const el = document.getElementById('demo-vanish-svg');
-        el.classList.remove('vfx-fold');
+        el.classList.remove('vfx-shockwave');
         void el.offsetWidth;
-        el.classList.add('vfx-fold');
+        el.classList.add('vfx-shockwave');
         playSfx('vanish');
-        setTimeout(() => el.classList.remove('vfx-fold'), 420);
+        setTimeout(() => el.classList.remove('vfx-shockwave'), 460);
       } else if (kind === 'winbeam') {
         clearWinLine(winSvg);
         void winSvg.getBoundingClientRect();
@@ -1356,7 +1552,7 @@ async function bootstrap() {
         type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
         roomId, modeId, mySeat, roomData, state: engineState, seats: seatsArr, appearances,
         previewDeltas: roomType === 'ranked' ? previewMatchDelta(modeId, seatsArr) : null,
-        hasClock: true, lastDeltaCount: deltas.length,
+        hasClock: true, isLocalClock: false, lastDeltaCount: deltas.length,
         summaryShown: isFirstEnter ? false : session?.summaryShown,
         lastSummary: isFirstEnter ? null : session?.lastSummary
       };
@@ -1427,7 +1623,7 @@ async function bootstrap() {
   initHub(fb, {
     getServerNow,
     requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress).then(r => r?.report),
+      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 15000).then(r => r?.report),
     cancelPostAnalysis: cancelWorkerAll,
     getCleanView: () => cleanView,
     onCleanViewChange: (val) => {
