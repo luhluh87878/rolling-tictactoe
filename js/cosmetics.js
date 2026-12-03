@@ -1,6 +1,6 @@
 /**
  * 部件四：視覺造型註冊表、幾何邊界校準與特效渲染器 (js/cosmetics.js)
- * 版本：v3.0.0（校準三角形內切圓幾何邊界、多元造型工藝風格、內嵌消失特效保底）
+ * 版本：v3.0.1（補齊 getCosmeticItem 具名匯出別名、校準三角形內切圓幾何邊界、內嵌消失特效保底）
  */
 
 export const COSMETIC_REGISTRY = [
@@ -366,11 +366,15 @@ export const COSMETIC_REGISTRY = [
   }
 ];
 
+export const COSMETIC_CATALOG = COSMETIC_REGISTRY;
 export const ITEM_MAP = new Map(COSMETIC_REGISTRY.map((item) => [item.id, item]));
 
 export function getCosmeticById(id) {
   return ITEM_MAP.get(id) || null;
 }
+
+export const getCosmeticItem = getCosmeticById;
+export const getCosmetic = getCosmeticById;
 
 export function getItemsBySlot(slot) {
   return COSMETIC_REGISTRY.filter((item) => item.slot === slot);
