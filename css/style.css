@@ -349,16 +349,17 @@ html, body {
 }
 @keyframes drawStroke { to { stroke-dashoffset: 0; } }
 
-/* 5 種炫酷消失特效 */
+/* 消失特效 */
 .vfx-default { animation: vfxDefault 0.32s ease-in forwards; }
 @keyframes vfxDefault { to { transform: scale(0.45); opacity: 0; } }
 
-.vfx-shockwave { animation: vfxShockwave 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-@keyframes vfxShockwave {
-  0%   { transform: scale(1); filter: brightness(1); opacity: 1; }
-  35%  { transform: scale(1.42); filter: brightness(2.4) drop-shadow(0 0 12px currentColor); opacity: 0.95; }
-  100% { transform: scale(0.15); filter: brightness(0.5); opacity: 0; }
+.vfx-fold { animation: vfxFold 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+@keyframes vfxFold {
+  0%   { transform: scale(1, 1); opacity: 1; }
+  45%  { transform: scale(1.15, 0.08); opacity: 0.9; }
+  100% { transform: scale(0, 0); opacity: 0; }
 }
+
 
 .vfx-glitch { animation: vfxGlitch 0.4s steps(2, end) forwards; }
 @keyframes vfxGlitch {
