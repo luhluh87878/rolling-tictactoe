@@ -437,6 +437,21 @@ function posFromState(s){ // 轉換舊版狀態格式
   return pos;
 }
 
+// 單一深度的根節點搜尋（可被時限中斷，回傳 null 表示未完成）
+function searchRootDepth2(pos,d,deadline,order){
+  deadline2=deadline; nodes2=0;
+  const p=pos.t, res=[];
+  try{
+    for(const c of order){
+      const rem=pos.make(p,c);
+      const v=pos.winsAt(p,c)?WIN2:-search2(pos,d-1,-Infinity,Infinity,1);
+      pos.unmake(p,c,rem);
+      res.push({c,score:v});
+    }
+  }catch(e){ if(e===TIMEOUT2) return null; throw e; }
+  res.sort((a,b)=>b.score-a.score);
+  return res;
+}
 // 對外介面：每次搜尋前重設置換表與排序資訊
 // 所有搜尋的時間上限：不超過 3 秒（保留 0.2 秒餘裕給瀏覽器與畫面更新）
 const SEARCH_CAP_MS=2800;
@@ -505,10 +520,28 @@ function computerTurn(){
 }
 
 // ---------- 糾正判斷（依搜尋估計）----------
+function stateKey(s){ return s.b.join('')+'|'+s.q[1].join(',')+'|'+s.q[2].join(',')+'|'+s.t; }
+// 輪到使用者時，先在背景逐層計算（每層之間讓出畫面），使用者落子時直接取用結果
+function startPrecompute(s,timeMs){
+  const pre={key:stateKey(s), res:null, done:false, deadline:Date.now()+timeMs};
+  G.pre=pre;
+  TT=new Map(); killers.forEach(k=>{k[0]=-1;k[1]=-1;}); history.fill(0);
+  let order=legalMoves(s);
+  const step=(d)=>{
+    if(!G || G.pre!==pre) return;
+    if(Date.now()>=pre.deadline || d>14){ pre.done=true; return; }
+    const r=searchRootDepth2(posFromState(s),d,pre.deadline,order);
+    if(!r){ pre.done=true; return; }
+    pre.res=r; order=r.map(x=>x.c);
+    if(r[0].score>=NEAR_WIN){ pre.done=true; return; }
+    setTimeout(()=>step(d+1),0);
+  };
+  setTimeout(()=>step(1),0);
+}
 function cls(v){ return v>=NEAR_WIN?'W':(v<=-NEAR_WIN?'L':'D'); }
 const RANK={L:0,D:1,W:2};
 function judge(s,c){
-  const res=searchFast(s,1200);
+  const res=(G && G.pre && G.pre.res && G.pre.key===stateKey(s)) ? G.pre.res : searchFast(s,1200);
   if(!res) return null;
   const best=res[0];
   const ch=res.find(x=>x.c===c);
@@ -559,11 +592,32 @@ function finishMove(before,c,p,r,blunder,afterMs){
     G.over=true;
     const msgs={drop:'這一步讓你的優勢消失了，遊戲停止。',lose:'這一步之後電腦可以強制獲勝，遊戲停止。',faster:'你已處於不利局面，這一步讓結束更快，遊戲停止。',slip:'這一步明顯不如其他走法，遊戲停止。'};
     G.msg=msgs[blunder.kind];
-    G.blunder={playedCell:c, after:G.s, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state};
+    G.blunder={playedCell:c, after:G.s, correct:blunder.correct, correctState:applyMove(before,blunder.correct).state, line:[]};
     sfxBad();
   }
   render();
+  if(G.blunder && G.blunder.line.length===0) startLossLine(G.s);
   if(!G.over) scheduleComputer(afterMs);
+  if(!G.over && G.s.t===G.human && mode==='fix') setTimeout(()=>{ if(G && !G.over && G.s.t===G.human) startPrecompute(G.s,1000); }, 900);
+}
+
+// 逐步顯示劣勢走向（每一手都由搜尋給出，快速顯示）
+function startLossLine(s0){
+  const b=G.blunder; if(!b) return;
+  let s=s0, steps=0;
+  const step=()=>{
+    if(G.blunder!==b || steps>=8) return;
+    const res=searchFast(s,150);
+    if(!res||!res.length) return;
+    const c=res[0].c, by=s.t, r=applyMove(s,c);
+    b.line.push({state:r.state, cell:c, by});
+    steps++;
+    renderBlunder();
+    if(r.win) return;
+    s=r.state;
+    setTimeout(step,250);
+  };
+  setTimeout(step,300);
 }
 // 電腦思考前，先等人類棋子的動畫播完（避免搜尋阻塞動畫）
 function scheduleComputer(ms){
@@ -608,6 +662,15 @@ function renderBlunder(){
   row.appendChild(mini(b.after,b.playedCell,'你下的這一步'));
   row.appendChild(mini(b.correctState,b.correct,'建議的一步'));
   bp.appendChild(row);
+  if(b.line && b.line.length){
+    const lt=document.createElement('div'); lt.className='mt';
+    lt.style.textAlign='center'; lt.style.margin='16px 0 8px';
+    lt.textContent='接下來的劣勢走向（依搜尋估計）';
+    bp.appendChild(lt);
+    const lr=document.createElement('div'); lr.className='brow';
+    b.line.forEach((f,k)=>lr.appendChild(mini(f.state,f.cell,`第 ${k+1} 手：${f.by===G.human?'你':'電腦'}`)));
+    bp.appendChild(lr);
+  }
 }
 function render(){
   const s=G.s, mover=s.t;
@@ -715,6 +778,7 @@ function newGame(h){
   G={id:++gameSeq,s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false};
   render();
   if(S && G.s.t!==G.human) scheduleComputer();
+  if(S && mode==='fix' && G.s.t===G.human) setTimeout(()=>{ if(G && G.s.t===G.human && !G.over) startPrecompute(G.s,1000); }, 900);
 }
 
 // ---------- 新手教學 ----------
