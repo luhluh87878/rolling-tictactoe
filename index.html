@@ -1,990 +1,152 @@
 <!DOCTYPE html>
-<html lang="zh-Hant" translate="no" class="notranslate">
+<html lang="zh-Hant">
 <head>
-<meta charset="utf-8">
-<meta name="google" content="notranslate">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>輪轉圈圈叉叉</title>
-<style>
-:root{--bg:#0b0d12;--fg:#e8ecf3;--muted:#8a94a6;--line:rgba(255,255,255,.10);--cell:rgba(255,255,255,.04);--x:#f1f5f9;--o:#b8c4d6;--warn:#f87171}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;-webkit-font-smoothing:antialiased}
-body{background:radial-gradient(circle at 12% 8%,rgba(255,255,255,.07) 0,transparent 28%),radial-gradient(circle at 92% 55%,rgba(255,255,255,.05) 0,transparent 30%),radial-gradient(circle at 0% 100%,rgba(255,255,255,.04) 0,transparent 35%),var(--bg);padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px);min-height:100vh}
-main{max-width:400px;margin:0 auto;padding:14px 0 28px}
-.modes{display:flex;gap:4px;padding:4px;margin-bottom:18px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.03);position:sticky;top:8px;z-index:5;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-.modes button{flex:1;font-family:inherit;font-size:.78rem;padding:9px 2px;border:0;border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;transition:background .25s,color .25s}
-.modes button.on{background:linear-gradient(180deg,#ffffff,#d6dbe5);color:#0b0d12;font-weight:600;box-shadow:0 2px 12px rgba(255,255,255,.18)}
-.brand{text-align:center;margin:8px 0 12px}
-.brand svg{width:52px;height:52px;display:block;margin:0 auto 6px}
-h1{font-size:1.45rem;letter-spacing:.18em;font-weight:600;margin:0;text-align:center;color:var(--fg);text-shadow:0 0 18px rgba(255,255,255,.25)}
-h2{font-size:1.1rem;letter-spacing:.12em;font-weight:600;margin:4px 0 12px;text-align:center}
-.pill{display:flex;align-items:center;justify-content:center;width:260px;max-width:90%;height:3.4em;margin:0 auto 14px;padding:9px 20px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted);font-size:.92rem;text-align:center;line-height:1.5;white-space:pre-line}
-#feedback{font-size:.9rem;line-height:1.7;margin:0 0 8px;padding:0 4px;white-space:pre-line;text-align:center;min-height:3.4em}
-#feedback.warn{color:var(--warn)}
-#board,#netBoard{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:12px;width:100%;aspect-ratio:1;margin:0 auto}
-#board.has-win .cell:not(.win),#netBoard.has-win .cell:not(.win){opacity:.35}
-.cell{position:relative;min-width:0;min-height:0;width:100%;height:100%;border-radius:22px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 55%,rgba(255,255,255,.05));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -10px 24px rgba(0,0,0,.25),0 10px 28px rgba(0,0,0,.45);padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s ease,border-color .25s,box-shadow .25s,opacity .4s;-webkit-tap-highlight-color:transparent;font-family:inherit}
-.cell:not(:disabled):hover{border-color:rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 22px rgba(255,255,255,.08),0 10px 28px rgba(0,0,0,.45)}
-.cell:not(:disabled):active{transform:scale(.93)}
-.cell.drop .piece{animation:pop .22s cubic-bezier(0.34,1.56,0.64,1)}
-@keyframes pop{0%{transform:scale(.3)}60%{transform:scale(1.08)}100%{transform:scale(1)}}
-.cell.doomed{border-style:dashed;border-color:rgba(255,255,255,.35)}
-.cell.doomed .piece{opacity:.45;animation:breathe 1.6s ease-in-out infinite}
-@keyframes breathe{0%,100%{opacity:.45}50%{opacity:.2}}
-.cell.shake{animation:shake .3s ease-in-out;border-color:var(--warn);box-shadow:0 0 0 2px var(--warn),0 0 18px rgba(248,113,113,.35)}
-@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(7px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
-.cell.win.p1{background:color-mix(in srgb,var(--x) 16%,var(--cell));transform:scale(1.04)}
-.cell.win.p2{background:color-mix(in srgb,var(--o) 16%,var(--cell));transform:scale(1.04)}
-#board{position:relative}
-.winline{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.winline line{stroke-width:6;stroke-linecap:round;filter:drop-shadow(0 0 6px rgba(255,255,255,.6));transition:stroke-dashoffset .3s ease-out}
-.cell:disabled{cursor:default}
-.cell.win{border-color:rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 0 26px rgba(255,255,255,.35)}
-.cell.vanish .piece{animation:vanish .7s ease-out forwards}
-@keyframes vanish{0%{opacity:1;transform:scale(1)}60%{opacity:.4;transform:scale(.85)}100%{opacity:0;transform:scale(.5)}}
-.piece{width:56%;height:56%;overflow:visible;fill:none;stroke-width:5;stroke-linecap:round;filter:drop-shadow(0 0 6px rgba(255,255,255,.35))}
-.piece.X{stroke:var(--x)}
-.piece.O{stroke:var(--o)}
-.piece path,.piece circle{stroke-dasharray:100;stroke-dashoffset:0}
-.piece.new path,.piece.new circle{stroke-dashoffset:100;animation:draw .5s cubic-bezier(.3,.7,.2,1) forwards}
-.piece.new path+path{animation-delay:.15s}
-@keyframes draw{to{stroke-dashoffset:0}}
-.row{display:flex;gap:8px;justify-content:center;margin:12px 0;flex-wrap:wrap}
-.levelLabel{font-size:.85rem;color:var(--muted);align-self:center}
-button.btn{font-family:inherit;font-size:.88rem;padding:10px 16px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--fg);cursor:pointer;transition:transform .12s,background .25s,color .25s,box-shadow .25s}
-button.btn:not(:disabled):hover{background:rgba(255,255,255,.10)}
-button.btn:not(:disabled):active{transform:scale(.96)}
-button.btn:disabled{opacity:.35;cursor:default}
-button.btn.on{background:linear-gradient(180deg,#ffffff,#d6dbe5);color:#0b0d12;font-weight:600;box-shadow:0 2px 14px rgba(255,255,255,.18);border-color:transparent}
-#blunder{margin-top:16px;text-align:center}
-#blunder .bh{font-size:.92rem;line-height:1.6;margin-bottom:10px;color:var(--warn);white-space:pre-line}
-.brow{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
-.mini{width:150px}
-.mt{font-size:.82rem;color:var(--muted);margin-bottom:6px}
-.mg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:4px}
-.mc{aspect-ratio:1;border-radius:10px;border:1px solid var(--line);background:var(--cell);display:flex;align-items:center;justify-content:center}
-.mc .piece{width:60%;height:60%;stroke-width:6}
-.mc.ml{box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
-#netInfo{text-align:center;font-size:.9rem;color:var(--muted);margin-bottom:8px}
-#netStatus{text-align:center;font-size:.95rem;margin-bottom:12px;min-height:1.5em}
-#netMsg{font-size:.88rem;color:var(--warn);text-align:center;min-height:1.5em;margin-top:8px;white-space:pre-line}
-input.code{font-family:inherit;font-size:1.05rem;padding:10px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--fg);width:180px;text-align:center;letter-spacing:.15em;outline:none}
-input.code:focus{border-color:rgba(255,255,255,.4)}
-#tutText{font-size:.95rem;line-height:1.8;white-space:pre-line;min-height:6em;margin-bottom:14px}
-#tutBoard{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:10px;width:260px;max-width:100%;margin:0 auto;aspect-ratio:1}
-.tcell{border-radius:18px;border:1px solid var(--line);background:var(--cell);display:flex;align-items:center;justify-content:center}
-.tcell .piece{width:56%;height:56%}
-.tcell.tlast{box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>5×5 FIFO 輪轉策略競技平台</title>
+  <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
-<main>
-<div class="modes">
-  <button id="mTut">新手教學</button>
-  <button id="mFix">糾正模式</button>
-  <button id="mFree">自由模式</button>
-  <button id="mTwo">雙人對戰</button>
-  <button id="mNet">連線對戰</button>
-</div>
+  <div id="app-shell">
+    <!-- 頂部精簡狀態列 (52px) -->
+    <header class="top-bar">
+      <div class="top-left">
+        <span class="conn-dot offline" id="conn-dot" title="連線狀態"></span>
+        <div class="top-identity" id="top-identity">旅人</div>
+      </div>
+      <div class="top-right">
+        <button class="coin-pill" id="btn-top-coins" title="前往商店">
+          <span class="coin-icon">◈</span>
+          <span id="top-coins-val">100</span>
+        </button>
+        <button class="icon-btn" id="btn-top-mute" title="切換靜音">🔊</button>
+        <button class="icon-btn" id="btn-rule-corner" title="規則與動畫圖例">?</button>
+      </div>
+    </header>
 
-<div id="game">
-  <div class="brand">
-    <svg viewBox="0 0 60 60" aria-hidden="true"><g fill="none" stroke="#e8ecf3" stroke-width="2.4" stroke-linecap="round"><path d="M10 12 L24 26 M24 12 L10 26"/><circle cx="41" cy="38" r="10"/></g></svg>
-    <h1>輪轉圈圈叉叉</h1>
+    <!-- 非阻塞通知佇列 (Toast) -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <!-- 中央主工作區 -->
+    <main class="main-stage" id="main-stage">
+      <!-- 1. 對戰大廳與實戰視圖 (Play) -->
+      <section class="stage-view active" id="view-play">
+        <!-- 大廳入口卡片（非對局時顯示） -->
+        <div class="play-lobby" id="play-lobby">
+          <div class="lobby-card">
+            <div class="lobby-card-head">
+              <h3>排位競技配對</h3>
+              <div class="mode-switch" id="lobby-mode-switch">
+                <button class="mode-btn active" data-mode="classic_1v1">1v1 經典</button>
+                <button class="mode-btn" data-mode="ffa_3p">三人混戰</button>
+              </div>
+            </div>
+            <div class="lobby-tier-row" id="lobby-tier-info">
+              <span>目前段位：<strong>白銀</strong></span>
+              <span>1000 分</span>
+            </div>
+            <button class="btn-primary btn-lg" id="btn-start-ranked">開始排位臨時匹配</button>
+          </div>
+
+          <div class="lobby-card">
+            <h3>好友與單機練習</h3>
+            <div class="lobby-actions-grid">
+              <button class="btn-secondary" id="btn-open-custom">房間碼對戰</button>
+              <button class="btn-secondary" id="btn-start-ai">單機對戰 AI</button>
+              <button class="btn-secondary" id="btn-start-passplay">同機雙人</button>
+              <button class="btn-ghost" id="btn-start-tutorial">新手教學</button>
+            </div>
+            <div class="ai-level-row">
+              <span>AI 難度：</span>
+              <select id="select-ai-level">
+                <option value="lv1">入門 (Lv1)</option>
+                <option value="lv2" selected>初階 (Lv2)</option>
+                <option value="lv3">進階 (Lv3)</option>
+                <option value="lv4">大師 (Lv4)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 實戰棋盤區（對局、解謎、教學共用同一持久化 DOM 池） -->
+        <div class="game-arena hidden" id="game-arena">
+          <div class="arena-top-bar">
+            <span class="arena-mode-badge" id="arena-mode-badge">1v1 經典</span>
+            <span class="arena-status-text" id="arena-status-text">輪到你行動</span>
+            <button class="btn-ghost btn-xs" id="btn-arena-exit">離開</button>
+          </div>
+
+          <!-- 座位銘牌與公開棋鐘區（依 1v1 / 3P 動態切換） -->
+          <div class="plaques-bar" id="plaques-top"></div>
+
+          <!-- 教學／解謎提示條 -->
+          <div class="arena-hint-bar hidden" id="arena-hint-bar"></div>
+
+          <!-- 持久化 5x5 DOM 棋盤池 -->
+          <div class="board-wrapper">
+            <div class="board-grid" id="board-grid"></div>
+            <svg class="winline-layer" id="winline-layer" viewBox="0 0 500 500" preserveAspectRatio="none"></svg>
+          </div>
+
+          <!-- 1v1 己方底部銘牌 -->
+          <div class="plaques-bar" id="plaques-bottom"></div>
+
+          <!-- 對局控制列（提和 / 認輸 / 自訂房選座 / 再戰） -->
+          <div class="arena-controls" id="arena-controls"></div>
+        </div>
+      </section>
+
+      <!-- 2. 每日難題視圖 (Puzzle) -->
+      <section class="stage-view" id="view-puzzle">
+        <div class="puzzle-lobby" id="puzzle-lobby">
+          <div class="lobby-card">
+            <div class="lobby-card-head">
+              <h3>每日唯一難題</h3>
+              <span class="puzzle-date-tag" id="puzzle-date-tag">----</span>
+            </div>
+            <p class="puzzle-desc">每天台灣時間 00:00 全服同步更新同一道 FIFO 必勝殘局。系統記錄首次展開至首次通關耗時。</p>
+            <div class="puzzle-info-box" id="puzzle-card-meta">載入題庫中…</div>
+            <button class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日難題</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Hub 掛載容器（排行 / 商店 / 檔案按需掛載） -->
+      <section class="stage-view" id="view-hub"></section>
+    </main>
+
+    <!-- 底部五分頁導覽列 -->
+    <nav class="bottom-nav" id="bottom-nav">
+      <button class="nav-btn active" data-tab="play">
+        <span class="nav-icon">⚔</span>
+        <span class="nav-label">對戰</span>
+      </button>
+      <button class="nav-btn" data-tab="puzzle">
+        <span class="nav-icon">❖</span>
+        <span class="nav-label">解謎</span>
+      </button>
+      <button class="nav-btn" data-tab="ranks">
+        <span class="nav-icon">★</span>
+        <span class="nav-label">排行</span>
+      </button>
+      <button class="nav-btn" data-tab="shop">
+        <span class="nav-icon">◈</span>
+        <span class="nav-label">商店</span>
+      </button>
+      <button class="nav-btn" data-tab="profile">
+        <span class="nav-icon">◉</span>
+        <span class="nav-label">檔案</span>
+        <span class="nav-badge hidden" id="nav-profile-badge">0</span>
+      </button>
+    </nav>
   </div>
-  <div id="status" class="pill">載入中…</div>
-  <div id="board"></div>
-  <div id="feedback"></div>
-  <div id="blunder"></div>
-  <div class="row">
-    <button class="btn" id="pickX">我執 X（先手）</button>
-    <button class="btn" id="pickO">我執 O（後手）</button>
-    <button class="btn" id="newBtn">新局</button>
-    <button class="btn" id="soundBtn">音效：開</button>
+
+  <!-- 模態彈窗層（配對、自訂房、結算、規則圖例） -->
+  <div class="modal-root hidden" id="modal-root">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-card" id="modal-card"></div>
   </div>
-  <div class="row" id="levels">
-    <span class="levelLabel">電腦強度：</span>
-    <button class="btn" data-lv="1">入門</button>
-    <button class="btn" data-lv="2">初階</button>
-    <button class="btn" data-lv="3">進階</button>
-    <button class="btn" data-lv="4">大師</button>
-  </div>
-</div>
 
-<div id="net" hidden>
-  <h1>連線對戰</h1>
-  <div id="netJoin">
-    <div class="row">
-      <input id="netCode" class="code" maxlength="8" placeholder="房間碼">
-      <button class="btn" id="joinBtn">加入房間</button>
-    </div>
-    <div class="row"><button class="btn" id="createBtn">建立新房間</button></div>
-  </div>
-  <div id="netRoom" hidden>
-    <div id="netInfo"></div>
-    <div id="netStatus"></div>
-    <div id="netBoard"></div>
-    <div class="row">
-      <button class="btn" id="seatX">我執 X</button>
-      <button class="btn" id="seatO">我執 O</button>
-      <button class="btn" id="netNew">新局</button>
-      <button class="btn" id="leaveBtn">離開房間</button>
-    </div>
-  </div>
-  <div id="netMsg"></div>
-</div>
-
-<div id="tut" hidden>
-  <h1>新手教學</h1>
-  <div id="tutText"></div>
-  <div id="tutBoard"></div>
-  <div class="row">
-    <button class="btn" id="tutPrev">上一步</button>
-    <button class="btn" id="tutNext">下一步</button>
-  </div>
-</div>
-</main>
-<script>
-// ===== 規則引擎（5×5、連續四格、每人最多四顆、第五顆落下時最早的先消失）=====
-const N=5, NC=25, WIN_LEN=4, MAXP=4;
-const WINS=(function(){
-  const out=[], dirs=[[0,1],[1,0],[1,1],[1,-1]];
-  for(let r=0;r<N;r++)for(let c=0;c<N;c++)for(const [dr,dc] of dirs){
-    const cells=[];
-    for(let k=0;k<WIN_LEN;k++){
-      const rr=r+k*dr, cc=c+k*dc;
-      if(rr<0||rr>=N||cc<0||cc>=N) break;
-      cells.push(rr*N+cc);
-    }
-    if(cells.length===WIN_LEN) out.push(cells);
-  }
-  return out;
-})();
-const CENT=Array.from({length:NC},(_,i)=>-(Math.abs(Math.floor(i/N)-2)+Math.abs(i%N-2)));
-
-function emptyState(){ return {b:Array(NC).fill(0), q:[null,[],[]], t:1}; }
-function hasWin(b,p){ return WINS.some(w=>w.every(i=>b[i]===p)); }
-function winLine(b,p){ return WINS.find(w=>w.every(i=>b[i]===p)) || null; }
-
-// 落子：先放上；若是第五顆則移除最早的一顆，之後才判斷連線
-function applyMove(s,c){
-  const p=s.t, b=s.b.slice(), q=[null,s.q[1].slice(),s.q[2].slice()];
-  b[c]=p; q[p].push(c);
-  let removed=null;
-  if(q[p].length>MAXP){ removed=q[p].shift(); b[removed]=0; }
-  const win=hasWin(b,p)?p:0;
-  return {win, removed, state:{b,q,t:3-p}};
-}
-function legalMoves(s){ const out=[]; for(let c=0;c<NC;c++) if(!s.b[c]) out.push(c); return out; }
-
-// 棋步字串：每一步用一個小寫字母（a=0 … y=24），方便同步與資料庫儲存
-function encodeMove(c){ return String.fromCharCode(97+c); }
-function replay(h){
-  let s=emptyState();
-  for(const ch of h){
-    const c=ch.charCodeAt(0)-97;
-    if(c<0||c>=NC||s.b[c]) return null;
-    const r=applyMove(s,c); s=r.state;
-    if(r.win) return {s,win:r.win};
-  }
-  return {s,win:0};
-}
-
-// ===== 搜尋（迭代加深 + Alpha-Beta，時間上限）=====
-const WIN_SCORE=100000, NEAR_WIN=WIN_SCORE-200;
-const TIMEOUT={};
-const W=[0,1,12,120];   // 窗口內己方棋子數的估值（0~3）
-let nodeCount=0, deadline=0;
-
-function evalState(s){ // 站在行棋方角度
-  const me=s.t, op=3-me; let sc=0;
-  for(const w of WINS){
-    let mine=0, theirs=0;
-    for(const i of w){ const v=s.b[i]; if(v===me) mine++; else if(v===op) theirs++; }
-    if(theirs===0 && mine>0) sc+=W[mine];
-    else if(mine===0 && theirs>0) sc-=W[theirs];
-  }
-  return sc;
-}
-function negamax(s,depth,alpha,beta,ply){
-  if((++nodeCount & 511)===0 && Date.now()>deadline) throw TIMEOUT;
-  const moves=legalMoves(s);
-  if(!moves.length) return 0;
-  for(const c of moves){ if(applyMove(s,c).win) return WIN_SCORE-ply; }   // 行棋方立即獲勝
-  if(depth===0) return evalState(s);
-  const ord=moves.slice().sort((a,b)=>CENT[b]-CENT[a]);
-  let best=-Infinity;
-  for(const c of ord){
-    const r=applyMove(s,c);
-    const v=-negamax(r.state,depth-1,-beta,-alpha,ply+1);
-    if(v>best) best=v;
-    if(v>alpha) alpha=v;
-    if(alpha>=beta) break;
-  }
-  return best;
-}
-// 根節點：每個合法走法都以完整視窗評估，確保分數精確（用於糾正判斷）
-function searchRoot(s,timeMs,maxDepth){
-  maxDepth=maxDepth||14;
-  deadline=Date.now()+timeMs; nodeCount=0;
-  let results=null, order=legalMoves(s).sort((a,b)=>CENT[b]-CENT[a]);
-  for(let d=1; d<=maxDepth; d++){
-    try{
-      const res=[];
-      for(const c of order){
-        const r=applyMove(s,c);
-        const v=r.win?WIN_SCORE:-negamax(r.state,d-1,-Infinity,Infinity,1);
-        res.push({c,score:v});
-      }
-      res.sort((a,b)=>b.score-a.score);
-      results=res; order=res.map(x=>x.c);
-      if(res[0].score>=NEAR_WIN) break;   // 已找到強制獲勝
-    }catch(e){
-      if(e!==TIMEOUT) throw e;
-      break;
-    }
-  }
-  return results;
-}
-
-// ===== 加速版引擎：可變棋盤 + 增量還原 + 威脅裁剪 + 置換表 + 走法排序 =====
-const N2=5, NC2=25;
-const WINS2=(function(){
-  const out=[], dirs=[[0,1],[1,0],[1,1],[1,-1]];
-  for(let r=0;r<N2;r++)for(let c=0;c<N2;c++)for(const [dr,dc] of dirs){
-    const cells=[]; for(let k=0;k<4;k++){ const rr=r+k*dr, cc=c+k*dc; if(rr<0||rr>=N2||cc<0||cc>=N2) break; cells.push(rr*N2+cc); }
-    if(cells.length===4) out.push(cells);
-  }
-  return out;
-})();
-const CW2=Array.from({length:NC2},()=>[]);
-WINS2.forEach((w,i)=>w.forEach(c=>CW2[c].push(i)));
-const CENT2=Array.from({length:NC2},(_,i)=>-(Math.abs(Math.floor(i/N2)-2)+Math.abs(i%N2-2)));
-// Zobrist（固定種子，可重現）
-let zs=0x9E3779B9;
-function zr(){ zs^=zs<<13; zs^=zs>>>17; zs^=zs<<5; return zs|0; }
-const ZB2=[null,[],[]]; for(const p of [1,2]) for(let c=0;c<NC2;c++) ZB2[p][c]=zr();
-const ZQ2=[null,[],[]]; for(const p of [1,2]){ for(let k=0;k<4;k++){ ZQ2[p][k]=[]; for(let c=0;c<NC2;c++) ZQ2[p][k][c]=zr(); } }
-
-class Pos2{
-  constructor(){
-    this.own=new Int8Array(NC2);
-    this.qs=[null,new Int8Array(5),new Int8Array(5)];
-    this.n=[0,0,0];
-    this.t=1; this.hb=0;
-  }
-  copyFrom(o){ this.own.set(o.own); this.qs[1].set(o.qs[1]); this.qs[2].set(o.qs[2]); this.n[1]=o.n[1]; this.n[2]=o.n[2]; this.t=o.t; this.hb=o.hb; }
-  hash(){
-    let h=this.hb;
-    for(const p of [1,2]) for(let k=0;k<this.n[p];k++) h^=ZQ2[p][k][this.qs[p][k]];
-    return h^(this.t===2?0x5bd1e995:0);
-  }
-  // 落子並回傳被移除的棋子（沒有則 -1）；不判斷勝負
-  make(p,c){
-    const q=this.qs[p];
-    this.own[c]=p; this.hb^=ZB2[p][c];
-    q[this.n[p]]=c; this.n[p]++;
-    let removed=-1;
-    if(this.n[p]===5){
-      removed=q[0];
-      for(let k=0;k<4;k++) q[k]=q[k+1];
-      this.n[p]=4;
-      this.own[removed]=0; this.hb^=ZB2[p][removed];
-    }
-    this.t=3-p;
-    return removed;
-  }
-  unmake(p,c,removed){
-    const q=this.qs[p];
-    this.t=p;
-    this.n[p]--;
-    if(removed>=0){
-      for(let k=this.n[p];k>0;k--) q[k]=q[k-1];
-      q[0]=removed; this.n[p]++;
-      this.own[removed]=p; this.hb^=ZB2[p][removed];
-    }
-    this.own[c]=0; this.hb^=ZB2[p][c];
-  }
-  // 在 c 落子後，p 是否連成四（只檢查經過 c 的窗口）
-  winsAt(p,c){
-    const own=this.own;
-    for(const wi of CW2[c]){
-      const w=WINS2[wi];
-      if(own[w[0]]===p && own[w[1]]===p && own[w[2]]===p && own[w[3]]===p) return true;
-    }
-    return false;
-  }
-  // p 下一手能連成四的空格（考慮自己最舊棋子的移除）
-  threats(p){
-    const out=[];
-    for(let c=0;c<NC2;c++){
-      if(this.own[c]) continue;
-      const rem=this.make(p,c);
-      const w=this.winsAt(p,c);
-      this.unmake(p,c,rem);
-      if(w) out.push(c);
-    }
-    return out;
-  }
-}
-
-// 評分（與舊版相同的權重，站在行棋方角度）
-const W2=[0,1,12,120];
-function eval2(pos){
-  const me=pos.t, op=3-me, own=pos.own; let sc=0;
-  for(let i=0;i<WINS2.length;i++){
-    const w=WINS2[i]; let mine=0, theirs=0;
-    for(let k=0;k<4;k++){ const v=own[w[k]]; if(v===me) mine++; else if(v===op) theirs++; }
-    if(theirs===0 && mine>0) sc+=W2[mine];
-    else if(mine===0 && theirs>0) sc-=W2[theirs];
-  }
-  return sc;
-}
-
-const WIN2=100000, NEAR2=WIN2-200;
-const TT_EXACT=0, TT_LOWER=1, TT_UPPER=2;
-let TT=new Map();
-let nodes2=0, deadline2=0;
-const TIMEOUT2={};
-const killers=Array.from({length:64},()=>[-1,-1]);
-const history=new Int32Array(NC2*2);
-
-function toTT(v,ply){ if(v>=NEAR2) return v+ply; if(v<=-NEAR2) return v-ply; return v; }
-function fromTT(v,ply){ if(v>=NEAR2) return v-ply; if(v<=-NEAR2) return v+ply; return v; }
-
-function search2(pos,depth,alpha,beta,ply){
-  if((++nodes2 & 1023)===0 && Date.now()>deadline2) throw TIMEOUT2;
-  const p=pos.t, opp=3-p;
-  const myW=pos.threats(p);
-  if(myW.length) return WIN2-ply;
-  if(depth===0) return eval2(pos);
-  const oppT=pos.threats(opp);
-  if(oppT.length>=2) return -(WIN2-(ply+1));
-  const key=pos.hash();
-  let ttMove=-1;
-  const ent=TT.get(key);
-  if(ent && ent.d>=depth){
-    const v=fromTT(ent.v,ply);
-    if(ent.f===TT_EXACT) return v;
-    if(ent.f===TT_LOWER && v>=beta) return v;
-    if(ent.f===TT_UPPER && v<=alpha) return v;
-  }
-  if(ent) ttMove=ent.m;
-  let moves;
-  if(oppT.length===1) moves=[oppT[0]];
-  else{
-    moves=[];
-    for(let c=0;c<NC2;c++) if(!pos.own[c]) moves.push(c);
-    moves.sort((a,b)=>{
-      if(a===ttMove) return -1; if(b===ttMove) return 1;
-      const ka=killers[ply][0]===a||killers[ply][1]===a, kb=killers[ply][0]===b||killers[ply][1]===b;
-      if(ka!==kb) return ka?-1:1;
-      const ha=history[p*NC2+a], hb=history[p*NC2+b];
-      if(ha!==hb) return hb-ha;
-      return CENT2[b]-CENT2[a];
-    });
-  }
-  const a0=alpha; let best=-Infinity, bestMove=-1;
-  for(const c of moves){
-    const rem=pos.make(p,c);
-    const v=-search2(pos,depth-1,-beta,-alpha,ply+1);
-    pos.unmake(p,c,rem);
-    if(v>best){ best=v; bestMove=c; }
-    if(v>alpha) alpha=v;
-    if(alpha>=beta){
-      if(rem<0){ killers[ply][1]=killers[ply][0]; killers[ply][0]=c; history[p*NC2+c]+=depth*depth; }
-      break;
-    }
-  }
-  const flag = best<=a0 ? TT_UPPER : (best>=beta ? TT_LOWER : TT_EXACT);
-  TT.set(key,{d:depth, v:toTT(best,ply), f:flag, m:bestMove});
-  return best;
-}
-
-// 根節點：每個合法走法都求精確分數（供糾正判斷使用）
-function searchRoot2(pos,timeMs,maxDepth,fullDepth){
-  maxDepth=maxDepth||14;
-  deadline2=Date.now()+timeMs; nodes2=0;
-  let results=null;
-  let order=[]; for(let c=0;c<NC2;c++) if(!pos.own[c]) order.push(c);
-  order.sort((a,b)=>CENT2[b]-CENT2[a]);
-  const p=pos.t;
-  for(let d=1; d<=maxDepth; d++){
-    try{
-      const res=[];
-      for(const c of order){
-        const rem=pos.make(p,c);
-        const v = pos.winsAt(p,c) ? WIN2 : -search2(pos,d-1,-Infinity,Infinity,1);
-        pos.unmake(p,c,rem);
-        res.push({c,score:v});
-      }
-      res.sort((a,b)=>b.score-a.score);
-      res.depth=d;
-      results=res; order=res.map(x=>x.c);
-      // 一般搜尋：找到強制獲勝即停止；糾正判斷（fullDepth）需完整搜尋到六手，才能確定每一步的結果
-      if(fullDepth ? d>=LOSE_WITHIN : res[0].score>=NEAR2) break;
-    }catch(e){ if(e!==TIMEOUT2) throw e; break; }
-  }
-  return results;
-}
-function posFromState(s){ // 轉換舊版狀態格式
-  const pos=new Pos2();
-  for(let c=0;c<NC2;c++) if(s.b[c]){ pos.own[c]=s.b[c]; pos.hb^=ZB2[s.b[c]][c]; }
-  for(const p of [1,2]){ pos.n[p]=s.q[p].length; for(let k=0;k<s.q[p].length;k++) pos.qs[p][k]=s.q[p][k]; }
-  pos.t=s.t;
-  return pos;
-}
-
-// 單一深度的根節點搜尋（可被時限中斷，回傳 null 表示未完成）
-function searchRootDepth2(pos,d,deadline,order){
-  deadline2=deadline; nodes2=0;
-  const p=pos.t, res=[];
-  try{
-    for(const c of order){
-      const rem=pos.make(p,c);
-      const v=pos.winsAt(p,c)?WIN2:-search2(pos,d-1,-Infinity,Infinity,1);
-      pos.unmake(p,c,rem);
-      res.push({c,score:v});
-    }
-  }catch(e){ if(e===TIMEOUT2) return null; throw e; }
-  res.sort((a,b)=>b.score-a.score);
-  res.depth=d;
-  return res;
-}
-// 對外介面：每次搜尋前重設置換表與排序資訊
-// 所有搜尋的時間上限：不超過 3 秒（保留 0.2 秒餘裕給瀏覽器與畫面更新）
-const SEARCH_CAP_MS=2800;
-function searchFast(s,timeMs,fullDepth){
-  const budget=Math.min(Math.max(0,timeMs),SEARCH_CAP_MS);
-  const pos=posFromState(s);
-  TT=new Map();
-  killers.forEach(k=>{k[0]=-1;k[1]=-1;});
-  history.fill(0);
-  return searchRoot2(pos,budget,14,fullDepth);
-}
-
-// ===== 介面與遊戲流程 =====
-const $=id=>document.getElementById(id);
-const TUT_MOVES=[0,4,1,20,2,23,7,24,3];
-const TUT_TEXT=[
-  "歡迎來到輪轉圈圈叉叉（5×5）！\n目標是讓自己的棋子連成一條直線（橫、直、斜都可以），連續四格同一方才算獲勝。X 先手，雙方輪流下在空格。",
-  "X 下在左上角。",
-  "O 下在右上角。",
-  "X 下在上排左邊第二格。X 目前有 2 顆。",
-  "O 下在最下面一排。",
-  "X 下在上排中間。上排現在有 3 顆相鄰的棋子，右側的空格下一手就能連成四。",
-  "O 下在下面一排，沒有擋住。",
-  "X 下在中央。X 場上現在有 4 顆，這是上限。上排的三顆仍在，看起來右側的空格可以連成四。",
-  "O 下在右下角。",
-  "X 下在上排右側空格，這是第 5 顆。場上最多只能有 4 顆，所以最早的左上角棋子先消失。剩下的 1、2、3 只有三顆，沒有連成四，所以沒有獲勝。",
-  "重點整理：\n① 每人場上最多 4 顆。\n② 第 5 顆落下時，最早的一顆立刻消失，之後才判斷連線。\n③ 只有連續四格同一方才算連線，消失的棋子不計入。\n④ 沒有和局判定，直到有人獲勝，或按新局。\n\n選擇上方的模式開始對戰吧！"
-];
-const LEVEL_TIME={3:1000,4:2800};
-
-let S=null, mode='fix', lastPlay='fix', level=3, NET=null, FB=null, gameSeq=0;
-let G=null, correction=true, tutStep=0, tutStates=null;
-
-// ---------- 電腦 ----------
-function chooseMove(s,lvl){
-  const legal=legalMoves(s);
-  const rnd=a=>a[Math.floor(Math.random()*a.length)];
-  if(lvl===1) return rnd(legal);
-  const wins=legal.filter(c=>applyMove(s,c).win===s.t);
-  if(wins.length) return rnd(wins);
-  const opp=3-s.t;
-  const blocks=legal.filter(c=>{ const o={b:s.b,q:s.q,t:opp}; return applyMove(o,c).win===opp; });
-  if(lvl===2){
-    if(blocks.length) return rnd(blocks);
-    const safe=legal.filter(c=>!allowsImmediateWin(s,c));
-    return rnd(safe.length?safe:legal);
-  }
-  const res=searchFast(s, LEVEL_TIME[lvl]||1000);
-  if(!res) return rnd(legal);
-  const best=res[0];
-  if(best.score>=NEAR_WIN || lvl===4) return best.c;
-  if(Math.random()<0.7) return best.c;
-  const near=res.filter(x=>x.score>=best.score-250);
-  return rnd(near).c;
-}
-function allowsImmediateWin(s,c){
-  const r=applyMove(s,c);
-  if(r.win) return false;
-  const opp=r.state.t;
-  for(const d of legalMoves(r.state)){ if(applyMove(r.state,d).win===opp) return true; }
-  return false;
-}
-function computerTurn(){
-  if(!S || !G || G.over || G.anim || G.judging || G.s.t===G.human || mode==='two') return;
-  doMove(chooseMove(G.s,level),false);
-}
-
-// ---------- 糾正判斷（依搜尋估計）----------
-function stateKey(s){ return s.b.join('')+'|'+s.q[1].join(',')+'|'+s.q[2].join(',')+'|'+s.t; }
-// 輪到使用者時，先在背景逐層計算（每層之間讓出畫面），使用者落子時直接取用結果
-function startPrecompute(s,timeMs){
-  const pre={key:stateKey(s), res:null, done:false, deadline:Date.now()+timeMs};
-  G.pre=pre;
-  TT=new Map(); killers.forEach(k=>{k[0]=-1;k[1]=-1;}); history.fill(0);
-  let order=legalMoves(s);
-  const step=(d)=>{
-    if(!G || G.pre!==pre) return;
-    if(Date.now()>=pre.deadline || d>14){ pre.done=true; return; }
-    const r=searchRootDepth2(posFromState(s),d,pre.deadline,order);
-    if(!r){ pre.done=true; return; }
-    pre.res=r; order=r.map(x=>x.c);
-    if(r[0].score>=NEAR_WIN && d>=LOSE_WITHIN){ pre.done=true; return; }
-    setTimeout(()=>step(d+1),0);
-  };
-  setTimeout(()=>step(1),0);
-}
-function cls(v){ return v>=NEAR_WIN?'W':(v<=-NEAR_WIN?'L':'D'); }
-const RANK={L:0,D:1,W:2};
-// 糾正規則（手 = 半手，含使用者這一手）：
-//  1. 使用者這一步之後，電腦能在 LOSE_WITHIN 手內強制獲勝，且其他走法不會如此 → 糾正
-//  2. 使用者原本 LOSE_WITHIN 手內可強制獲勝，這一步卻失去此能力 → 糾正（需已完整搜尋到六手，才能確定失去）
-const LOSE_WITHIN = 6;
-const LOSE_SCORE_LIMIT = -(WIN_SCORE - (LOSE_WITHIN - 1));   // 分數 <= 此值 => 六手內必輸
-const WIN_SCORE_LIMIT  =  (WIN_SCORE - (LOSE_WITHIN - 1));   // 分數 >= 此值 => 六手內必勝
-function judge(s,c){
-  const res=(G && G.pre && G.pre.res && G.pre.key===stateKey(s)) ? G.pre.res : searchFast(s,1200,true);
-  if(!res) return null;
-  const ch=res.find(x=>x.c===c);
-  if(!ch) return null;
-  const best=res[0];
-  if(ch.score<=LOSE_SCORE_LIMIT && best.score>LOSE_SCORE_LIMIT){
-    return {kind:'lose', chosen:c, suggest:best.c, plies:WIN_SCORE+ch.score+1};
-  }
-  if(best.score>=WIN_SCORE_LIMIT && ch.score<WIN_SCORE_LIMIT && (res.depth||0)>=LOSE_WITHIN){
-    const winners=res.filter(x=>x.score>=WIN_SCORE_LIMIT).map(x=>({c:x.c, plies:WIN_SCORE-x.score+1})).sort((a,b)=>a.plies-b.plies||a.c-b.c);
-    return {kind:'win', chosen:c, winners, plies:winners[0].plies};
-  }
-  return null;
-}
-
-// ---------- 落子流程 ----------
-function doMove(c,byHuman){
-  const before=G.s, p=before.t;
-  const rem=before.q[p].length===MAXP?before.q[p][0]:null;
-  G.feedback=null;
-  const r=applyMove(before,c);
-  G.s=r.state; G.lastCell=c;
-  sfxPlace();
-  // 第 5 顆落下：新棋子進場的同時，最舊的棋子縮小消失（700ms）
-  if(rem!==null){
-    G.anim={cell:rem,piece:p};
-    setTimeout(()=>{ if(G && G.anim && G.anim.cell===rem){ G.anim=null; render(); } },700);
-  }
-  render();
-  // 人類落子：等棋子動畫播完，再做糾正判斷（判斷會阻塞畫面，所以不能在動畫途中做）
-  if(byHuman && mode==='fix' && !r.win){
-    G.judging=true;
-    render();
-    setTimeout(()=>{
-      G.judging=false;
-      const j=judge(before,c);
-      finishMove(before,c,p,r,j?{kind:j.kind,playedCell:c,winners:j.winners,plies:j.plies}:null,250);
-    }, rem!==null?750:650);
-    return;
-  }
-  finishMove(before,c,p,r,null,rem!==null?800:650);
-}
-function finishMove(before,c,p,r,blunder,afterMs){
-  if(r.win){
-    G.over=true; G.win=r.win;
-    G.msg=mode==='two'?`${r.win===1?'X':'O'} 獲勝！`:(r.win===G.human?'你獲勝！':'電腦獲勝。');
-    sfxWin();
-  }else if(blunder){
-    G.over=true;
-    G.msg=blunder.kind==='lose'
-      ? `這一步之後，電腦可以在 ${blunder.plies} 手內強制獲勝，遊戲停止。`
-      : `你原本可以在 ${blunder.plies} 手內強制獲勝，這一步失去了這個機會，遊戲停止。`;
-    G.blunder={kind:blunder.kind, playedCell:c, before:before, after:G.s, winners:blunder.winners||[], plies:blunder.plies, line:[]};
-    sfxBad();
-  }
-  render();
-  if(G.blunder && G.blunder.kind==='lose' && G.blunder.line.length===0) startLossLine(G.s);
-  if(!G.over) scheduleComputer(afterMs);
-  if(!G.over && G.s.t===G.human && mode==='fix') setTimeout(()=>{ if(G && !G.over && G.s.t===G.human) startPrecompute(G.s,2500); }, 900);
-}
-
-// 逐步顯示劣勢走向（每一手都由搜尋給出，快速顯示）
-function startLossLine(s0){
-  const b=G.blunder; if(!b) return;
-  let s=s0, steps=0;
-  const step=()=>{
-    if(G.blunder!==b || steps>=6) return;
-    const res=searchFast(s,150);
-    if(!res||!res.length) return;
-    const c=res[0].c, by=s.t, r=applyMove(s,c);
-    b.line.push({state:r.state, cell:c, by});
-    steps++;
-    renderBlunder();
-    if(r.win) return;
-    s=r.state;
-    setTimeout(step,250);
-  };
-  setTimeout(step,300);
-}
-// 電腦思考前，先等人類棋子的動畫播完（避免搜尋阻塞動畫）
-function scheduleComputer(ms){
-  if(!needsComputer()) return;
-  setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(computerTurn)), ms===undefined?650:ms);
-}
-function needsComputer(){ return mode!=='two' && G && !G.over && G.s.t!==G.human; }
-function onCell(i){
-  if(!S || !G || G.over || G.anim || G.judging || G.s.b[i]) return;
-  if(mode!=='two' && G.s.t!==G.human) return;
-  doMove(i,true);
-}
-
-// ---------- 繪圖 ----------
-function pieceHTML(p,anim){
-  if(p===1) return `<svg viewBox="0 0 60 60" class="piece X${anim?' new':''}"><path pathLength="100" d="M18 18L42 42"/><path pathLength="100" d="M42 18L18 42"/></svg>`;
-  if(p===2) return `<svg viewBox="0 0 60 60" class="piece O${anim?' new':''}"><circle pathLength="100" cx="30" cy="30" r="20"/></svg>`;
-  return '';
-}
-function mini(state,lastCell,title){
-  const wrap=document.createElement('div'); wrap.className='mini';
-  const t=document.createElement('div'); t.className='mt'; t.textContent=title;
-  wrap.appendChild(t);
-  const g=document.createElement('div'); g.className='mg';
-  for(let i=0;i<NC;i++){
-    const d=document.createElement('div');
-    d.className='mc'+(i===lastCell?' ml':'');
-    d.innerHTML=pieceHTML(state.b[i],false);
-    g.appendChild(d);
-  }
-  wrap.appendChild(g);
-  return wrap;
-}
-function renderBlunder(){
-  const bp=$('blunder'); bp.innerHTML='';
-  if(!G || !G.blunder) return;
-  const b=G.blunder;
-  const h=document.createElement('div'); h.className='bh';
-  if(b.kind==='lose'){
-    h.textContent=`你這一步之後，電腦可以在 ${b.plies} 手內強制獲勝。接下來的步數如下（依搜尋估計）：`;
-    bp.appendChild(h);
-    const lr=document.createElement('div'); lr.className='brow';
-    b.line.forEach((f,k)=>lr.appendChild(mini(f.state,f.cell,`第 ${k+1} 手：${f.by===G.human?'你':'電腦'}`)));
-    bp.appendChild(lr);
-  }else{
-    h.textContent=`你原本可以在 ${b.plies} 手內強制獲勝，應該下在以下位置（依搜尋估計）：`;
-    bp.appendChild(h);
-    const wr=document.createElement('div'); wr.className='brow';
-    b.winners.forEach(w=>wr.appendChild(mini(b.before,w.c,`下在此處：${w.plies} 手獲勝`)));
-    bp.appendChild(wr);
-  }
-}
-
-function render(){
-  const s=G.s, mover=s.t;
-  const board=$('board'); board.innerHTML='';
-  const prevB=G.prevB||Array(NC).fill(0);
-  const wl=G.over && G.win ? winLine(s.b,G.win) : null;
-  const doomIdx=(!G.over && !G.anim && !G.judging && s.q[mover].length===MAXP)?s.q[mover][0]:-1;
-  board.classList.toggle('has-win',!!wl);
-  for(let i=0;i<NC;i++){
-    const btn=document.createElement('button');
-    let p=s.b[i], c='cell';
-    const leaving = G.anim && G.anim.cell===i;
-    if(leaving){ p=G.anim.piece; c+=' vanish'; }
-    else if(p && prevB[i]===0) c+=' drop';
-    if(wl && wl.includes(i)) c+=' win p'+G.win;
-    if(i===doomIdx) c+=' doomed';
-    if(G.blunder && !G.shakeDone && i===G.blunder.playedCell) c+=' shake';
-    btn.className=c;
-    if(p) btn.innerHTML=pieceHTML(p, prevB[i]===0 && !leaving);
-    btn.disabled=!(!p && !G.over && !G.anim && !G.judging && (mode==='two' || mover===G.human));
-    btn.onclick=()=>onCell(i);
-    board.appendChild(btn);
-  }
-  if(G.blunder) G.shakeDone=true;
-  if(wl) drawWinLine(board,wl,G.win,'g'+G.id);
-  let txt;
-  if(G.over) txt=G.msg;
-  else if(G.anim) txt=`${G.anim.piece===1?'X':'O'} 最早的棋子消失了`;
-  else if(mode==='two') txt=`輪到 ${mover===1?'X':'O'}（${mover===1?'先手':'後手'}）`;
-  else txt=`輪到${mover===G.human?'你':'電腦'}（${mover===1?'X':'O'}）`;
-  if(G.judging) txt='';
-  else if(!G.over && !G.anim && mode!=='two' && mover!==G.human) txt+='\n電腦思考中…';
-  $('status').textContent=txt;
-  const fb=$('feedback');
-  if(G.feedback){ fb.textContent=G.feedback.text; fb.className=G.feedback.type; }
-  else{ fb.textContent=''; fb.className=''; }
-  renderBlunder();
-  G.prevB=s.b.slice();
-  $('pickX').classList.toggle('on',G.human===1);
-  $('pickO').classList.toggle('on',G.human===2);
-}
-
-// 獲勝連線：從第一顆畫到第四顆（第一次出現時播放畫線動畫）
-function drawWinLine(board,wl,winner,token){
-  const cells=[...board.children];
-  const a=cells[wl[0]], b=cells[wl[3]];
-  if(!a||!b) return;
-  const x1=a.offsetLeft+a.offsetWidth/2, y1=a.offsetTop+a.offsetHeight/2;
-  const x2=b.offsetLeft+b.offsetWidth/2, y2=b.offsetTop+b.offsetHeight/2;
-  const len=Math.hypot(x2-x1,y2-y1);
-  const NS='http://www.w3.org/2000/svg';
-  const svg=document.createElementNS(NS,'svg');
-  svg.setAttribute('class','winline');
-  svg.setAttribute('viewBox',`0 0 ${board.clientWidth} ${board.clientHeight}`);
-  const ln=document.createElementNS(NS,'line');
-  ln.setAttribute('x1',x1); ln.setAttribute('y1',y1);
-  ln.setAttribute('x2',x2); ln.setAttribute('y2',y2);
-  ln.style.stroke = winner===1 ? 'var(--x)' : 'var(--o)';
-  ln.style.strokeDasharray=len;
-  const animate=board.dataset.lineToken!==token;
-  board.dataset.lineToken=token;
-  ln.style.strokeDashoffset = animate ? len : 0;
-  svg.appendChild(ln);
-  board.appendChild(svg);
-  if(animate){
-    requestAnimationFrame(()=>{ ln.style.strokeDashoffset='0'; });
-  }
-}
-
-// ---------- 音效（Web Audio 合成，不需要音檔）與震動 ----------
-let AC=null, soundOn=true;
-function audioCtx(){
-  if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } }
-  if(AC && AC.state==='suspended') AC.resume();
-  return AC;
-}
-function tone(freq,dur,type,vol,when){
-  const ac=audioCtx(); if(!ac||!soundOn) return;
-  const t0=ac.currentTime+when;
-  const o=ac.createOscillator(), g=ac.createGain();
-  o.type=type; o.frequency.setValueAtTime(freq,t0);
-  g.gain.setValueAtTime(0.0001,t0);
-  g.gain.exponentialRampToValueAtTime(vol,t0+0.01);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
-  o.connect(g); g.connect(ac.destination);
-  o.start(t0); o.stop(t0+dur+0.02);
-}
-function buzz(p){ if(soundOn && typeof navigator!=='undefined' && navigator.vibrate) navigator.vibrate(p); }
-function sfxPlace(){ tone(880,0.12,'triangle',0.25,0); tone(1320,0.08,'sine',0.12,0.02); buzz(15); }
-function sfxBad(){ tone(140,0.22,'sawtooth',0.16,0); buzz([40,60,40]); }
-function sfxWin(){ [523,659,784].forEach((f,i)=>tone(f,0.18,'triangle',0.22,i*0.12)); buzz([30,40,30,40,60]); }
-
-function renderModes(){
-  $('mTut').classList.toggle('on',mode==='tut');
-  $('mFix').classList.toggle('on',mode==='fix');
-  $('mFree').classList.toggle('on',mode==='free');
-  $('mTwo').classList.toggle('on',mode==='two');
-  $('mNet').classList.toggle('on',mode==='net');
-  $('pickX').hidden=mode==='two'||mode==='net';
-  $('pickO').hidden=mode==='two'||mode==='net';
-  $('levels').hidden=mode==='two'||mode==='tut'||mode==='net';
-  document.querySelectorAll('[data-lv]').forEach(b=>b.classList.toggle('on',Number(b.dataset.lv)===level));
-}
-function newGame(h){
-  G={id:++gameSeq,s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false};
-  render();
-  if(S && G.s.t!==G.human) scheduleComputer();
-  if(S && mode==='fix' && G.s.t===G.human) setTimeout(()=>{ if(G && G.s.t===G.human && !G.over) startPrecompute(G.s,2500); }, 900);
-}
-
-// ---------- 新手教學 ----------
-function buildTut(){
-  tutStates=[emptyState()];
-  for(const c of TUT_MOVES) tutStates.push(applyMove(tutStates[tutStates.length-1],c).state);
-}
-function renderTut(){
-  const st=tutStep, state=tutStates[Math.min(st,tutStates.length-1)];
-  $('tutText').textContent=TUT_TEXT[st];
-  const box=$('tutBoard'); box.innerHTML='';
-  for(let i=0;i<NC;i++){
-    const d=document.createElement('div');
-    let cls_='tcell';
-    if(st>=1 && st<=TUT_MOVES.length && TUT_MOVES[st-1]===i) cls_+=' tlast';
-    d.className=cls_;
-    d.innerHTML=pieceHTML(state.b[i],false);
-    box.appendChild(d);
-  }
-  $('tutPrev').disabled=st===0;
-  $('tutNext').textContent=st===TUT_TEXT.length-1?'完成':'下一步';
-}
-
-// ---------- 模式切換 ----------
-function setMode(m){
-  mode=m;
-  if(m!=='tut' && m!=='net') lastPlay=m;
-  $('tut').hidden=m!=='tut';
-  $('game').hidden=m==='tut'||m==='net';
-  $('net').hidden=m!=='net';
-  if(m==='tut'){ tutStep=0; renderTut(); }
-  else if(m==='net'){ netRender(); }
-  else if(G){ render(); if(S) scheduleComputer(); }
-  renderModes();
-}
-
-// ---------- 連線對戰（Firebase）----------
-const FIREBASE_CONFIG={
-  apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4",
-  authDomain:"rolling-tictactoe.firebaseapp.com",
-  databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId:"rolling-tictactoe",
-  appId:"1:947551071754:web:5ac8eb77f63589b187f9f3"
-};
-const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
-function netMsg(t){ $('netMsg').textContent=t; }
-// 連線對戰才需要 Firebase：第一次使用時才從網路載入（開啟網站不需要等待）
-const FB_SCRIPTS=['https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js','https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js'];
-let fbLoading=null;
-function loadFirebase(){
-  if(typeof firebase!=='undefined') return Promise.resolve();
-  if(fbLoading) return fbLoading;
-  fbLoading=new Promise((resolve,reject)=>{
-    let i=0, done=false;
-    const fail=(msg)=>{ if(done) return; done=true; fbLoading=null; reject(new Error(msg)); };
-    const timer=setTimeout(()=>fail('Firebase 載入逾時（網路可能較慢或無法連到 Google）'),10000);
-    const next=()=>{
-      if(i>=FB_SCRIPTS.length){ if(!done){ done=true; clearTimeout(timer); resolve(); } return; }
-      const el=document.createElement('script');
-      el.src=FB_SCRIPTS[i++];
-      el.onload=next;
-      el.onerror=()=>fail('無法載入 Firebase（網路可能無法連到 Google）');
-      document.head.appendChild(el);
-    };
-    next();
-  });
-  return fbLoading;
-}
-async function fbInit(){
-  if(FB) return FB;
-  if(FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) throw new Error('尚未設定 Firebase 專案');
-  await loadFirebase();
-  if(typeof firebase==='undefined') throw new Error('無法載入 Firebase');
-  if(!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-  const cred=await firebase.auth().signInAnonymously();
-  FB={db:firebase.database(), uid:cred.user.uid};
-  return FB;
-}
-async function netEnter(code){
-  if(NET){ netMsg('已在房間中，請先離開。'); return; }
-  netMsg('連線中…（第一次需要載入約數秒）');
-  let f;
-  try{ f=await fbInit(); } catch(e){ netMsg('無法連線：'+e.message); return; }
-  const ref=f.db.ref('rooms/'+code);
-  NET={code,ref,uid:f.uid,seat:null,h:'',ep:0,seats:{},onVal:null};
-  NET.onVal=ref.on('value',snap=>{
-    if(!NET || NET.ref!==ref) return;
-    const d=snap.val()||{};
-    NET.h=typeof d.h==='string'?d.h:'';
-    NET.ep=d.ep||0;
-    NET.seats=d.seats||{};
-    if(NET.seat && NET.seats[NET.seat]!==NET.uid){ NET.seat=null; netMsg('你的座位已被釋放，請重新選擇'); }
-    netRender();
-  },err=>netMsg('連線失敗：'+err.message));
-  netMsg(''); netRender();
-}
-async function releaseSeat(sd){
-  const ref=NET.ref.child('seats/'+sd);
-  ref.onDisconnect().cancel();
-  await ref.transaction(cur=>cur===NET.uid?null:undefined);
-}
-async function netSeat(sd){
-  if(!NET) return;
-  const ref=NET.ref.child('seats/'+sd), uid=NET.uid;
-  const res=await ref.transaction(cur=>(cur===null||cur===uid)?uid:undefined);
-  if(!NET) return;
-  if(!res.committed){ netMsg((sd==='X'?'X':'O')+' 已有人執子'); return; }
-  ref.onDisconnect().remove();
-  if(NET.seat && NET.seat!==sd) await releaseSeat(NET.seat);
-  if(!NET) return;
-  NET.seat=sd; netMsg(''); netRender();
-}
-async function netCell(i){
-  if(!NET || !NET.seat) return;
-  const me=NET.seat==='X'?1:2;
-  const res=await NET.ref.child('h').transaction(cur=>{
-    const h=typeof cur==='string'?cur:'';
-    const r=replay(h);
-    if(!r || r.win || r.s.t!==me || r.s.b[i]) return undefined;
-    return h+encodeMove(i);
-  });
-  netMsg(res.committed?'':'這一步無法下（不是你的回合，或格子已有棋）');
-}
-async function netLeave(){
-  if(!NET) return;
-  const n=NET; NET=null;
-  n.ref.off('value', n.onVal);
-  if(n.seat){
-    const ref=n.ref.child('seats/'+n.seat);
-    ref.onDisconnect().cancel();
-    await ref.transaction(cur=>cur===n.uid?null:undefined);
-  }
-  netRender();
-}
-function netRender(){
-  $('netJoin').hidden=!!NET;
-  $('netRoom').hidden=!NET;
-  if(!NET) return;
-  const r=replay(NET.h), s=r?r.s:emptyState(), over=!!(r&&r.win);
-  const taken=sd=>!!NET.seats[sd] && NET.seats[sd]!==NET.uid;
-  $('netInfo').textContent=`房間碼：${NET.code}`;
-  $('seatX').disabled=taken('X') && NET.seat!=='X';
-  $('seatO').disabled=taken('O') && NET.seat!=='O';
-  $('seatX').classList.toggle('on',NET.seat==='X');
-  $('seatO').classList.toggle('on',NET.seat==='O');
-  const mySide=NET.seat==='X'?1:(NET.seat==='O'?2:0);
-  let st;
-  if(over) st=`${r.win===1?'X':'O'} 獲勝！`;
-  else if(!NET.seat) st='請選擇執 X 或 O 開始下棋（目前為觀戰）';
-  else st=s.t===mySide?'輪到你':`輪到對方（${s.t===1?'X':'O'}）`;
-  $('netStatus').textContent=st;
-  const wl=over?winLine(s.b,r.win):null;
-  const bd=$('netBoard'); bd.innerHTML='';
-  bd.classList.toggle('has-win',!!wl);
-  for(let i=0;i<NC;i++){
-    const b=document.createElement('button');
-    const p=s.b[i];
-    b.className='cell'+(wl&&wl.includes(i)?' win p'+r.win:'');
-    if(p) b.innerHTML=pieceHTML(p,false);
-    b.disabled=!(!p && !over && mySide===s.t);
-    b.onclick=()=>netCell(i);
-    bd.appendChild(b);
-  }
-  if(wl) drawWinLine(bd,wl,r.win,'n'+NET.h);
-}
-
-// ---------- 事件 ----------
-document.querySelectorAll('[data-lv]').forEach(b=>{ b.onclick=()=>{ level=Number(b.dataset.lv); renderModes(); }; });
-$('mTut').onclick=()=>setMode('tut');
-$('mFix').onclick=()=>setMode('fix');
-$('mFree').onclick=()=>setMode('free');
-$('mTwo').onclick=()=>setMode('two');
-$('mNet').onclick=()=>setMode('net');
-$('pickX').onclick=()=>{ if(S) newGame(1); };
-$('pickO').onclick=()=>{ if(S) newGame(2); };
-$('newBtn').onclick=()=>{ if(S) newGame(G?G.human:1); };
-$('soundBtn').onclick=()=>{ soundOn=!soundOn; $('soundBtn').textContent='音效：'+(soundOn?'開':'關'); };
-$('tutPrev').onclick=()=>{ if(tutStep>0){ tutStep--; renderTut(); } };
-$('tutNext').onclick=()=>{ if(tutStep===TUT_TEXT.length-1){ setMode(lastPlay); return; } tutStep++; renderTut(); };
-$('createBtn').onclick=()=>{ let c=''; for(let i=0;i<4;i++) c+=ROOM_CHARS[Math.floor(Math.random()*ROOM_CHARS.length)]; netEnter(c); };
-$('joinBtn').onclick=()=>{ const c=$('netCode').value.trim().toLowerCase(); if(!/^[a-z0-9]{2,8}$/.test(c)){ netMsg('請輸入 2～8 位英數字房間碼'); return; } netEnter(c); };
-$('seatX').onclick=()=>netSeat('X');
-$('seatO').onclick=()=>netSeat('O');
-$('netNew').onclick=()=>{ if(NET) NET.ref.update({h:'', ep:(NET.ep||0)+1}); };
-$('leaveBtn').onclick=()=>{ netLeave(); netMsg(''); };
-
-// ---------- 啟動 ----------
-try{
-  buildTut();
-  newGame(1);
-  $('tut').hidden=true;
-  renderModes();
-  S=true;
-  render();
-}catch(e){
-  $('status').textContent='載入失敗：'+(e && e.message ? e.message : e);
-}
-// 遊戲開始後，在背景預先載入 Firebase，之後進入連線對戰就不必等待
-setTimeout(()=>{ loadFirebase().catch(()=>{}); }, 3000);
-
-</script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
