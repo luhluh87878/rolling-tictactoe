@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 AI 與確定性每日殘局生成 Worker (js/worker.js)
- * 版本：v1.2.0（支援全服同步種子每日殘局生成、2~6 步 1~5 星精準驗證、多路徑必勝與即時提示）
+ * 版本：v2.0.0（完整防禦式狀態雜湊、穩定雙人/三人 AI、確定性每日殘局與即時提示）
  */
 
 import { CONFIG } from './config.js';
@@ -43,9 +43,12 @@ function createMulberry32(seed) {
 }
 
 function encodeStateKey(state) {
-  return `${state.modeId}|${state.turn}|${state.forbiddenCell}|${(state.queues[1] || []).join(',')}|${(state.queues[2] || []).join(',')}|${(state.queues[3] || []).join(',')}`;
+  const q = state?.queues || [];
+  const q1 = Array.isArray(q[1]) ? q[1].join(',') : '';
+  const q2 = Array.isArray(q[2]) ? q[2].join(',') : '';
+  const q3 = Array.isArray(q[3]) ? q[3].join(',') : '';
+  return `${state?.modeId || ''}|${state?.turn || 1}|${state?.forbiddenCell ?? -1}|${q1}|${q2}|${q3}`;
 }
-
 
 function ttGet(key, depth) {
   const entry = transpositionTable.get(key);
@@ -83,7 +86,7 @@ function evaluateBoard(state, rootPlayer) {
   for (let p = 1; p < state.alive.length; p++) {
     if (!state.alive[p]) continue;
     const sign = p === rootPlayer ? 1 : -1;
-    const q = state.queues[p];
+    const q = state.queues[p] || [];
     const maxP = state.maxPieces;
 
     for (let idx = 0; idx < q.length; idx++) {
@@ -184,7 +187,7 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   return Number.isFinite(bestScore) ? bestScore : evaluateBoard(state, rootPlayer);
 }
 
-function searchBestMove(state, { maxDepth = 6, timeBudgetMs = 450, nodeBudget = 0, sessionId = activeSessionId } = {}) {
+function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 0, sessionId = activeSessionId } = {}) {
   const legal = getLegalMoves(state);
   if (legal.length === 0) return { bestMove: -1, score: 0, mateInPlies: null, reachedDepth: 0 };
   if (legal.length === 1) {
@@ -232,12 +235,6 @@ function searchBestMove(state, { maxDepth = 6, timeBudgetMs = 450, nodeBudget = 
   return { bestMove, score: bestScore, mateInPlies, reachedDepth };
 }
 
-/**
- * 確定性每日種子殘局生成器：
- * - 同一日期字串（YYYY-MM-DD）在任何裝置上必產生完全相同的盤面與題號
- * - 嚴格驗證：必勝半步數 plies ∈ {3, 5, 7, 9, 11}（對應玩家 2~6 步贏，難度 1~5 星）
- * - 嚴格過濾：場上至少 60% 空位為無法在 6 步內必勝的干擾項，確保解謎含金量
- */
 function generateDeterministicDailyPuzzle(dateKey, sessionId) {
   const seed = hashString32(`rolling_ttt_daily_v2_${dateKey}`);
   const rng = createMulberry32(seed);
@@ -245,19 +242,16 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
 
   const candidateCenters = [6, 7, 8, 11, 12, 13, 16, 17, 18, 2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23, 0, 4, 20, 24];
 
-  for (let attempt = 1; attempt <= 280; attempt++) {
+  for (let attempt = 1; attempt <= 240; attempt++) {
     if (abortRequested || sessionId !== activeSessionId) return null;
 
     let st = createInitialState('classic_1v1');
-    // 隨機走 8 ~ 14 半步（偶數步確保輪到玩家 1 先手，且雙方都已滿 4 顆進入輪轉階段）
     const setupPlies = 8 + Math.floor(rng() * 4) * 2;
     let validSetup = true;
 
     for (let p = 0; p < setupPlies; p++) {
       const legal = getLegalMoves(st);
       if (legal.length === 0) { validSetup = false; break; }
-
-      // 偏好中腹區域產生高張力殘局
       const weighted = [];
       for (const cell of legal) {
         const idx = candidateCenters.indexOf(cell);
@@ -274,17 +268,12 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     }
 
     if (!validSetup || st.status !== 'playing' || st.turn !== 1) continue;
-    // 排除玩家一進場就已經有現成活四一步殺的無腦局面
     if (hasImmediateThreat(st, 1)) continue;
 
-    // 固定節點預算（18,000 節點），保證跨裝置結果 100% 一致
-    const rootEval = searchBestMove(st, { maxDepth: 11, timeBudgetMs: 0, nodeBudget: 18000, sessionId });
+    const rootEval = searchBestMove(st, { maxDepth: 11, timeBudgetMs: 0, nodeBudget: 16000, sessionId });
     const plies = rootEval.mateInPlies;
-
-    // 必須在 2~6 步內（plies 為 3, 5, 7, 9, 11）強制必勝
     if (!plies || plies < 3 || plies > 11 || plies % 2 === 0) continue;
 
-    // 檢查干擾項比例：隨機抽查部分合法空位，確保不是隨便亂點都會贏
     const legal = getLegalMoves(st);
     let winningMovesCount = 0;
     const sampleStep = legal.length > 10 ? 2 : 1;
@@ -293,17 +282,10 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     for (let i = 0; i < legal.length; i += sampleStep) {
       const c = legal[i];
       sampledCount++;
-      if (c === rootEval.bestMove) {
-        winningMovesCount++;
-        continue;
-      }
+      if (c === rootEval.bestMove) { winningMovesCount++; continue; }
       const after = applyMove(st, c).state;
-      if (after.status === 'won' && after.winner === 1) {
-        winningMovesCount++;
-        continue;
-      }
-      const oppReply = searchBestMove(after, { maxDepth: plies - 1, timeBudgetMs: 0, nodeBudget: 4500, sessionId });
-      // 若對手最好回覆仍被玩家在 plies-1 內必勝
+      if (after.status === 'won' && after.winner === 1) { winningMovesCount++; continue; }
+      const oppReply = searchBestMove(after, { maxDepth: plies - 1, timeBudgetMs: 0, nodeBudget: 4000, sessionId });
       if (oppReply.score < -(MATE_SCORE - 200) && (MATE_SCORE + oppReply.score - after.ply) <= plies - 1) {
         winningMovesCount++;
       }
@@ -311,9 +293,8 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
 
     if (sampledCount > 0 && winningMovesCount / sampledCount > 0.35) continue;
 
-    const playerStepsToWin = Math.ceil(plies / 2); // 2, 3, 4, 5, 6 步
-    const stars = Math.max(1, Math.min(5, playerStepsToWin - 1)); // 2步=1星 ... 6步=5星
-
+    const playerStepsToWin = Math.ceil(plies / 2);
+    const stars = Math.max(1, Math.min(5, playerStepsToWin - 1));
     const titlesByStars = {
       1: ['兩步絕殺', '雙邊聽牌', '活三迫殺'],
       2: ['三步連環', '輪轉時間差', '過期陷阱'],
@@ -336,7 +317,6 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     };
   }
 
-  // 保底確定性殘局（極端情況下若 280 次未命中，回傳一個已驗證的 3 步必勝經典盤面）
   let fallback = createInitialState('classic_1v1');
   for (const m of [0, 4, 1, 9, 11, 20, 12, 24]) {
     fallback = applyMove(fallback, m).state;
@@ -354,7 +334,7 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
 }
 
 function handleAiMove(payload) {
-  const { modeId, state, profileKey = 'lv2', sessionId } = payload;
+  const { state, profileKey = 'lv2', sessionId } = payload;
   const profile = CONFIG.AI_PROFILES[profileKey] || CONFIG.AI_PROFILES.lv2;
   const legal = getLegalMoves(state);
   if (legal.length === 0) return { bestMove: -1, evalScore: 0, mateInPlies: null };
@@ -370,7 +350,13 @@ function handleAiMove(payload) {
   const nextP = getNextActivePlayer(state);
   const dangerCells = new Set();
   for (const cell of legal) {
-    const sim = { ...state, board: state.board.slice(), queues: state.queues.map(q => q.slice()), turn: nextP, forbiddenCell: -1 };
+    const sim = {
+      ...state,
+      board: state.board.slice(),
+      queues: state.queues.map(q => (Array.isArray(q) ? q.slice() : [])),
+      turn: nextP,
+      forbiddenCell: -1
+    };
     const r = applyMove(sim, cell);
     if (r.valid && r.state.status === 'won' && r.state.winner === nextP) dangerCells.add(cell);
   }
@@ -381,8 +367,7 @@ function handleAiMove(payload) {
   const seed = (state.ply * 1315423911 + legal.length * 2654435761) >>> 0;
   const rand = ((seed ^ (seed >>> 16)) % 1000) / 1000;
   if (profile.blunderRate > 0 && rand < profile.blunderRate) {
-    const pick = legal[seed % legal.length];
-    return { bestMove: pick, evalScore: 0, mateInPlies: null };
+    return { bestMove: legal[seed % legal.length], evalScore: 0, mateInPlies: null };
   }
 
   const searchRes = searchBestMove(state, {
@@ -393,149 +378,84 @@ function handleAiMove(payload) {
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
 
-/**
- * 支援多條必勝路徑：
- * 只要玩家這一步能讓「後續不管對手怎麼防，玩家都能在剩餘限定步數內強制必勝」，即算正解！
- */
 function handlePuzzleStep(payload) {
   const { puzzleState, moveCell, maxRemainPlies = 11, sessionId } = payload;
   const afterPlayer = applyMove(puzzleState, moveCell);
-  if (!afterPlayer.valid) {
-    return { validMove: false, blunder: true, solved: false, replyMove: -1 };
-  }
-
+  if (!afterPlayer.valid) return { validMove: false, blunder: true, solved: false, replyMove: -1 };
   if (afterPlayer.state.status === 'won' && afterPlayer.state.winner === 1) {
     return { validMove: true, blunder: false, solved: true, replyMove: -1 };
   }
-
-  if (afterPlayer.state.status === 'draw') {
-    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
-  }
+  if (afterPlayer.state.status === 'draw') return { validMove: true, blunder: true, solved: false, replyMove: -1 };
 
   const legalOpp = getLegalMoves(afterPlayer.state);
-  if (legalOpp.length === 0) {
-    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
-  }
+  if (legalOpp.length === 0) return { validMove: true, blunder: true, solved: false, replyMove: -1 };
 
-  // 對手尋找能拖最久或反殺的頑強防守步
   const oppSearch = searchBestMove(afterPlayer.state, {
     maxDepth: Math.max(2, maxRemainPlies - 1),
-    timeBudgetMs: 650,
+    timeBudgetMs: 600,
     sessionId
   });
 
-  // 如果對手最好應對後，玩家無法在剩餘步數內必勝，代表玩家走偏了
   const oppScore = oppSearch.score;
   const isStillForcedWin = oppScore < -(MATE_SCORE - 200);
   const pliesLeftAfterOpp = isStillForcedWin ? (MATE_SCORE + oppScore - afterPlayer.state.ply) : 999;
 
   if (!isStillForcedWin || pliesLeftAfterOpp > maxRemainPlies - 1) {
-    return {
-      validMove: true,
-      blunder: true,
-      solved: false,
-      replyMove: -1,
-      reason: '此步無法在限定步數內強制必勝'
-    };
+    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
   }
 
-  const replyMove = oppSearch.bestMove >= 0 ? oppSearch.bestMove : legalOpp[0];
   return {
     validMove: true,
     blunder: false,
     solved: false,
-    replyMove
+    replyMove: oppSearch.bestMove >= 0 ? oppSearch.bestMove : legalOpp[0]
   };
 }
 
-/**
- * 即時計算當下盤面的最佳必勝第一步（即使玩家走的是不同必勝分支也適用）
- */
 function handlePuzzleHint(payload) {
   const { puzzleState, maxRemainPlies = 11, sessionId } = payload;
-  const res = searchBestMove(puzzleState, {
-    maxDepth: Math.max(1, maxRemainPlies),
-    timeBudgetMs: 700,
-    sessionId
-  });
+  const res = searchBestMove(puzzleState, { maxDepth: Math.max(1, maxRemainPlies), timeBudgetMs: 650, sessionId });
   return { hintCell: res.bestMove };
 }
 
 function handleAnalyzeGame(reqId, payload) {
   const { modeId, h, targetPlayer, sessionId } = payload;
   const replay = replayHistory(modeId, h, { recordTimeline: true });
-  if (!replay.valid) {
-    return { report: { valid: false, moves: [], blunders: 0, missedWins: 0, accuracy: 0 } };
-  }
+  if (!replay.valid) return { report: { valid: false, moves: [], blunders: 0, missedWins: 0, accuracy: 0 } };
 
   const cfg = CONFIG.AI_PROFILES.analysis;
   const timeline = replay.timeline;
   const deltas = replay.deltas;
   const analyzedMoves = [];
-  let blunders = 0;
-  let missedWins = 0;
-  let goodMoves = 0;
-  let totalTargetMoves = 0;
+  let blunders = 0, missedWins = 0, goodMoves = 0, totalTargetMoves = 0;
 
   for (let i = 0; i < deltas.length; i++) {
-    if (abortRequested || sessionId !== activeSessionId) {
-      return { report: { valid: false, cancelled: true } };
-    }
+    if (abortRequested || sessionId !== activeSessionId) return { report: { valid: false, cancelled: true } };
     const d = deltas[i];
     if (d.type !== 'move' || d.player !== targetPlayer) continue;
 
     totalTargetMoves++;
     const stateBefore = timeline[i];
-    const bestRes = searchBestMove(stateBefore, {
-      maxDepth: cfg.maxDepth,
-      timeBudgetMs: cfg.timeBudgetMs,
-      sessionId
-    });
-
+    const bestRes = searchBestMove(stateBefore, { maxDepth: cfg.maxDepth, timeBudgetMs: cfg.timeBudgetMs, sessionId });
     const stateAfter = timeline[i + 1];
     let playedEval = 0;
     if (stateAfter.status === 'won' && stateAfter.winner === targetPlayer) {
       playedEval = MATE_SCORE - stateAfter.ply;
-    } else if (stateAfter.status === 'draw') {
-      playedEval = 0;
-    } else {
-      const oppRes = searchBestMove(stateAfter, {
-        maxDepth: Math.max(1, cfg.maxDepth - 1),
-        timeBudgetMs: Math.floor(cfg.timeBudgetMs * 0.7),
-        sessionId
-      });
+    } else if (stateAfter.status !== 'draw') {
+      const oppRes = searchBestMove(stateAfter, { maxDepth: Math.max(1, cfg.maxDepth - 1), timeBudgetMs: Math.floor(cfg.timeBudgetMs * 0.7), sessionId });
       playedEval = -oppRes.score;
     }
 
     const bestEval = bestRes.score;
     const loss = bestEval - playedEval;
     let tag = 'good';
-    if (bestEval > MATE_SCORE - 200 && playedEval < MATE_SCORE - 200) {
-      tag = 'missed_win';
-      missedWins++;
-    } else if (loss >= 350) {
-      tag = 'blunder';
-      blunders++;
-    } else if (loss >= 150) {
-      tag = 'inaccuracy';
-    } else {
-      goodMoves++;
-    }
+    if (bestEval > MATE_SCORE - 200 && playedEval < MATE_SCORE - 200) { tag = 'missed_win'; missedWins++; }
+    else if (loss >= 350) { tag = 'blunder'; blunders++; }
+    else if (loss >= 150) { tag = 'inaccuracy'; }
+    else { goodMoves++; }
 
-    analyzedMoves.push({
-      ply: i + 1,
-      playedCell: d.placedCell,
-      bestCell: bestRes.bestMove,
-      bestEval,
-      playedEval,
-      tag
-    });
-
-    self.postMessage({
-      reqId,
-      type: 'PROGRESS',
-      payload: { current: i + 1, total: deltas.length }
-    });
+    analyzedMoves.push({ ply: i + 1, playedCell: d.placedCell, bestCell: bestRes.bestMove, bestEval, playedEval, tag });
+    self.postMessage({ reqId, type: 'PROGRESS', payload: { current: i + 1, total: deltas.length } });
   }
 
   const accuracy = totalTargetMoves > 0 ? Math.round((goodMoves / totalTargetMoves) * 100) : 100;
@@ -565,19 +485,15 @@ self.onmessage = (e) => {
       const puzzle = generateDeterministicDailyPuzzle(payload.dateKey, sessionId);
       self.postMessage({ reqId, type: 'RESULT', payload: { puzzle } });
     } else if (type === 'AI_MOVE') {
-      const result = handleAiMove({ ...payload, sessionId });
-      self.postMessage({ reqId, type: 'RESULT', payload: result });
+      self.postMessage({ reqId, type: 'RESULT', payload: handleAiMove({ ...payload, sessionId }) });
     } else if (type === 'PUZZLE_STEP') {
-      const result = handlePuzzleStep({ ...payload, sessionId });
-      self.postMessage({ reqId, type: 'RESULT', payload: result });
+      self.postMessage({ reqId, type: 'RESULT', payload: handlePuzzleStep({ ...payload, sessionId }) });
     } else if (type === 'PUZZLE_HINT') {
-      const result = handlePuzzleHint({ ...payload, sessionId });
-      self.postMessage({ reqId, type: 'RESULT', payload: result });
+      self.postMessage({ reqId, type: 'RESULT', payload: handlePuzzleHint({ ...payload, sessionId }) });
     } else if (type === 'ANALYZE_GAME') {
-      const result = handleAnalyzeGame(reqId, { ...payload, sessionId });
-      self.postMessage({ reqId, type: 'RESULT', payload: result });
+      self.postMessage({ reqId, type: 'RESULT', payload: handleAnalyzeGame(reqId, { ...payload, sessionId }) });
     } else {
-      self.postMessage({ reqId, type: 'ERROR', payload: { message: `Unknown worker message type: ${type}` } });
+      self.postMessage({ reqId, type: 'ERROR', payload: { message: `Unknown message: ${type}` } });
     }
   } catch (err) {
     self.postMessage({ reqId, type: 'ERROR', payload: { message: err?.message || String(err) } });
