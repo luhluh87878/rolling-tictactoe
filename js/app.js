@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v2.0.0（全模式費雪加秒棋鐘、AI 1.5 秒防卡死備援、PWA 安裝、統一結算）
+ * 版本：v3.0.0（全模式費雪加秒棋鐘、AI 1.5 秒防卡死備援、高星殘局隱藏序號、統一結算與 PWA 安裝）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -104,22 +104,22 @@ function renderStarsText(stars) {
   return '★'.repeat(s) + '☆'.repeat(5 - s);
 }
 
-/* ---------- 主執行緒 AI 備援演算法（Worker 異常或超時 1.5 秒時立刻接手，絕不卡死） ---------- */
+/* ---------- 主執行緒 AI 戰術備援（Worker 異常或逾時 1.5 秒時立刻接手，保證絕不卡死） ---------- */
 function computeFallbackAiMove(state) {
   const legal = getLegalMoves(state);
   if (!legal.length) return -1;
 
   const myPlayer = state.turn;
-  // 1. 優先找一步必殺
+  // 1. 優先執行一步必殺
   for (const cell of legal) {
     const r = applyMove(state, cell);
     if (r.valid && r.state.status === 'won' && r.state.winner === myPlayer) return cell;
   }
 
-  // 2. 優先封堵任何活著對手的一步殺
-  const numPlayers = state.alive.length - 1;
-  for (let p = 1; p <= numPlayers; p++) {
-    if (p === myPlayer || !state.alive[p]) continue;
+  // 2. 優先封堵所有活著對手的一步殺威脅（雙人與三人皆適用）
+  const aliveArr = Array.isArray(state.alive) ? state.alive : [];
+  for (let p = 1; p < aliveArr.length; p++) {
+    if (p === myPlayer || !aliveArr[p]) continue;
     for (const cell of legal) {
       const sim = {
         ...state,
@@ -134,11 +134,32 @@ function computeFallbackAiMove(state) {
   }
 
   // 3. 偏好中腹高價值格位
-  const centerOrder = [12, 6, 7, 8, 11, 13, 16, 17, 18, 2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23, 0, 4, 20, 24];
+  const centerOrder = [
+    12, 6, 7, 8, 11, 13, 16, 17, 18,
+    2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23,
+    0, 4, 20, 24
+  ];
   for (const c of centerOrder) {
     if (legal.includes(c)) return c;
   }
   return legal[0];
+}
+
+function buildFallbackDailyPuzzle(dateKey) {
+  let st = createInitialState('classic_1v1');
+  for (const m of [0, 4, 1, 9, 11, 20, 12, 24]) {
+    st = applyMove(st, m).state;
+  }
+  return {
+    id: `daily_${dateKey}_fb`,
+    dateKey,
+    title: '雙邊聽牌',
+    stars: 1,
+    stepsToWin: 2,
+    plies: 3,
+    bestFirstMove: 13,
+    state: st
+  };
 }
 
 /* ---------- 持久化 25 格 DOM 棋盤池 ---------- */
@@ -308,7 +329,7 @@ const BoardPool = {
   }
 };
 
-/* ---------- 全模式統一結算視窗 ---------- */
+/* ---------- 全模式統一結算視窗（自動領取新獎盃、零死等操作） ---------- */
 async function collectAndAutoClaimNewTrophies() {
   const user = getCurrentUser();
   if (!user || !user.achievements) return [];
@@ -384,11 +405,11 @@ function showMatchSummaryModal(summaryData) {
     ${trophiesHtml}
 
     <div style="display:flex;gap:8px;margin-top:14px;">
-      <button class="btn-ghost" id="btn-summary-exit" style="flex:1;">返回大廳</button>
-      ${onReplay ? `<button class="btn-primary" id="btn-summary-replay" style="flex:1.4;">${escapeHtml(replayLabel)}</button>` : ''}
+      <button type="button" class="btn-ghost" id="btn-summary-exit" style="flex:1;">返回大廳</button>
+      ${onReplay ? `<button type="button" class="btn-primary" id="btn-summary-replay" style="flex:1.4;">${escapeHtml(replayLabel)}</button>` : ''}
     </div>
     <div style="text-align:center;margin-top:8px;">
-      <button class="btn-ghost btn-xs" id="btn-summary-peek" style="border:none;">查看最終棋盤</button>
+      <button type="button" class="btn-ghost btn-xs" id="btn-summary-peek" style="border:none;">查看最終棋盤</button>
     </div>
   `;
 
@@ -453,10 +474,10 @@ async function triggerLocalMatchSummary(extraReason = '') {
   }
 }
 
-/* ---------- Worker 封裝（含錯誤監聽與逾時保護） ---------- */
+/* ---------- Worker 封裝（v3.0.0 強制刷新 ＋ 錯誤監聽 ＋ 逾時自動降級） ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=2.0.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.0.0', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -530,12 +551,15 @@ async function ensureDailyPuzzleLoaded() {
   if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) return cachedDailyPuzzle;
   if (generatingDailyPromise) return generatingDailyPromise;
 
-  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 8000)
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 6000)
     .then((res) => {
-      if (res?.puzzle) cachedDailyPuzzle = res.puzzle;
+      cachedDailyPuzzle = res?.puzzle || buildFallbackDailyPuzzle(dateKey);
       return cachedDailyPuzzle;
     })
-    .catch(() => null)
+    .catch(() => {
+      cachedDailyPuzzle = buildFallbackDailyPuzzle(dateKey);
+      return cachedDailyPuzzle;
+    })
     .finally(() => { generatingDailyPromise = null; });
 
   return generatingDailyPromise;
@@ -605,7 +629,6 @@ async function handleLocalTimeout(timedOutSeat) {
     return;
   }
 
-  // 輪轉到下一位存活玩家
   const n = st.alive.length - 1;
   for (let step = 1; step <= n; step++) {
     const cand = ((st.turn - 1 + step) % n) + 1;
@@ -777,12 +800,12 @@ function renderArenaControls() {
   if (!el || !session) return;
 
   const summaryBtnHtml = session.lastSummary
-    ? `<button class="btn-ghost btn-sm" id="btn-reopen-summary">查看結算</button>`
+    ? `<button type="button" class="btn-ghost btn-sm" id="btn-reopen-summary">查看結算</button>`
     : '';
 
   if (session.type === 'ranked_online') {
     if (session.state.status !== 'playing') {
-      el.innerHTML = `${summaryBtnHtml}<button class="btn-primary btn-sm" id="btn-ranked-again">再配對一局</button>`;
+      el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-primary btn-sm" id="btn-ranked-again">再配對一局</button>`;
       el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
       el.querySelector('#btn-ranked-again')?.addEventListener('click', async () => {
         const m = session.modeId;
@@ -794,12 +817,12 @@ function renderArenaControls() {
 
     const drawOfferedByOpp = session.roomData?.state?.drawOfferBy >= 0 && session.roomData.state.drawOfferBy !== session.mySeat;
     if (drawOfferedByOpp) {
-      el.innerHTML = `<button class="btn-primary btn-sm" id="btn-accept-draw">接受提和</button><button class="btn-ghost btn-sm" id="btn-decline-draw">拒絕提和</button>`;
+      el.innerHTML = `<button type="button" class="btn-primary btn-sm" id="btn-accept-draw">接受提和</button><button type="button" class="btn-ghost btn-sm" id="btn-decline-draw">拒絕提和</button>`;
       el.querySelector('#btn-accept-draw').onclick = () => respondDraw(true);
       el.querySelector('#btn-decline-draw').onclick = () => respondDraw(false);
     } else {
       const canOfferDraw = session.modeId === 'classic_1v1' && session.state.ply >= CONFIG.MODES.classic_1v1.drawOfferAfter;
-      el.innerHTML = `${canOfferDraw ? `<button class="btn-secondary btn-sm" id="btn-offer-draw">提議和局</button>` : ''}<button class="btn-ghost btn-sm" id="btn-resign">認輸</button>`;
+      el.innerHTML = `${canOfferDraw ? `<button type="button" class="btn-secondary btn-sm" id="btn-offer-draw">提議和局</button>` : ''}<button type="button" class="btn-ghost btn-sm" id="btn-resign">認輸</button>`;
       el.querySelector('#btn-offer-draw')?.addEventListener('click', () => offerDraw());
       el.querySelector('#btn-resign')?.addEventListener('click', () => resign());
     }
@@ -808,15 +831,15 @@ function renderArenaControls() {
     const seats = session.roomData?.seats || {};
     const seatBtns = [];
     for (let i = 0; i < modeCfg.players; i++) {
-      if (!seats[i] || !seats[i].uid) seatBtns.push(`<button class="btn-secondary btn-sm" data-claim-seat="${i}">入座 ${i + 1}</button>`);
+      if (!seats[i] || !seats[i].uid) seatBtns.push(`<button type="button" class="btn-secondary btn-sm" data-claim-seat="${i}">入座 ${i + 1}</button>`);
     }
     const isFinished = session.roomData?.meta?.status === 'finished';
-    el.innerHTML = `<span class="arena-mode-badge">房號：${session.roomId}</span>${seatBtns.join('')}${summaryBtnHtml}${isFinished && session.mySeat >= 0 ? `<button class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}`;
+    el.innerHTML = `<span class="arena-mode-badge">房號：${session.roomId}</span>${seatBtns.join('')}${summaryBtnHtml}${isFinished && session.mySeat >= 0 ? `<button type="button" class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}`;
     el.querySelectorAll('[data-claim-seat]').forEach(b => { b.onclick = () => claimCustomSeat(Number(b.dataset.claimSeat)); });
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-custom-restart')?.addEventListener('click', () => restartCustomRoom());
   } else if (session.type === 'local_ai' || session.type === 'local_passplay') {
-    el.innerHTML = `${summaryBtnHtml}<button class="btn-secondary btn-sm" id="btn-local-restart">重新開局</button>`;
+    el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-secondary btn-sm" id="btn-local-restart">重新開局</button>`;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-local-restart').onclick = () => {
       if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile);
@@ -826,20 +849,26 @@ function renderArenaControls() {
     const playing = session.state.status === 'playing';
     el.innerHTML = `
       ${summaryBtnHtml}
-      ${playing ? `<button class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出當下最佳步)</button>` : ''}
-      <button class="btn-ghost btn-sm" id="btn-puzzle-reset">重置本題</button>
+      ${playing ? `<button type="button" class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出當下最佳步)</button>` : ''}
+      <button type="button" class="btn-ghost btn-sm" id="btn-puzzle-reset">重置本題</button>
     `;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-puzzle-hint')?.addEventListener('click', async () => {
       if (!session || session.type !== 'daily_puzzle' || inputLocked || session.state.status !== 'playing') return;
       inputLocked = true;
       try {
-        const res = await sendWorkerRequest('PUZZLE_HINT', {
-          puzzleState: session.state,
-          maxRemainPlies: session.remainPlies
-        }, null, 2500);
-        if (res?.hintCell >= 0) {
-          session.hintCell = res.hintCell;
+        let hintCell = -1;
+        try {
+          const res = await sendWorkerRequest('PUZZLE_HINT', {
+            puzzleState: session.state,
+            maxRemainPlies: session.remainPlies
+          }, null, 2000);
+          hintCell = res?.hintCell ?? -1;
+        } catch (_) {
+          hintCell = computeFallbackAiMove(session.state);
+        }
+        if (hintCell >= 0) {
+          session.hintCell = hintCell;
           session.usedHint = true;
           playSfx('ui_click');
           showToast('已用高亮框標出當下必勝的最佳落點！');
@@ -849,8 +878,6 @@ function renderArenaControls() {
             showOrder: session.puzzle.stars <= 2
           });
         }
-      } catch (_) {
-        showToast('提示引擎忙碌中，請再試一次');
       } finally {
         inputLocked = false;
       }
@@ -909,7 +936,7 @@ async function triggerLocalAiTurnIfNeeded() {
   let chosenMove = -1;
 
   try {
-    // 呼叫 Worker，強制 1.5 秒超時保底，絕不卡死
+    // 強制 1.5 秒超時保底，若 Worker 無回應則立刻由主執行緒備援接手
     const res = await sendWorkerRequest(
       'AI_MOVE',
       { modeId: session.modeId, state: session.state, profileKey: session.aiProfile },
@@ -949,6 +976,7 @@ async function triggerLocalAiTurnIfNeeded() {
       }
 
       if (session.state.turn !== session.mySeat + 1) {
+        inputLocked = true;
         setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
       }
       return;
@@ -991,11 +1019,6 @@ async function startDailyPuzzleSession() {
 
   try {
     const puzzle = await ensureDailyPuzzleLoaded();
-    if (!puzzle) {
-      showToast('殘局引擎初始化失敗，請重新整理網頁');
-      return;
-    }
-
     const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
     const showOrder = puzzle.stars <= 2;
 
@@ -1085,6 +1108,7 @@ async function onBoardCellClick(cell) {
   }
 
   if (session.type === 'local_passplay' || session.type === 'local_ai') {
+    if (session.type === 'local_ai' && session.state.turn !== session.mySeat + 1) return;
     const moverSeat = session.state.turn - 1;
     const moveRes = applyMove(session.state, cell);
     if (!moveRes.valid) return;
@@ -1102,7 +1126,10 @@ async function onBoardCellClick(cell) {
       return;
     }
 
-    if (session.type === 'local_ai') setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+    if (session.type === 'local_ai') {
+      inputLocked = true;
+      setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+    }
     return;
   }
 
@@ -1114,7 +1141,7 @@ async function onBoardCellClick(cell) {
         puzzleState: session.state,
         moveCell: cell,
         maxRemainPlies: session.remainPlies
-      }, null, 3500);
+      }, null, 3000);
 
       if (!res.validMove || res.blunder) {
         playSfx('blunder');
@@ -1208,13 +1235,13 @@ async function onBoardCellClick(cell) {
   }
 }
 
-/* ---------- 白話規則速查彈窗 ---------- */
+/* ---------- 白話規則速查與互動動畫圖例彈窗 ---------- */
 function openRuleCornerModal() {
   playSfx('ui_click');
   const html = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
       <h3>玩法說明與動畫圖例</h3>
-      <button class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
+      <button type="button" class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
     </div>
     <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
       <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝（初始 3 分鐘，每步 +5 秒）。</li>
@@ -1237,7 +1264,7 @@ function openRuleCornerModal() {
           <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
         </div>
         <div class="legend-text">
-          <strong>棋子退場特效</strong>
+          <strong>棋子退場特效（點擊演示超新星爆裂）</strong>
           <small>超過數量上限時，最舊的棋子會自動退場消失（可在商店更換酷炫特效）。</small>
         </div>
       </div>
@@ -1271,6 +1298,7 @@ function openRuleCornerModal() {
     row.addEventListener('click', () => {
       const kind = row.dataset.demo;
       if (kind === 'vanish') {
+        getVanishSpec('vanish_shockwave');
         const el = document.getElementById('demo-vanish-svg');
         el.classList.remove('vfx-shockwave');
         void el.offsetWidth;
@@ -1342,11 +1370,6 @@ async function renderDailyPuzzleLobbyCard() {
   box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">引擎正在演算並驗證今日殘局…</div>`;
 
   const p = await ensureDailyPuzzleLoaded();
-  if (!p) {
-    box.innerHTML = `<div style="font-size:13px;color:var(--danger);margin:8px 0;">殘局生成異常，請重新整理網頁</div>`;
-    return;
-  }
-
   const user = getCurrentUser();
   const solved = Boolean(user?.daily?.[dateKey]?.puzzleSolved);
   const streak = user?.stats?.dailyPuzzle?.currentStreak || 0;
@@ -1394,7 +1417,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.0.0').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1433,7 +1456,7 @@ function setupPwaInstall() {
           <li>點擊 Safari 瀏覽器底部（或右上角）的 <strong>「分享 ⬆」</strong> 圖示。</li>
           <li>往下滑動選單，點擊 <strong>「加入主畫面」</strong> 即可建立全螢幕 App 圖示！</li>
         </ol>
-        <button class="btn-primary btn-lg" id="btn-close-ios-guide">我知道了</button>
+        <button type="button" class="btn-primary btn-lg" id="btn-close-ios-guide">我知道了</button>
       `);
       document.getElementById('btn-close-ios-guide').onclick = closeModal;
     }
@@ -1484,10 +1507,10 @@ async function bootstrap() {
   document.getElementById('btn-open-custom').onclick = () => {
     openModal(`
       <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
-      <button class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
+      <button type="button" class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
       <div style="display:flex;gap:6px;">
         <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
-        <button class="btn-secondary" id="btn-modal-join-room">加入</button>
+        <button type="button" class="btn-secondary" id="btn-modal-join-room">加入</button>
       </div>
     `);
     document.getElementById('btn-modal-create-room').onclick = async () => {
@@ -1530,7 +1553,7 @@ async function bootstrap() {
           <h3 style="margin-bottom:8px;">配對對手中…</h3>
           <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">模式：${CONFIG.MODES[q.modeId].label} · 搜尋分差 ±${q.range}</p>
           <div id="queue-ai-offer-slot"></div>
-          <button class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
+          <button type="button" class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
         `);
         document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
       } else if (document.getElementById('btn-cancel-queue')) closeModal();
@@ -1538,7 +1561,7 @@ async function bootstrap() {
     onAiFillOffer: (modeId) => {
       const slot = document.getElementById('queue-ai-offer-slot');
       if (!slot) return;
-      slot.innerHTML = `<button class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
+      slot.innerHTML = `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
       document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3'); };
     },
     onRoomStateChange: async ({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) => {
