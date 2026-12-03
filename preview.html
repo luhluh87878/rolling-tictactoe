@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" translate="no" class="notranslate">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="google" content="notranslate" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>5×5 輪轉井字棋 — 全 60 款視覺與音效沙盒</title>
+  <style>
+    :root {
+      --bg-app: #080D1B;
+      --bg-surface: #151A30;
+      --bg-cell: #101A2A;
+      --bg-cell-hover: #243A58;
+      --border-subtle: rgba(255, 255, 255, 0.12);
+      --text-primary: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #00E5FF;
+      --p1-color: #00E5FF;
+      --p2-color: #C77DFF;
+      --p3-color: #FF4D8D;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      min-height: 100dvh;
+      background: var(--bg-app);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      transition: background 0.3s ease;
+    }
+    #bg-fx {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .wrap {
+      position: relative;
+      z-index: 1;
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 12px 12px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+    }
+    .header h1 { font-size: 16px; font-weight: 800; }
+    .header small { font-size: 11px; color: var(--text-muted); display: block; margin-top: 2px; }
+
+    .btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-cell);
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn.primary { background: var(--accent); color: #08101c; border-color: var(--accent); }
+    .btn.active  { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      white-space: nowrap;
+      flex-shrink: 0;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent); color: #08101c; border-color: var(--accent); }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .loadout-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .loadout-chip {
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--bg-cell);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+    }
+    .loadout-chip strong { color: var(--text-primary); }
+
+    /* 5x5 模擬實戰棋盤 */
+    .board-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 380px;
+      margin: 0 auto;
+      aspect-ratio: 1 / 1;
+      background: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 8px;
+    }
+    .board-grid {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      grid-template-rows: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .cell {
+      position: relative;
+      background: var(--bg-cell);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      overflow: visible;
+    }
+    .cell:hover { background: var(--bg-cell-hover); }
+    .cell.p1 { color: var(--p1-color); }
+    .cell.p2 { color: var(--p2-color); }
+    .cell.p3 { color: var(--p3-color); }
+    .cell.doomed { border: 1.5px dashed currentColor; opacity: 0.72; }
+    .cell > svg.piece-svg { width: 78%; height: 78%; pointer-events: none; }
+
+    .winline-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    /* 圖鑑卡片網格 */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 10px;
+    }
+    .item-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .item-card.equipped {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .item-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .item-title { font-size: 14px; font-weight: 800; }
+    .item-desc  { font-size: 11px; color: var(--text-muted); line-height: 1.45; margin-top: 2px; }
+    .rarity {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .rarity.common { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .rarity.rare   { background: rgba(56,189,248,0.2);  color: #38bdf8; }
+    .rarity.epic   { background: rgba(192,132,252,0.22); color: #d8b4fe; }
+
+    .piece-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .mini-box {
+      position: relative;
+      background: var(--bg-cell);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 8px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .mini-box.p1 { color: var(--p1-color); }
+    .mini-box.p2 { color: var(--p2-color); }
+    .mini-box.p3 { color: var(--p3-color); }
+    .mini-box.doomed { border: 1.5px dashed currentColor; opacity: 0.72; }
+    .mini-box small { font-size: 10px; color: var(--text-muted); }
+
+    .zoom-row {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      background: var(--bg-app);
+      border-radius: 10px;
+      padding: 8px;
+      border: 1px solid var(--border-subtle);
+    }
+    .zoom-row svg { width: 82px; height: 82px; }
+
+    .swatch-row { display: flex; gap: 6px; align-items: center; }
+    .swatch { width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.25); }
+    .narrow-demo {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-cell);
+      padding: 8px;
+      border-radius: 10px;
+    }
+    .narrow-slot { max-width: 112px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="bg-fx"></div>
+  <div class="wrap">
+    <header class="header">
+      <div>
+        <h1>全 60 款視覺與音效沙盒</h1>
+        <small>先親眼驗收 40px / 放大細節、像素對齊與慢動作，滿意再合併進主遊戲</small>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn" id="btn-speed">倍速：1.0x</button>
+        <a class="btn" href="./index.html" style="text-decoration:none;">回主遊戲</a>
+      </div>
+    </header>
+
+    <div class="card">
+      <div class="loadout-bar" id="loadout-bar"></div>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button class="tab-btn active" data-tab="arena">⚔ 5×5 混搭實測</button>
+      <button class="tab-btn" data-tab="piece">棋子 (10)</button>
+      <button class="tab-btn" data-tab="vanish">消失特效 (10)</button>
+      <button class="tab-btn" data-tab="line">勝利連線 (10)</button>
+      <button class="tab-btn" data-tab="frame">名牌框 (10)</button>
+      <button class="tab-btn" data-tab="theme">主題 (10)</button>
+      <button class="tab-btn" data-tab="audio">音效 (10)</button>
+    </nav>
+
+    <section id="stage"></section>
+  </div>
+
+  <script type="module">
+    import {
+      THEME_CATALOG, FRAME_CATALOG, AUDIO_CATALOG,
+      injectEnvStyles, renderFrameBadge, applyThemeVars, playEnvAudio
+    } from './js/catalog_env.js';
+    import {
+      PIECE_CATALOG, injectPieceStyles, renderPiece60SVG
+    } from './js/catalog_pieces.js';
+    import {
+      VANISH_CATALOG, LINE_CATALOG, injectVfxStyles,
+      playVanish60, renderWinLine60, clearWinLine60
+    } from './js/catalog_vfx.js';
+
+    injectEnvStyles();
+    injectPieceStyles();
+    injectVfxStyles();
+
+    const state = {
+      tab: 'arena',
+      speed: 1,
+      equipped: {
+        piece:  'piece_black_eclipse',
+        vanish: 'vanish_dim_banish',
+        line:   'line_thunder_rift',
+        frame:  'frame_emperor',
+        theme:  'theme_neon_zone',
+        audio:  'audio_void_resonance'
+      },
+      // 5x5 模擬盤面狀態（輪流下 X / O / △，每人滿 3 顆自動觸發消失）
+      turn: 0,
+      queues: [[], [], []],
+      board: Array(25).fill(0)
+    };
+
+    const rarityLabel = { common: '普通 150', rare: '稀有 300', epic: '史詩 500' };
+
+    function applyCurrentTheme() {
+      const t = applyThemeVars(state.equipped.theme);
+      document.getElementById('bg-fx').style.background = t.bgFx || 'none';
+    }
+
+    function renderLoadoutBar() {
+      const findName = (arr, id) => arr.find(x => x.id === id)?.name || id;
+      document.getElementById('loadout-bar').innerHTML = `
+        <span class="loadout-chip">棋子：<strong>${findName(PIECE_CATALOG, state.equipped.piece)}</strong></span>
+        <span class="loadout-chip">消失：<strong>${findName(VANISH_CATALOG, state.equipped.vanish)}</strong></span>
+        <span class="loadout-chip">連線：<strong>${findName(LINE_CATALOG, state.equipped.line)}</strong></span>
+        <span class="loadout-chip">名牌：<strong>${findName(FRAME_CATALOG, state.equipped.frame)}</strong></span>
+        <span class="loadout-chip">主題：<strong>${findName(THEME_CATALOG, state.equipped.theme)}</strong></span>
+        <span class="loadout-chip">音效：<strong>${findName(AUDIO_CATALOG, state.equipped.audio)}</strong></span>
+      `;
+    }
+
+    function renderStage() {
+      renderLoadoutBar();
+      const el = document.getElementById('stage');
+      if (state.tab === 'arena') renderArena(el);
+      else if (state.tab === 'piece') renderPieces(el);
+      else if (state.tab === 'vanish') renderVanishes(el);
+      else if (state.tab === 'line') renderLines(el);
+      else if (state.tab === 'frame') renderFrames(el);
+      else if (state.tab === 'theme') renderThemes(el);
+      else if (state.tab === 'audio') renderAudios(el);
+    }
+
+    /* ---------- 1. 5x5 混搭實測盤 ---------- */
+    function renderArena(el) {
+      el.innerHTML = `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <div>${renderFrameBadge('星辰裁決者', state.equipped.frame)}</div>
+            <span style="font-size:12px;color:var(--text-muted);">點格子依序下 X / O / △（滿 3 顆觸發消失）</span>
+          </div>
+          <div class="board-wrap" id="sim-board-wrap">
+            <div class="board-grid" id="sim-board-grid"></div>
+            <svg class="winline-svg" id="sim-winline"></svg>
+          </div>
+          <div class="toolbar">
+            <button class="btn primary" id="btn-line-h">測試橫向連線</button>
+            <button class="btn primary" id="btn-line-v">測試直向連線</button>
+            <button class="btn primary" id="btn-line-d">測試斜向連線</button>
+            <button class="btn" id="btn-clear-board">清空棋盤</button>
+          </div>
+        </div>
+      `;
+
+      const grid = document.getElementById('sim-board-grid');
+      const wrap = document.getElementById('sim-board-wrap');
+      const winSvg = document.getElementById('sim-winline');
+
+      const paintBoard = () => {
+        const doomed = new Set(state.queues.filter(q => q.length >= 3).map(q => q[0]));
+        grid.innerHTML = '';
+        for (let i = 0; i < 25; i++) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.cell = String(i);
+          const owner = state.board[i];
+          btn.className = 'cell' + (owner ? ` p${owner}` : '') + (doomed.has(i) ? ' doomed' : '');
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 60 60');
+          svg.setAttribute('class', 'piece-svg');
+          if (owner) svg.innerHTML = renderPiece60SVG(state.equipped.piece, owner - 1);
+          btn.appendChild(svg);
+          btn.onclick = () => onSimClick(i);
+          grid.appendChild(btn);
+        }
+      };
+
+      const onSimClick = async (idx) => {
+        if (state.board[idx] !== 0) return;
+        clearWinLine60(winSvg);
+        const seat = state.turn;
+        const player = seat + 1;
+        const q = state.queues[seat];
+
+        if (q.length >= 3) {
+          const oldIdx = q.shift();
+          state.board[oldIdx] = 0;
+          const oldCell = grid.querySelector(`[data-cell="${oldIdx}"]`);
+          const oldSvg = oldCell?.querySelector('svg.piece-svg');
+          playEnvAudio(state.equipped.audio, 'vanish', seat);
+          if (oldCell && oldSvg) {
+            await playVanish60(oldCell, oldSvg, state.equipped.vanish, { speed: state.speed });
+          }
+        }
+
+        q.push(idx);
+        state.board[idx] = player;
+        state.turn = (state.turn + 1) % 3;
+        playEnvAudio(state.equipped.audio, 'place', seat);
+        paintBoard();
+      };
+
+      const triggerDemoLine = (indices) => {
+        state.board.fill(0);
+        state.queues = [[], [], []];
+        indices.forEach(i => { state.board[i] = 1; state.queues[0].push(i); });
+        paintBoard();
+        clearWinLine60(winSvg);
+        requestAnimationFrame(() => {
+          renderWinLine60(winSvg, wrap, indices, 1, state.equipped.line, { speed: state.speed });
+          playEnvAudio(state.equipped.audio, 'win', 0);
+        });
+      };
+
+      document.getElementById('btn-line-h').onclick = () => triggerDemoLine([10, 11, 12, 13]);
+      document.getElementById('btn-line-v').onclick = () => triggerDemoLine([2, 7, 12, 17]);
+      document.getElementById('btn-line-d').onclick = () => triggerDemoLine([0, 6, 12, 18]);
+      document.getElementById('btn-clear-board').onclick = () => {
+        state.board.fill(0);
+        state.queues = [[], [], []];
+        state.turn = 0;
+        clearWinLine60(winSvg);
+        paintBoard();
+      };
+
+      paintBoard();
+    }
+
+    /* ---------- 2. 棋子 (10 款，40px ＋ 放大雙尺寸) ---------- */
+    function renderPieces(el) {
+      el.innerHTML = `<div class="grid">${PIECE_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.piece === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div class="piece-row">
+            <div class="mini-box p1"><svg viewBox="0 0 60 60" width="40" height="40">${renderPiece60SVG(item.id, 0)}</svg><small>40px X</small></div>
+            <div class="mini-box p2"><svg viewBox="0 0 60 60" width="40" height="40">${renderPiece60SVG(item.id, 1)}</svg><small>40px O</small></div>
+            <div class="mini-box p3"><svg viewBox="0 0 60 60" width="40" height="40">${renderPiece60SVG(item.id, 2)}</svg><small>40px △</small></div>
+            <div class="mini-box p1 doomed"><svg viewBox="0 0 60 60" width="40" height="40">${renderPiece60SVG(item.id, 0)}</svg><small>虛線將逝</small></div>
+          </div>
+          <div class="zoom-row">
+            <div style="color:var(--p1-color)"><svg viewBox="0 0 60 60">${renderPiece60SVG(item.id, 0)}</svg></div>
+            <div style="color:var(--p2-color)"><svg viewBox="0 0 60 60">${renderPiece60SVG(item.id, 1)}</svg></div>
+            <div style="color:var(--p3-color)"><svg viewBox="0 0 60 60">${renderPiece60SVG(item.id, 2)}</svg></div>
+          </div>
+          <button class="btn ${state.equipped.piece === item.id ? 'primary' : ''}" data-equip-piece="${item.id}">
+            ${state.equipped.piece === item.id ? '已裝備至測試盤' : '套用至測試盤'}
+          </button>
+        </div>
+      `).join('')}</div>`;
+
+      el.querySelectorAll('[data-equip-piece]').forEach(b => {
+        b.onclick = () => { state.equipped.piece = b.dataset.equipPiece; renderStage(); };
+      });
+    }
+
+    /* ---------- 3. 消失特效 (10 款，逐一慢動作重播) ---------- */
+    function renderVanishes(el) {
+      el.innerHTML = `<div class="grid">${VANISH_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.vanish === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg-app);padding:12px;border-radius:10px;">
+            <div class="mini-box p1" id="vbox-${item.id}" style="width:64px;height:64px;justify-content:center;">
+              <svg viewBox="0 0 60 60" width="46" height="46" class="piece-svg">${renderPiece60SVG(state.equipped.piece, 0)}</svg>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;flex:1;">
+              <button class="btn primary" data-play-vanish="${item.id}">播放特效 (${state.speed}x)</button>
+              <button class="btn ${state.equipped.vanish === item.id ? 'active' : ''}" data-equip-vanish="${item.id}">
+                ${state.equipped.vanish === item.id ? '已裝備' : '套用至測試盤'}
+              </button>
+            </div>
+          </div>
+        </div>
+      `).join('')}</div>`;
+
+      el.querySelectorAll('[data-play-vanish]').forEach(b => {
+        b.onclick = () => {
+          const id = b.dataset.playVanish;
+          const box = document.getElementById(`vbox-${id}`);
+          const svg = box?.querySelector('svg.piece-svg');
+          if (!box || !svg) return;
+          playEnvAudio(state.equipped.audio, 'vanish', 0);
+          playVanish60(box, svg, id, { speed: state.speed, keepPieceAfter: true });
+        };
+      });
+      el.querySelectorAll('[data-equip-vanish]').forEach(b => {
+        b.onclick = () => { state.equipped.vanish = b.dataset.equipVanish; renderStage(); };
+      });
+    }
+
+    /* ---------- 4. 勝利連線 (10 款，一鍵在 5x5 棋盤實測) ---------- */
+    function renderLines(el) {
+      el.innerHTML = `<div class="grid">${LINE_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.line === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div style="position:relative;height:76px;background:var(--bg-app);border-radius:10px;border:1px solid var(--border-subtle);" id="lbox-${item.id}">
+            <div data-cell="0" style="position:absolute;left:12%;top:22%;width:16px;height:16px;"></div>
+            <div data-cell="1" style="position:absolute;left:36%;top:38%;width:16px;height:16px;"></div>
+            <div data-cell="2" style="position:absolute;left:60%;top:54%;width:16px;height:16px;"></div>
+            <div data-cell="3" style="position:absolute;left:84%;top:70%;width:16px;height:16px;"></div>
+            <svg class="winline-svg" id="lsvg-${item.id}"></svg>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn" style="flex:1;" data-replay-line="${item.id}">重播</button>
+            <button class="btn primary" style="flex:1.4;" data-try-line="${item.id}">套用並去棋盤看</button>
+          </div>
+        </div>
+      `).join('')}</div>`;
+
+      const playCardLine = (id) => {
+        const box = document.getElementById(`lbox-${id}`);
+        const svg = document.getElementById(`lsvg-${id}`);
+        if (!box || !svg) return;
+        clearWinLine60(svg);
+        requestAnimationFrame(() => renderWinLine60(svg, box, [0, 1, 2, 3], 1, id, { speed: state.speed }));
+      };
+
+      LINE_CATALOG.forEach(item => playCardLine(item.id));
+      el.querySelectorAll('[data-replay-line]').forEach(b => {
+        b.onclick = () => { playEnvAudio(state.equipped.audio, 'win', 0); playCardLine(b.dataset.replayLine); };
+      });
+      el.querySelectorAll('[data-try-line]').forEach(b => {
+        b.onclick = () => {
+          state.equipped.line = b.dataset.tryLine;
+          state.tab = 'arena';
+          syncTabs();
+          renderStage();
+          document.getElementById('btn-line-d')?.click();
+        };
+      });
+    }
+
+    /* ---------- 5. 名牌框 (10 款，含窄版三人局寬度檢視) ---------- */
+    function renderFrames(el) {
+      el.innerHTML = `<div class="grid">${FRAME_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.frame === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div class="narrow-demo">
+            <div>${renderFrameBadge('輪轉大師', item.id)}</div>
+            <div class="narrow-slot" title="三人局窄版預覽">${renderFrameBadge('旅人#8787', item.id)}</div>
+          </div>
+          <button class="btn ${state.equipped.frame === item.id ? 'primary' : ''}" data-equip-frame="${item.id}">
+            ${state.equipped.frame === item.id ? '已裝備' : '套用名牌框'}
+          </button>
+        </div>
+      `).join('')}</div>`;
+
+      el.querySelectorAll('[data-equip-frame]').forEach(b => {
+        b.onclick = () => { state.equipped.frame = b.dataset.equipFrame; renderStage(); };
+      });
+    }
+
+    /* ---------- 6. 棋盤主題 (10 款，一鍵全頁即時換膚) ---------- */
+    function renderThemes(el) {
+      el.innerHTML = `<div class="grid">${THEME_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.theme === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div class="swatch-row">
+            <span class="swatch" style="background:${item.vars['--bg-app']}" title="背景"></span>
+            <span class="swatch" style="background:${item.vars['--bg-cell']}" title="格子"></span>
+            <span class="swatch" style="background:${item.vars['--p1-color']}" title="P1"></span>
+            <span class="swatch" style="background:${item.vars['--p2-color']}" title="P2"></span>
+            <span class="swatch" style="background:${item.vars['--p3-color']}" title="P3"></span>
+          </div>
+          <button class="btn ${state.equipped.theme === item.id ? 'primary' : ''}" data-equip-theme="${item.id}">
+            ${state.equipped.theme === item.id ? '目前套用中' : '全頁套用預覽'}
+          </button>
+        </div>
+      `).join('')}</div>`;
+
+      el.querySelectorAll('[data-equip-theme]').forEach(b => {
+        b.onclick = () => { state.equipped.theme = b.dataset.equipTheme; applyCurrentTheme(); renderStage(); };
+      });
+    }
+
+    /* ---------- 7. 音效套件 (10 款，P1/P2/P3/消失/勝利 完整試聽) ---------- */
+    function renderAudios(el) {
+      el.innerHTML = `<div class="grid">${AUDIO_CATALOG.map(item => `
+        <div class="item-card ${state.equipped.audio === item.id ? 'equipped' : ''}">
+          <div class="item-head">
+            <div><div class="item-title">${item.name}</div><div class="item-desc">${item.desc}</div></div>
+            <span class="rarity ${item.rarity}">${rarityLabel[item.rarity]}</span>
+          </div>
+          <div class="toolbar" style="justify-content:flex-start;">
+            <button class="btn" data-aud="${item.id}" data-ev="place" data-s="0">P1 落子</button>
+            <button class="btn" data-aud="${item.id}" data-ev="place" data-s="1">P2 落子</button>
+            <button class="btn" data-aud="${item.id}" data-ev="place" data-s="2">P3 落子</button>
+            <button class="btn" data-aud="${item.id}" data-ev="vanish" data-s="0">消失</button>
+            <button class="btn primary" data-aud="${item.id}" data-ev="win" data-s="0">勝利</button>
+          </div>
+          <button class="btn ${state.equipped.audio === item.id ? 'active' : ''}" data-equip-audio="${item.id}">
+            ${state.equipped.audio === item.id ? '已裝備至測試盤' : '套用至測試盤'}
+          </button>
+        </div>
+      `).join('')}</div>`;
+
+      el.querySelectorAll('[data-aud]').forEach(b => {
+        b.onclick = () => playEnvAudio(b.dataset.aud, b.dataset.ev, Number(b.dataset.s));
+      });
+      el.querySelectorAll('[data-equip-audio]').forEach(b => {
+        b.onclick = () => { state.equipped.audio = b.dataset.equipAudio; renderStage(); };
+      });
+    }
+
+    function syncTabs() {
+      document.querySelectorAll('#tabs .tab-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === state.tab);
+      });
+    }
+
+    document.querySelectorAll('#tabs .tab-btn').forEach(b => {
+      b.onclick = () => { state.tab = b.dataset.tab; syncTabs(); renderStage(); };
+    });
+
+    document.getElementById('btn-speed').onclick = (e) => {
+      state.speed = state.speed === 1 ? 0.3 : 1;
+      e.target.textContent = `倍速：${state.speed === 1 ? '1.0x' : '0.3x 慢動作'}`;
+      e.target.classList.toggle('active', state.speed !== 1);
+      renderStage();
+    };
+
+    applyCurrentTheme();
+    renderStage();
+  </script>
+</body>
+</html>
