@@ -467,7 +467,7 @@ const TUT_TEXT=[
 ];
 const LEVEL_TIME={3:1000,4:2800};
 
-let S=null, mode='fix', lastPlay='fix', level=3, NET=null, FB=null;
+let S=null, mode='fix', lastPlay='fix', level=3, NET=null, FB=null, gameSeq=0;
 let G=null, correction=true, tutStep=0, tutStates=null;
 
 // ---------- 電腦 ----------
@@ -632,9 +632,10 @@ function render(){
     board.appendChild(btn);
   }
   if(G.blunder) G.shakeDone=true;
-  if(wl) drawWinLine(board,wl,G.win);
+  if(wl) drawWinLine(board,wl,G.win,'g'+G.id);
   let txt;
   if(G.over) txt=G.msg;
+  else if(G.anim) txt=`${G.anim.piece===1?'X':'O'} 最早的棋子消失了`;
   else if(mode==='two') txt=`輪到 ${mover===1?'X':'O'}（${mover===1?'先手':'後手'}）`;
   else txt=`輪到${mover===G.human?'你':'電腦'}（${mover===1?'X':'O'}）`;
   if(G.judging) txt='';
@@ -650,7 +651,7 @@ function render(){
 }
 
 // 獲勝連線：從第一顆畫到第四顆（第一次出現時播放畫線動畫）
-function drawWinLine(board,wl,winner){
+function drawWinLine(board,wl,winner,token){
   const cells=[...board.children];
   const a=cells[wl[0]], b=cells[wl[3]];
   if(!a||!b) return;
@@ -666,12 +667,12 @@ function drawWinLine(board,wl,winner){
   ln.setAttribute('x2',x2); ln.setAttribute('y2',y2);
   ln.style.stroke = winner===1 ? 'var(--x)' : 'var(--o)';
   ln.style.strokeDasharray=len;
-  const animate=!G.lineAnimated;
+  const animate=board.dataset.lineToken!==token;
+  board.dataset.lineToken=token;
   ln.style.strokeDashoffset = animate ? len : 0;
   svg.appendChild(ln);
   board.appendChild(svg);
   if(animate){
-    G.lineAnimated=true;
     requestAnimationFrame(()=>{ ln.style.strokeDashoffset='0'; });
   }
 }
@@ -711,7 +712,7 @@ function renderModes(){
   document.querySelectorAll('[data-lv]').forEach(b=>b.classList.toggle('on',Number(b.dataset.lv)===level));
 }
 function newGame(h){
-  G={s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false,lineAnimated:false};
+  G={id:++gameSeq,s:emptyState(),human:h,over:false,msg:'',win:0,lastCell:-1,feedback:null,blunder:null,anim:null,prevB:null,judging:false,shakeDone:false};
   render();
   if(S && G.s.t!==G.human) scheduleComputer();
 }
@@ -751,13 +752,7 @@ function setMode(m){
 }
 
 // ---------- 連線對戰（Firebase）----------
-const FIREBASE_CONFIG={
-  apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4",
-  authDomain:"rolling-tictactoe.firebaseapp.com",
-  databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId:"rolling-tictactoe",
-  appId:"1:947551071754:web:5ac8eb77f63589b187f9f3"
-};
+const FIREBASE_CONFIG={ apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4", authDomain:"rolling-tictactoe.firebaseapp.com", databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app", projectId:"rolling-tictactoe", appId:"1:947551071754:web:5ac8eb77f63589b187f9f3" };
 const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
 function netMsg(t){ $('netMsg').textContent=t; }
 async function fbInit(){
@@ -848,12 +843,13 @@ function netRender(){
   for(let i=0;i<NC;i++){
     const b=document.createElement('button');
     const p=s.b[i];
-    b.className='cell'+(wl&&wl.includes(i)?' win':'');
+    b.className='cell'+(wl&&wl.includes(i)?' win p'+r.win:'');
     if(p) b.innerHTML=pieceHTML(p,false);
     b.disabled=!(!p && !over && mySide===s.t);
     b.onclick=()=>netCell(i);
     bd.appendChild(b);
   }
+  if(wl) drawWinLine(bd,wl,r.win,'n'+NET.h);
 }
 
 // ---------- 事件 ----------
