@@ -5,14 +5,19 @@
   <meta name="google" content="notranslate" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>5×5 輪轉井字棋</title>
-  <link rel="manifest" href="./manifest.json" />
+
+  <!-- PWA 獨立視窗與主畫面設定 -->
+  <link rel="manifest" href="./manifest.json?v=3.0.0" />
   <meta name="theme-color" content="#0c1018" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="./css/style.css?v=2.0.0" />
-</head>
+  <meta name="apple-mobile-web-app-title" content="輪轉井字棋" />
 
-<body>
+  <!-- 全域樣式表 (v3.0.0) -->
+  <link rel="stylesheet" href="./css/style.css?v=3.0.0" />
+</head>
+<body translate="no" class="notranslate">
   <div id="app-shell">
     <!-- 頂部精簡狀態列 (52px) -->
     <header class="top-bar">
@@ -21,15 +26,21 @@
         <div class="top-identity" id="top-identity">旅人</div>
       </div>
       <div class="top-right">
-        <button class="icon-btn hidden" id="btn-install-app" title="安裝到手機或平板桌面">⬇</button>
-        <button class="coin-pill" id="btn-top-coins" title="前往商店">
+        <button type="button" class="icon-btn hidden" id="btn-install-app" title="安裝到手機或平板桌面">⬇</button>
+        <button type="button" class="coin-pill" id="btn-top-coins" title="前往商店">
           <span class="coin-icon">◈</span>
           <span id="top-coins-val">100</span>
         </button>
-        <button class="icon-btn" id="btn-top-mute" title="切換靜音">🔊</button>
-        <button class="icon-btn" id="btn-rule-corner" title="規則與動畫圖例">?</button>
+        <button type="button" class="icon-btn" id="btn-top-mute" title="切換靜音">🔊</button>
+        <button type="button" class="icon-btn" id="btn-rule-corner" title="規則與動畫圖例">?</button>
       </div>
     </header>
+
+    <!-- 全域腳本錯誤捕捉提示條（僅在發生未預期錯誤時顯示） -->
+    <div class="fatal-error-bar hidden" id="fatal-error-bar" role="alert">
+      <span id="fatal-error-text"></span>
+      <button type="button" class="fatal-error-close" id="btn-close-fatal" aria-label="關閉錯誤提示">✕</button>
+    </div>
 
     <!-- 非阻塞通知佇列 (Toast) -->
     <div class="toast-container" id="toast-container"></div>
@@ -43,24 +54,24 @@
             <div class="lobby-card-head">
               <h3>線上排位賽</h3>
               <div class="mode-switch" id="lobby-mode-switch">
-                <button class="mode-btn active" data-mode="classic_1v1">雙人 (連4)</button>
-                <button class="mode-btn" data-mode="ffa_3p">三人 (連3)</button>
+                <button type="button" class="mode-btn active" data-mode="classic_1v1">雙人 (連4)</button>
+                <button type="button" class="mode-btn" data-mode="ffa_3p">三人 (連3)</button>
               </div>
             </div>
             <div class="lobby-tier-row" id="lobby-tier-info">
               <span>目前段位：<strong>白銀</strong></span>
               <span>1000 分</span>
             </div>
-            <button class="btn-primary btn-lg" id="btn-start-ranked">開始配對對手</button>
+            <button type="button" class="btn-primary btn-lg" id="btn-start-ranked">開始配對對手</button>
           </div>
 
           <div class="lobby-card">
             <h3>好友與單機練習</h3>
             <div class="lobby-actions-grid">
-              <button class="btn-secondary" id="btn-open-custom">房間碼對戰</button>
-              <button class="btn-secondary" id="btn-start-ai">單機對戰 AI</button>
-              <button class="btn-secondary" id="btn-start-passplay">同機對戰</button>
-              <button class="btn-ghost" id="btn-start-tutorial">新手教學</button>
+              <button type="button" class="btn-secondary" id="btn-open-custom">房間碼對戰</button>
+              <button type="button" class="btn-secondary" id="btn-start-ai">單機對戰 AI</button>
+              <button type="button" class="btn-secondary" id="btn-start-passplay">同機對戰</button>
+              <button type="button" class="btn-ghost" id="btn-start-tutorial">新手教學</button>
             </div>
             <div class="ai-level-row">
               <span>AI 難度：</span>
@@ -79,7 +90,7 @@
           <div class="arena-top-bar">
             <span class="arena-mode-badge" id="arena-mode-badge">雙人對戰</span>
             <span class="arena-status-text" id="arena-status-text">輪到你行動</span>
-            <button class="btn-ghost btn-xs" id="btn-arena-exit">離開</button>
+            <button type="button" class="btn-ghost btn-xs" id="btn-arena-exit">離開</button>
           </div>
 
           <div class="plaques-bar" id="plaques-top"></div>
@@ -105,34 +116,34 @@
             </div>
             <p class="puzzle-desc">每天台灣時間 00:00 更新題目。低星題會在棋子角落標示落子順序（1 為最舊、下一手會消失），找出必勝路線！</p>
             <div class="puzzle-info-box" id="puzzle-card-meta">載入題庫中…</div>
-            <button class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日殘局</button>
+            <button type="button" class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日殘局</button>
           </div>
         </div>
       </section>
 
-      <!-- 3. Hub 掛載容器 -->
+      <!-- 3. Hub 掛載容器（排行 / 商店 / 檔案） -->
       <section class="stage-view" id="view-hub"></section>
     </main>
 
     <!-- 底部五分頁導覽列 -->
     <nav class="bottom-nav" id="bottom-nav">
-      <button class="nav-btn active" data-tab="play">
+      <button type="button" class="nav-btn active" data-tab="play">
         <span class="nav-icon">⚔</span>
         <span class="nav-label">對戰</span>
       </button>
-      <button class="nav-btn" data-tab="puzzle">
+      <button type="button" class="nav-btn" data-tab="puzzle">
         <span class="nav-icon">❖</span>
         <span class="nav-label">解謎</span>
       </button>
-      <button class="nav-btn" data-tab="ranks">
+      <button type="button" class="nav-btn" data-tab="ranks">
         <span class="nav-icon">★</span>
         <span class="nav-label">排行</span>
       </button>
-      <button class="nav-btn" data-tab="shop">
+      <button type="button" class="nav-btn" data-tab="shop">
         <span class="nav-icon">◈</span>
         <span class="nav-label">商店</span>
       </button>
-      <button class="nav-btn" data-tab="profile">
+      <button type="button" class="nav-btn" data-tab="profile">
         <span class="nav-icon">◉</span>
         <span class="nav-label">檔案</span>
         <span class="nav-badge hidden" id="nav-profile-badge">0</span>
@@ -146,6 +157,32 @@
     <div class="modal-card" id="modal-card"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=2.0.0"></script>
+  <!-- 輕量級全域錯誤捕捉器（確保模組載入或非同步異常即時可見） -->
+  <script>
+    (function () {
+      var bar = document.getElementById('fatal-error-bar');
+      var txt = document.getElementById('fatal-error-text');
+      var closeBtn = document.getElementById('btn-close-fatal');
+      if (closeBtn && bar) {
+        closeBtn.onclick = function () { bar.classList.add('hidden'); };
+      }
+      function showFatal(prefix, detail) {
+        if (!bar || !txt) return;
+        txt.textContent = prefix + '：' + (detail || '未知錯誤');
+        bar.classList.remove('hidden');
+      }
+      window.addEventListener('error', function (e) {
+        if (e && e.message) showFatal('系統錯誤', e.message);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e && e.reason;
+        var msg = (reason && reason.message) ? reason.message : String(reason || '');
+        if (msg && msg !== 'cancelled') showFatal('非同步錯誤', msg);
+      });
+    })();
+  </script>
+
+  <!-- 主應用程式進入點 (v3.0.0) -->
+  <script type="module" src="./js/app.js?v=3.0.0"></script>
 </body>
 </html>
