@@ -327,7 +327,6 @@ export function getDailyPuzzleIndex(puzzleCount, serverNowMs = Date.now()) {
 }
 
       ratingModel: 'softmax_3p'
-    }
   },
 
   /**
