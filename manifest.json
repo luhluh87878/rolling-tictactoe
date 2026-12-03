@@ -1,0 +1,19 @@
+{
+  "name": "5×5 輪轉井字棋",
+  "short_name": "輪轉井字棋",
+  "description": "具備棋子輪轉消失機制的雙人與三人對戰益智遊戲",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c1018",
+  "theme_color": "#0c1018",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230c1018'/%3E%3Crect x='36' y='36' width='440' height='440' rx='88' fill='none' stroke='%2338bdf8' stroke-width='20'/%3E%3Cpath d='M130 130 L230 230 M230 130 L130 230' stroke='%2338bdf8' stroke-width='32' stroke-linecap='round'/%3E%3Ccircle cx='332' cy='180' r='52' fill='none' stroke='%23fb7185' stroke-width='30'/%3E%3Cpolygon points='180,280 235,380 125,380' fill='none' stroke='%23fbbf24' stroke-width='28' stroke-linejoin='round'/%3E%3Cpath d='M282 282 L382 382 M382 282 L282 382' stroke='%2338bdf8' stroke-width='32' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
