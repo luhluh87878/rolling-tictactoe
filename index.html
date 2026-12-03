@@ -4,23 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>5×5 輪轉井字棋</title>
-  <script>
-    window.addEventListener('error', function(e) {
-      var box = document.createElement('div');
-      box.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:12px;font-size:12px;word-break:break-all;';
-      box.textContent = '錯誤：' + (e.message || '模組載入失敗') + ' (' + (e.filename || '') + ':' + (e.lineno || '') + ')';
-      document.body ? document.body.appendChild(box) : document.addEventListener('DOMContentLoaded', function() { document.body.appendChild(box); });
-    }, true);
-    window.addEventListener('unhandledrejection', function(e) {
-      var box = document.createElement('div');
-      box.style.cssText = 'position:fixed;top:44px;left:0;right:0;z-index:99999;background:#991b1b;color:#fff;padding:12px;font-size:12px;word-break:break-all;';
-      box.textContent = '非同步錯誤：' + (e.reason && e.reason.message ? e.reason.message : e.reason);
-      document.body && document.body.appendChild(box);
-    });
-  </script>
-  <link rel="stylesheet" href="./css/style.css?v=1.1.0" />
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0c1018" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="stylesheet" href="./css/style.css?v=1.5.1" />
 </head>
-
 <body>
   <div id="app-shell">
     <!-- 頂部精簡狀態列 (52px) -->
@@ -30,6 +19,7 @@
         <div class="top-identity" id="top-identity">旅人</div>
       </div>
       <div class="top-right">
+        <button class="icon-btn hidden" id="btn-install-app" title="安裝到手機或平板桌面">⬇</button>
         <button class="coin-pill" id="btn-top-coins" title="前往商店">
           <span class="coin-icon">◈</span>
           <span id="top-coins-val">100</span>
@@ -111,7 +101,7 @@
               <h3>每日殘局解謎</h3>
               <span class="puzzle-date-tag" id="puzzle-date-tag">----</span>
             </div>
-            <p class="puzzle-desc">每天台灣時間 00:00 更新題目。棋子角落的數字代表落子順序（1 為最舊、下一手會消失），找出唯一必勝步！</p>
+            <p class="puzzle-desc">每天台灣時間 00:00 更新題目。低星題會在棋子角落標示落子順序（1 為最舊、下一手會消失），找出必勝路線！</p>
             <div class="puzzle-info-box" id="puzzle-card-meta">載入題庫中…</div>
             <button class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日殘局</button>
           </div>
@@ -154,6 +144,6 @@
     <div class="modal-card" id="modal-card"></div>
   </div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=1.5.1"></script>
 </body>
 </html>
