@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rolling-ttt-pwa-v1.5.3';
+const CACHE_NAME = 'rolling-ttt-pwa-v2.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
