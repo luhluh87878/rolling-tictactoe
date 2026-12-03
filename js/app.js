@@ -379,7 +379,8 @@ function renderSeatPlaques() {
     const isTurn = state.status === 'playing' && state.turn === player;
     const isElim = !state.alive[player];
     // 三人混戰「即將連線」紅色警戒光圈
-    const isThreat = is3p && state.status === 'playing' && hasImmediateThreat(state, player);
+    const isThreat = is3p && state.status === 'playing' && seatIdx !== session.mySeat && hasImmediateThreat(state, player);
+
 
     const deltaObj = session.previewDeltas?.[seatIdx];
     const deltaText = deltaObj
