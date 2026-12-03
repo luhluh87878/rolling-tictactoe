@@ -1,6 +1,6 @@
 /* ==========================================================================
    5×5 輪轉井字棋 全域樣式表 (css/style.css)
-   版本：v2.0.0（完整修復 Hub 商店/排行/檔案排版、防巨型 SVG、6 款消失特效）
+   版本：v3.0.0（完整修復 Hub 商店/排行/檔案排版、SVG 尺寸約束、6 款消失特效）
    ========================================================================== */
 
 :root {
@@ -8,7 +8,7 @@
   --bg-surface: #151c28;
   --bg-cell: #1b2434;
   --bg-cell-hover: #233045;
-  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.1);
   --text-primary: #f1f5f9;
   --text-muted: #94a3b8;
   --accent: #38bdf8;
@@ -79,6 +79,7 @@ html, body {
   border-radius: 50%;
   background: #f59e0b;
   box-shadow: 0 0 6px #f59e0b;
+  flex-shrink: 0;
 }
 .conn-dot.online {
   background: #22c55e;
@@ -94,16 +95,27 @@ html, body {
   font-weight: 700;
   border: 1px solid var(--border-subtle);
   background: var(--bg-cell);
+  color: var(--text-primary);
 }
 .id-badge.frame-rosegold {
   border-color: #f59e0b;
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(251, 113, 133, 0.18));
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(251, 113, 133, 0.2));
   color: #fde68a;
 }
 .id-badge.frame-prism {
   border-color: #38bdf8;
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(192, 132, 252, 0.22));
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(192, 132, 252, 0.22));
   color: #e0f2fe;
+}
+.id-badge.frame-eclipse {
+  border-color: #eab308;
+  background: linear-gradient(135deg, rgba(24, 24, 27, 0.9), rgba(234, 179, 8, 0.22));
+  color: #fef08a;
+}
+.id-badge.frame-sacred {
+  border-color: #2dd4bf;
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.2), rgba(56, 189, 248, 0.16));
+  color: #ccfbf1;
 }
 
 .coin-pill {
@@ -136,6 +148,28 @@ html, body {
 }
 .icon-btn:active { transform: scale(0.95); }
 
+/* ---------- 全域錯誤捕捉提示條 ---------- */
+.fatal-error-bar {
+  background: rgba(220, 38, 38, 0.95);
+  color: #fff;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  z-index: 950;
+}
+.fatal-error-close {
+  color: #fff;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
 /* ---------- 通知吐司 ---------- */
 .toast-container {
   position: fixed;
@@ -151,7 +185,7 @@ html, body {
 }
 
 .toast-item {
-  background: rgba(15, 23, 42, 0.94);
+  background: rgba(15, 23, 42, 0.95);
   border: 1px solid var(--accent);
   color: #f8fafc;
   padding: 9px 14px;
@@ -198,6 +232,7 @@ button {
   border: 1px solid transparent;
   padding: 10px 14px;
   font-size: 14px;
+  text-align: center;
 }
 .btn-primary:active, .btn-secondary:active, .btn-ghost:active { transform: scale(0.97); }
 .btn-primary:disabled, .btn-secondary:disabled, .btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -352,7 +387,15 @@ input[type="range"] {
 }
 .seat-plaque.active-turn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .seat-plaque.eliminated { opacity: 0.4; }
-.seat-plaque.threat-alert { border-color: var(--danger); box-shadow: 0 0 10px rgba(239, 68, 68, 0.55); }
+.seat-plaque.threat-alert {
+  border-color: var(--danger);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+  animation: threatPulse 1.1s infinite ease-in-out;
+}
+@keyframes threatPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.45); }
+  50%      { box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
+}
 
 .plaque-symbol { width: 24px; height: 24px; flex-shrink: 0; }
 .plaque-symbol.p1 { color: var(--p1-color); }
@@ -434,7 +477,7 @@ input[type="range"] {
 }
 @keyframes pulseHint {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(0.95); }
+  50%      { transform: scale(0.95); }
 }
 
 .piece-slot {
@@ -461,14 +504,16 @@ input[type="range"] {
   pointer-events: none;
 }
 
-/* ---------- 6 款棋子消失特效 ---------- */
+/* ---------- 6 款棋子消失特效（含超新星爆裂與空間折疊） ---------- */
 .vfx-default { animation: vfxDefault 0.34s ease-in forwards !important; }
-@keyframes vfxDefault { to { transform: scale(0.45); opacity: 0; } }
+@keyframes vfxDefault {
+  to { transform: scale(0.45); opacity: 0; }
+}
 
 .vfx-fold { animation: vfxFold 0.4s cubic-bezier(0.4, 0, 0.2, 1) forwards !important; }
 @keyframes vfxFold {
   0%   { transform: scale(1, 1); opacity: 1; }
-  45%  { transform: scale(1.18, 0.06); opacity: 0.92; }
+  45%  { transform: scale(1.18, 0.06); opacity: 0.92; filter: brightness(1.5); }
   100% { transform: scale(0, 0); opacity: 0; }
 }
 
@@ -511,7 +556,10 @@ input[type="range"] {
   pointer-events: none;
 }
 .win-beam { stroke-dasharray: 100; stroke-dashoffset: 0; animation: drawBeam 0.36s ease-out; }
-@keyframes drawBeam { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes drawBeam {
+  from { stroke-dashoffset: 100; }
+  to   { stroke-dashoffset: 0; }
+}
 
 .arena-controls {
   display: flex;
@@ -566,16 +614,28 @@ input[type="range"] {
 }
 #view-hub.active { display: flex; }
 
-/* 全面相容 sub-tabs / hub-subtabs 命名 */
-.sub-tabs, .hub-subtabs, .tab-bar {
+/* 子分頁按鈕列（含結構選擇器保底） */
+.sub-tabs,
+.hub-tabs,
+.hub-subtabs,
+.tab-bar,
+.seg-tabs,
+#view-hub > div:first-child:has(button + button) {
   display: flex;
+  flex-direction: row;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
-.sub-tab, .hub-subtab-btn, .tab-btn, .sub-tabs button {
+
+.sub-tab,
+.hub-tab,
+.hub-subtab-btn,
+.tab-btn,
+.seg-btn,
+#view-hub > div:first-child:has(button + button) > button {
   background: var(--bg-surface);
   color: var(--text-muted);
   border: 1px solid var(--border-subtle);
@@ -584,25 +644,40 @@ input[type="range"] {
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
 }
-.sub-tab.active, .hub-subtab-btn.active, .tab-btn.active, .sub-tabs button.active {
+
+.sub-tab.active,
+.hub-tab.active,
+.hub-subtab-btn.active,
+.tab-btn.active,
+.seg-btn.active,
+#view-hub > div:first-child:has(button + button) > button.active {
   background: var(--accent);
   color: #08101c;
   border-color: var(--accent);
 }
 
-/* 防止 Hub 內任何預覽 SVG 失控變巨無霸 */
+/* 嚴格限制 Hub 內預覽 SVG 尺寸，防止巨型圖示失控 */
 #view-hub svg {
-  max-width: 56px;
-  max-height: 56px;
+  width: 40px;
+  height: 40px;
+  max-width: 44px;
+  max-height: 44px;
+  transform-origin: center;
+  transform-box: fill-box;
 }
-#view-hub .winline-preview svg, #view-hub svg[viewBox="0 0 500 500"] {
+#view-hub svg[viewBox="0 0 500 500"] {
+  width: 100%;
+  height: 48px;
   max-width: 100%;
-  max-height: 100%;
+  max-height: 48px;
 }
 
-/* 商店預覽舞台與商品格 */
-.shop-stage, .preview-stage, .preview-panel {
+/* 商店預覽舞台與商品網格 */
+.shop-stage,
+.preview-stage,
+.preview-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
@@ -612,7 +687,12 @@ input[type="range"] {
   gap: 10px;
 }
 
-.preview-pieces, .preview-row, .shop-preview-row {
+.preview-pieces,
+.preview-row,
+.shop-preview,
+.shop-preview-row,
+.preview-box,
+.preview-strip {
   display: flex;
   flex-direction: row;
   justify-content: space-around;
@@ -624,7 +704,9 @@ input[type="range"] {
   padding: 12px 8px;
 }
 
-.preview-cell {
+.preview-cell,
+.preview-item,
+.preview-slot {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -632,28 +714,26 @@ input[type="range"] {
   gap: 6px;
   font-size: 11px;
   color: var(--text-muted);
-  min-width: 0;
   flex: 1;
+  min-width: 0;
 }
 
-.preview-cell svg,
-.preview-pieces svg,
-.preview-row svg {
-  width: 40px !important;
-  height: 40px !important;
-  max-width: 40px !important;
-  max-height: 40px !important;
-  flex-shrink: 0;
-}
-
-.shop-grid, .item-grid, .cosmetic-grid {
+.shop-grid,
+.item-grid,
+.cosmetic-grid,
+.catalog-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  margin-top: 4px;
 }
 
-.shop-card, .item-card, .cosmetic-card {
+.shop-card,
+.shop-item,
+.item-card,
+.cosmetic-card,
+.cosmetic-item,
+.catalog-card,
+.grid-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -663,25 +743,30 @@ input[type="range"] {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  cursor: pointer;
 }
 
-.shop-card svg, .item-card svg, .cosmetic-card svg {
-  width: 36px !important;
-  height: 36px !important;
-  max-width: 36px !important;
-  max-height: 36px !important;
-  margin: 0 auto;
-}
-
-.shop-card.equipped, .item-card.equipped, .cosmetic-card.equipped,
-.shop-card.selected, .item-card.selected {
+.shop-card.equipped,
+.shop-item.equipped,
+.item-card.equipped,
+.cosmetic-card.equipped,
+.cosmetic-item.equipped,
+.shop-card.selected,
+.shop-item.selected,
+.item-card.selected,
+.cosmetic-item.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-
-/* 檔案頁卡片、數據格與設定列 */
-.profile-card, .hub-card, .card {
+/* 檔案、排行、任務、獎盃、歷史棋譜卡片與列 */
+.profile-card,
+.hub-card,
+.rank-card,
+.quest-card,
+.trophy-card,
+.history-card,
+.card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -691,13 +776,17 @@ input[type="range"] {
   gap: 10px;
 }
 
-.stat-grid, .rating-grid, .profile-stats-grid {
+.stat-grid,
+.rating-grid,
+.profile-stats-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.stat-box, .stat-card, .rating-box {
+.stat-box,
+.stat-card,
+.rating-box {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -707,13 +796,22 @@ input[type="range"] {
   gap: 4px;
 }
 
-.hub-list, .rank-list, .quest-list, .trophy-list, .history-list {
+.hub-list,
+.rank-list,
+.quest-list,
+.trophy-list,
+.history-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.hub-row, .rank-row, .quest-row, .trophy-row, .history-row, .setting-row {
+.hub-row,
+.rank-row,
+.quest-row,
+.trophy-row,
+.history-row,
+.setting-row {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
