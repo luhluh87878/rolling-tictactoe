@@ -172,8 +172,12 @@
         bar.classList.remove('hidden');
       }
       window.addEventListener('error', function (e) {
-        if (e && e.message) showFatal('系統錯誤', e.message);
-      });
+  if (e && e.message) {
+    var src = e.filename ? (' [' + e.filename.split('/').pop() + ':' + e.lineno + ']') : '';
+    showFatal('系統錯誤', e.message + src);
+  }
+});
+
       window.addEventListener('unhandledrejection', function (e) {
         var reason = e && e.reason;
         var msg = (reason && reason.message) ? reason.message : String(reason || '');
