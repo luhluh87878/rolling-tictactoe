@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v1.5.0（整合 PWA 一鍵安裝按鈕、全模式統一結算、電腦 AI 同步玩家造型）
+ * 版本：v1.5.1（強制刷新 Worker 快取、PWA 一鍵安裝按鈕、全模式統一結算）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -421,10 +421,10 @@ async function triggerLocalMatchSummary() {
   }
 }
 
-/* ---------- Worker 封裝 ---------- */
+/* ---------- Worker 封裝（加上 ?v=1.5.1 強制破除舊快取） ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=1.5.1', { type: 'module' });
     aiWorker.onmessage = (e) => {
       const { reqId, type, payload } = e.data || {};
       const entry = pendingWorkerReqs.get(reqId);
