@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>5×5 FIFO 輪轉策略競技平台</title>
+  <title>5×5 輪轉井字棋</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
@@ -31,21 +31,20 @@
     <main class="main-stage" id="main-stage">
       <!-- 1. 對戰大廳與實戰視圖 (Play) -->
       <section class="stage-view active" id="view-play">
-        <!-- 大廳入口卡片（非對局時顯示） -->
         <div class="play-lobby" id="play-lobby">
           <div class="lobby-card">
             <div class="lobby-card-head">
-              <h3>排位競技配對</h3>
+              <h3>線上排位賽</h3>
               <div class="mode-switch" id="lobby-mode-switch">
-                <button class="mode-btn active" data-mode="classic_1v1">1v1 經典</button>
-                <button class="mode-btn" data-mode="ffa_3p">三人混戰</button>
+                <button class="mode-btn active" data-mode="classic_1v1">雙人 (連4)</button>
+                <button class="mode-btn" data-mode="ffa_3p">三人 (連3)</button>
               </div>
             </div>
             <div class="lobby-tier-row" id="lobby-tier-info">
               <span>目前段位：<strong>白銀</strong></span>
               <span>1000 分</span>
             </div>
-            <button class="btn-primary btn-lg" id="btn-start-ranked">開始排位臨時匹配</button>
+            <button class="btn-primary btn-lg" id="btn-start-ranked">開始配對對手</button>
           </div>
 
           <div class="lobby-card">
@@ -53,7 +52,7 @@
             <div class="lobby-actions-grid">
               <button class="btn-secondary" id="btn-open-custom">房間碼對戰</button>
               <button class="btn-secondary" id="btn-start-ai">單機對戰 AI</button>
-              <button class="btn-secondary" id="btn-start-passplay">同機雙人</button>
+              <button class="btn-secondary" id="btn-start-passplay">同機對戰</button>
               <button class="btn-ghost" id="btn-start-tutorial">新手教學</button>
             </div>
             <div class="ai-level-row">
@@ -68,50 +67,43 @@
           </div>
         </div>
 
-        <!-- 實戰棋盤區（對局、解謎、教學共用同一持久化 DOM 池） -->
+        <!-- 實戰棋盤區 -->
         <div class="game-arena hidden" id="game-arena">
           <div class="arena-top-bar">
-            <span class="arena-mode-badge" id="arena-mode-badge">1v1 經典</span>
+            <span class="arena-mode-badge" id="arena-mode-badge">雙人對戰</span>
             <span class="arena-status-text" id="arena-status-text">輪到你行動</span>
             <button class="btn-ghost btn-xs" id="btn-arena-exit">離開</button>
           </div>
 
-          <!-- 座位銘牌與公開棋鐘區（依 1v1 / 3P 動態切換） -->
           <div class="plaques-bar" id="plaques-top"></div>
-
-          <!-- 教學／解謎提示條 -->
           <div class="arena-hint-bar hidden" id="arena-hint-bar"></div>
 
-          <!-- 持久化 5x5 DOM 棋盤池 -->
           <div class="board-wrapper">
             <div class="board-grid" id="board-grid"></div>
             <svg class="winline-layer" id="winline-layer" viewBox="0 0 500 500" preserveAspectRatio="none"></svg>
           </div>
 
-          <!-- 1v1 己方底部銘牌 -->
           <div class="plaques-bar" id="plaques-bottom"></div>
-
-          <!-- 對局控制列（提和 / 認輸 / 自訂房選座 / 再戰） -->
           <div class="arena-controls" id="arena-controls"></div>
         </div>
       </section>
 
-      <!-- 2. 每日難題視圖 (Puzzle) -->
+      <!-- 2. 每日解謎視圖 (Puzzle) -->
       <section class="stage-view" id="view-puzzle">
         <div class="puzzle-lobby" id="puzzle-lobby">
           <div class="lobby-card">
             <div class="lobby-card-head">
-              <h3>每日唯一難題</h3>
+              <h3>每日殘局解謎</h3>
               <span class="puzzle-date-tag" id="puzzle-date-tag">----</span>
             </div>
-            <p class="puzzle-desc">每天台灣時間 00:00 全服同步更新同一道 FIFO 必勝殘局。系統記錄首次展開至首次通關耗時。</p>
+            <p class="puzzle-desc">每天台灣時間 00:00 更新題目。棋子角落的數字代表落子順序（1 為最舊、下一手會消失），找出唯一必勝步！</p>
             <div class="puzzle-info-box" id="puzzle-card-meta">載入題庫中…</div>
-            <button class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日難題</button>
+            <button class="btn-primary btn-lg" id="btn-start-daily-puzzle">開始挑戰今日殘局</button>
           </div>
         </div>
       </section>
 
-      <!-- 3. Hub 掛載容器（排行 / 商店 / 檔案按需掛載） -->
+      <!-- 3. Hub 掛載容器 -->
       <section class="stage-view" id="view-hub"></section>
     </main>
 
@@ -141,7 +133,7 @@
     </nav>
   </div>
 
-  <!-- 模態彈窗層（配對、自訂房、結算、規則圖例） -->
+  <!-- 模態彈窗層 -->
   <div class="modal-root hidden" id="modal-root">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-card" id="modal-card"></div>
