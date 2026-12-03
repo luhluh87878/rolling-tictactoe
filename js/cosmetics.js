@@ -1,6 +1,6 @@
 /**
  * 部件四：視覺造型註冊表、幾何邊界校準與特效渲染器 (js/cosmetics.js)
- * 版本：v3.0.1（補齊 getCosmeticItem 具名匯出別名、校準三角形內切圓幾何邊界、內嵌消失特效保底）
+ * 版本：v3.1.0（補齊 getCosmeticsBySlot / getCosmeticItem 匯出、統一 unlockType='shop'、對齊 audio_analog）
  */
 
 export const COSMETIC_REGISTRY = [
@@ -19,7 +19,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'piece',
     name: '立體折紙',
     desc: '多面體折痕與分區明暗切面，呈現立體紙雕質感',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 150,
     spec: { style: 'origami' }
   },
@@ -28,7 +28,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'piece',
     name: '日蝕金環',
     desc: '粗實心建築結構搭配雙層偏心日蝕幾何',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 150,
     spec: { style: 'eclipse' }
   },
@@ -37,7 +37,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'piece',
     name: '霓虹星核',
     desc: '雙層光暈外框搭配實心能量核心',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 150,
     spec: { style: 'neon' }
   },
@@ -46,7 +46,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'piece',
     name: '賽博裝甲',
     desc: '銳利機甲切角與戰術準星刻度',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 320,
     spec: { style: 'cyber' }
   },
@@ -55,7 +55,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'piece',
     name: '神聖徽印',
     desc: '對稱古典紋章與雙重幾何結界',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 320,
     spec: { style: 'sacred' }
   },
@@ -75,7 +75,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'vanish',
     name: '空間折疊',
     desc: '沿水平軸線壓縮折疊後瞬間收束',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 120,
     spec: { cssClass: 'vfx-fold', durationMs: 400 }
   },
@@ -84,7 +84,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'vanish',
     name: '超新星爆裂',
     desc: '高能膨脹閃光後震盪擴散消散',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 180,
     spec: { cssClass: 'vfx-shockwave', durationMs: 450 }
   },
@@ -93,7 +93,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'vanish',
     name: '故障訊號',
     desc: '數位錯位切變與訊號雜訊崩解',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 220,
     spec: { cssClass: 'vfx-glitch', durationMs: 420 }
   },
@@ -102,7 +102,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'vanish',
     name: '光學散景',
     desc: '大光圈失焦彌散成柔和光斑',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 260,
     spec: { cssClass: 'vfx-bokeh', durationMs: 440 }
   },
@@ -111,7 +111,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'vanish',
     name: '黑洞漩渦',
     desc: '高速自旋坍縮吸入奇異點',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 350,
     spec: { cssClass: 'vfx-singularity', durationMs: 480 }
   },
@@ -131,7 +131,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'line',
     name: '幾何緞帶',
     desc: '雙層摺紙緞帶搭配端點菱形徽記',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 140,
     spec: { style: 'ribbon' }
   },
@@ -140,7 +140,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'line',
     name: '雙軌電漿',
     desc: '雙重平行導軌與高熱核心絲線',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 200,
     spec: { style: 'plasma' }
   },
@@ -149,7 +149,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'line',
     name: '彩虹極光',
     desc: '多段光譜漸層與柔光外暈',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 280,
     spec: { style: 'aurora' }
   },
@@ -158,7 +158,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'line',
     name: '高壓雷電',
     desc: '鋸齒狀高壓電弧貫穿連線格位',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 340,
     spec: { style: 'lightning' }
   },
@@ -178,7 +178,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'frame',
     name: '玫瑰金環',
     desc: '暖調玫瑰金金屬光澤邊框',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 160,
     spec: { cssClass: 'frame-rosegold' }
   },
@@ -187,7 +187,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'frame',
     name: '稜鏡光譜',
     desc: '天藍與紫羅蘭雙色折射漸層框',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 240,
     spec: { cssClass: 'frame-prism' }
   },
@@ -196,7 +196,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'frame',
     name: '日蝕曜金',
     desc: '黑曜底色鑲嵌日冕金邊',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 300,
     spec: { cssClass: 'frame-eclipse' }
   },
@@ -205,7 +205,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'frame',
     name: '翡翠聖紋',
     desc: '青碧色古典結界邊框',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 300,
     spec: { cssClass: 'frame-sacred' }
   },
@@ -239,7 +239,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'theme',
     name: '霧藍石板',
     desc: '冷調岩灰石板與冰藍高對比棋色',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 180,
     spec: {
       vars: {
@@ -262,7 +262,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'theme',
     name: '幽谷翡翠',
     desc: '墨綠竹林質感搭配碧玉與琥珀棋子',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 240,
     spec: {
       vars: {
@@ -285,7 +285,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'theme',
     name: '緋紅競技',
     desc: '暗酒紅電競舞台與高飽和霓虹對比',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 280,
     spec: {
       vars: {
@@ -308,7 +308,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'theme',
     name: '建築藍圖',
     desc: '經典製圖深藍網格與製圖白金線條',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 320,
     spec: {
       vars: {
@@ -342,7 +342,7 @@ export const COSMETIC_REGISTRY = [
     slot: 'audio',
     name: '原木棋枰',
     desc: '溫潤木質共鳴與沉穩落子聲',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 150,
     spec: { packId: 'audio_wood' }
   },
@@ -351,18 +351,18 @@ export const COSMETIC_REGISTRY = [
     slot: 'audio',
     name: '機械快門',
     desc: '清脆單眼快門與精密齒輪卡榫聲',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 220,
     spec: { packId: 'audio_shutter' }
   },
   {
-    id: 'audio_synth',
+    id: 'audio_analog',
     slot: 'audio',
     name: '類比合成器',
     desc: '復古電子波形與和弦共振音效',
-    unlockType: 'coins',
+    unlockType: 'shop',
     price: 280,
-    spec: { packId: 'audio_synth' }
+    spec: { packId: 'audio_analog' }
   }
 ];
 
@@ -376,11 +376,12 @@ export function getCosmeticById(id) {
 export const getCosmeticItem = getCosmeticById;
 export const getCosmetic = getCosmeticById;
 
-export function getItemsBySlot(slot) {
+export function getCosmeticsBySlot(slot) {
   return COSMETIC_REGISTRY.filter((item) => item.slot === slot);
 }
 
-export const getCatalogBySlot = getItemsBySlot;
+export const getItemsBySlot = getCosmeticsBySlot;
+export const getCatalogBySlot = getCosmeticsBySlot;
 
 /* ---------- 內嵌消失特效樣式保底（防止舊快取導致動畫遺失） ---------- */
 let vfxStylesInjected = false;
@@ -503,7 +504,6 @@ export function resolvePieceSVG(pieceId, seatIdx) {
         <polygon points="30,10 44,16 50,30 44,44 30,50 16,44 10,30 16,16" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="1.2"/>
       `;
     }
-    // 三角形三面紙雕金字塔，交匯於內心 (30, 34.5)
     return `
       <polygon points="30,9 30,34.5 9,47" fill="currentColor" opacity="0.92"/>
       <polygon points="30,9 51,47 30,34.5" fill="currentColor" opacity="0.62"/>
@@ -513,7 +513,7 @@ export function resolvePieceSVG(pieceId, seatIdx) {
     `;
   }
 
-  // 3. 日蝕金環 (eclipse)：建築厚實輪廓 + 偏心日蝕環 + 嚴格內含核心
+  // 3. 日蝕金環 (eclipse)
   if (style === 'eclipse') {
     if (seat === 0) {
       return `
@@ -529,7 +529,6 @@ export function resolvePieceSVG(pieceId, seatIdx) {
         <circle cx="33.5" cy="26.5" r="3.5" fill="currentColor"/>
       `;
     }
-    // 外三角 (30,9)-(51,47)-(9,47) 內心在 (30,34.5)，內環半徑 6.2 絕對不超出邊界
     return `
       <polygon points="30,9 51,47 9,47" fill="none" stroke="currentColor" stroke-width="5.2" stroke-linejoin="round"/>
       <circle cx="30" cy="34.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.9" opacity="0.9"/>
@@ -537,7 +536,7 @@ export function resolvePieceSVG(pieceId, seatIdx) {
     `;
   }
 
-  // 4. 霓虹星核 (neon)：雙層光暈外框 + 實心能量核心
+  // 4. 霓虹星核 (neon)
   if (style === 'neon') {
     if (seat === 0) {
       return `
@@ -553,7 +552,6 @@ export function resolvePieceSVG(pieceId, seatIdx) {
         <circle cx="30" cy="30" r="6.2" fill="currentColor"/>
       `;
     }
-    // 能量核心嚴格置於三角形內心 (30, 34.5)，半徑 4.8
     return `
       <polygon points="30,9 51,47 9,47" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linejoin="round"/>
       <polygon points="30,16 45,43 15,43" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.38" stroke-linejoin="round"/>
@@ -561,7 +559,7 @@ export function resolvePieceSVG(pieceId, seatIdx) {
     `;
   }
 
-  // 5. 賽博裝甲 (cyber)：機甲切角與戰術準星
+  // 5. 賽博裝甲 (cyber)
   if (style === 'cyber') {
     if (seat === 0) {
       return `
@@ -585,7 +583,7 @@ export function resolvePieceSVG(pieceId, seatIdx) {
     `;
   }
 
-  // 6. 神聖徽印 (sacred)：雙重幾何結界與對稱紋章
+  // 6. 神聖徽印 (sacred)
   if (seat === 0) {
     return `
       <path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
@@ -603,7 +601,6 @@ export function resolvePieceSVG(pieceId, seatIdx) {
       <polygon points="30,18 33,27 42,30 33,33 30,42 27,33 18,30 27,27" fill="currentColor"/>
     `;
   }
-  // 雙重神聖三角 + 嚴格內含於內心 (30, 34.5) 的小徽印圓環 (r=4.2)
   return `
     <polygon points="30,8 52,47 8,47" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linejoin="round"/>
     <polygon points="30,17 44,42 16,42" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
