@@ -30,13 +30,13 @@ const RAW_CONFIG = {
    * Firebase Web 專案設定（請替換為你的 Firebase Console 專案金鑰）
    */
   FIREBASE: {
-    apiKey: 'YOUR_API_KEY',
-    authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
-    databaseURL: 'https://YOUR_PROJECT_ID-default-rtdb.asia-southeast1.firebasedatabase.app',
-    projectId: 'YOUR_PROJECT_ID',
-    storageBucket: 'YOUR_PROJECT_ID.appspot.com',
-    messagingSenderId: 'YOUR_SENDER_ID',
-    appId: 'YOUR_APP_ID'
+    apiKey: 'AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4',
+    authDomain: 'rolling-tictactoe.firebaseapp.com',
+    databaseURL: 'https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app',
+    projectId: 'rolling-tictactoe',
+    storageBucket: 'rolling-tictactoe.firebasestorage.app',
+    messagingSenderId: '947551071754',
+    appId: '1:947551071754:web:5ac8eb77f63589b187f9f3'
   },
 
   /**
