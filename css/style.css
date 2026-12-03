@@ -1,6 +1,6 @@
 /* ==========================================================================
    5×5 輪轉井字棋 全域樣式表 (css/style.css)
-   版本：v1.5.2（完整 6 款消失特效、SVG 中心縮放修正、響應式棋盤與暗色競技主題）
+   版本：v2.0.0（完整修復 Hub 商店/排行/檔案排版、防巨型 SVG、6 款消失特效）
    ========================================================================== */
 
 :root {
@@ -182,13 +182,18 @@ html, body {
 }
 .stage-view.active { display: flex; }
 
-/* ---------- 按鈕與輸入框 ---------- */
-button { font-family: inherit; }
+/* ---------- 全域按鈕與表單元件 ---------- */
+button {
+  font-family: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
 
 .btn-primary, .btn-secondary, .btn-ghost {
   border-radius: 10px;
   font-weight: 700;
-  cursor: pointer;
   transition: transform 0.1s, opacity 0.15s, background 0.15s;
   border: 1px solid transparent;
   padding: 10px 14px;
@@ -197,26 +202,15 @@ button { font-family: inherit; }
 .btn-primary:active, .btn-secondary:active, .btn-ghost:active { transform: scale(0.97); }
 .btn-primary:disabled, .btn-secondary:disabled, .btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.btn-primary {
-  background: var(--accent);
-  color: #08101c;
-}
-.btn-secondary {
-  background: var(--bg-cell);
-  color: var(--text-primary);
-  border-color: var(--border-subtle);
-}
-.btn-ghost {
-  background: transparent;
-  color: var(--text-muted);
-  border-color: var(--border-subtle);
-}
+.btn-primary { background: var(--accent); color: #08101c; }
+.btn-secondary { background: var(--bg-cell); color: var(--text-primary); border-color: var(--border-subtle); }
+.btn-ghost { background: transparent; color: var(--text-muted); border-color: var(--border-subtle); }
 
 .btn-lg { width: 100%; padding: 12px 16px; font-size: 15px; }
 .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
 .btn-xs { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
 
-input, select {
+input[type="text"], input[type="search"], select {
   background: var(--bg-cell);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
@@ -226,6 +220,17 @@ input, select {
   outline: none;
 }
 input:focus, select:focus { border-color: var(--accent); }
+
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+input[type="range"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 
 /* ---------- 大廳卡片 ---------- */
 .play-lobby, .puzzle-lobby {
@@ -259,19 +264,13 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 1px solid var(--border-subtle);
 }
 .mode-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
   padding: 5px 10px;
   font-size: 12px;
   font-weight: 700;
+  color: var(--text-muted);
   border-radius: 6px;
-  cursor: pointer;
 }
-.mode-btn.active {
-  background: var(--accent);
-  color: #08101c;
-}
+.mode-btn.active { background: var(--accent); color: #08101c; }
 
 .lobby-tier-row {
   display: flex;
@@ -307,11 +306,7 @@ input:focus, select:focus { border-color: var(--accent); }
   padding: 3px 8px;
   border-radius: 6px;
 }
-.puzzle-desc {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.55;
-}
+.puzzle-desc { font-size: 13px; color: var(--text-muted); line-height: 1.55; }
 
 /* ---------- 實戰棋盤區 ---------- */
 .game-arena {
@@ -339,17 +334,9 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 1px solid var(--border-subtle);
 }
 
-.arena-status-text {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
+.arena-status-text { font-size: 13px; font-weight: 700; }
 
-.plaques-bar {
-  display: flex;
-  gap: 6px;
-  min-height: 44px;
-}
+.plaques-bar { display: flex; gap: 6px; min-height: 44px; }
 
 .seat-plaque {
   flex: 1;
@@ -363,48 +350,30 @@ input:focus, select:focus { border-color: var(--accent); }
   min-width: 0;
   transition: border-color 0.15s, box-shadow 0.15s, opacity 0.2s;
 }
-.seat-plaque.active-turn {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
+.seat-plaque.active-turn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .seat-plaque.eliminated { opacity: 0.4; }
-.seat-plaque.threat-alert {
-  border-color: var(--danger);
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
-}
+.seat-plaque.threat-alert { border-color: var(--danger); box-shadow: 0 0 10px rgba(239, 68, 68, 0.55); }
 
 .plaque-symbol { width: 24px; height: 24px; flex-shrink: 0; }
 .plaque-symbol.p1 { color: var(--p1-color); }
 .plaque-symbol.p2 { color: var(--p2-color); }
 .plaque-symbol.p3 { color: var(--p3-color); }
 
-.plaque-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.plaque-name {
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.plaque-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.plaque-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plaque-delta { font-size: 10px; color: var(--text-muted); }
 
 .plaque-clock {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 800;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
   background: var(--bg-cell);
+  color: var(--text-primary);
+  flex-shrink: 0;
 }
-.plaque-clock.clock-warn {
-  color: #fff;
-  background: var(--danger);
-}
+.plaque-clock.clock-warn { color: #fff; background: var(--danger); }
 
 .arena-hint-bar {
   background: var(--bg-surface);
@@ -413,7 +382,6 @@ input:focus, select:focus { border-color: var(--accent); }
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--text-primary);
 }
 
 /* ---------- 持久化 5x5 DOM 棋盤池 ---------- */
@@ -446,7 +414,6 @@ input:focus, select:focus { border-color: var(--accent); }
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   padding: 0;
   overflow: hidden;
   transition: background 0.12s, border-color 0.15s;
@@ -458,10 +425,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .cell.p2 { color: var(--p2-color); }
 .cell.p3 { color: var(--p3-color); }
 
-.cell.doomed {
-  border: 1.5px dashed currentColor;
-  opacity: 0.72;
-}
+.cell.doomed { border: 1.5px dashed currentColor; opacity: 0.72; }
 
 .cell.tutorial-highlight {
   border: 2px solid var(--accent);
@@ -481,9 +445,7 @@ input:focus, select:focus { border-color: var(--accent); }
   transform-box: fill-box;
 }
 
-.cell.drop .piece-slot {
-  animation: pieceDrop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
+.cell.drop .piece-slot { animation: pieceDrop 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 @keyframes pieceDrop {
   from { transform: scale(0.5); opacity: 0.2; }
   to   { transform: scale(1); opacity: 1; }
@@ -499,58 +461,44 @@ input:focus, select:focus { border-color: var(--accent); }
   pointer-events: none;
 }
 
-/* ---------- 6 款棋子消失特效（含超新星爆裂與空間折疊） ---------- */
-.vfx-default {
-  animation: vfxDefault 0.32s ease-in forwards;
-}
-@keyframes vfxDefault {
-  to { transform: scale(0.45); opacity: 0; }
-}
+/* ---------- 6 款棋子消失特效 ---------- */
+.vfx-default { animation: vfxDefault 0.34s ease-in forwards !important; }
+@keyframes vfxDefault { to { transform: scale(0.45); opacity: 0; } }
 
-.vfx-fold {
-  animation: vfxFold 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
+.vfx-fold { animation: vfxFold 0.4s cubic-bezier(0.4, 0, 0.2, 1) forwards !important; }
 @keyframes vfxFold {
   0%   { transform: scale(1, 1); opacity: 1; }
-  45%  { transform: scale(1.15, 0.08); opacity: 0.9; }
+  45%  { transform: scale(1.18, 0.06); opacity: 0.92; }
   100% { transform: scale(0, 0); opacity: 0; }
 }
 
-.vfx-shockwave {
-  animation: vfxShockwave 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
+.vfx-shockwave { animation: vfxShockwave 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards !important; }
 @keyframes vfxShockwave {
   0%   { transform: scale(1); opacity: 1; filter: brightness(1); }
-  35%  { transform: scale(1.48); opacity: 1; filter: brightness(2.4) drop-shadow(0 0 10px currentColor); }
-  70%  { transform: scale(0.85); opacity: 0.65; filter: brightness(1.6); }
-  100% { transform: scale(1.65); opacity: 0; filter: brightness(2.8); }
+  35%  { transform: scale(1.55); opacity: 1; filter: brightness(2.6) drop-shadow(0 0 12px currentColor); }
+  70%  { transform: scale(0.8); opacity: 0.7; filter: brightness(1.8); }
+  100% { transform: scale(1.75); opacity: 0; filter: brightness(3); }
 }
 
-.vfx-glitch {
-  animation: vfxGlitch 0.4s steps(2, end) forwards;
-}
+.vfx-glitch { animation: vfxGlitch 0.42s steps(2, end) forwards !important; }
 @keyframes vfxGlitch {
   0%   { transform: translate(0, 0) skewX(0deg); opacity: 1; }
-  25%  { transform: translate(-6px, 2px) skewX(18deg); opacity: 0.85; }
-  50%  { transform: translate(6px, -2px) skewX(-18deg); opacity: 0.7; }
+  25%  { transform: translate(-7px, 2px) skewX(20deg); opacity: 0.85; }
+  50%  { transform: translate(7px, -2px) skewX(-20deg); opacity: 0.7; }
   75%  { transform: translate(-4px, -1px) scale(0.8); opacity: 0.4; }
   100% { transform: translate(0, 0) scale(0.3); opacity: 0; }
 }
 
-.vfx-bokeh {
-  animation: vfxBokeh 0.42s ease-out forwards;
-}
+.vfx-bokeh { animation: vfxBokeh 0.44s ease-out forwards !important; }
 @keyframes vfxBokeh {
   0%   { transform: scale(1); opacity: 1; filter: blur(0px); }
-  100% { transform: scale(1.55); opacity: 0; filter: blur(6px) brightness(1.8); }
+  100% { transform: scale(1.6); opacity: 0; filter: blur(6px) brightness(1.9); }
 }
 
-.vfx-singularity {
-  animation: vfxSingularity 0.46s cubic-bezier(0.55, 0, 1, 0.45) forwards;
-}
+.vfx-singularity { animation: vfxSingularity 0.48s cubic-bezier(0.55, 0, 1, 0.45) forwards !important; }
 @keyframes vfxSingularity {
   0%   { transform: rotate(0deg) scale(1); opacity: 1; }
-  50%  { transform: rotate(180deg) scale(0.75); opacity: 0.9; filter: brightness(1.6); }
+  50%  { transform: rotate(180deg) scale(0.75); opacity: 0.9; filter: brightness(1.7); }
   100% { transform: rotate(540deg) scale(0); opacity: 0; }
 }
 
@@ -562,16 +510,8 @@ input:focus, select:focus { border-color: var(--accent); }
   height: calc(100% - 16px);
   pointer-events: none;
 }
-
-.win-beam {
-  stroke-dasharray: 100;
-  stroke-dashoffset: 0;
-  animation: drawBeam 0.36s ease-out;
-}
-@keyframes drawBeam {
-  from { stroke-dashoffset: 100; }
-  to   { stroke-dashoffset: 0; }
-}
+.win-beam { stroke-dasharray: 100; stroke-dashoffset: 0; animation: drawBeam 0.36s ease-out; }
+@keyframes drawBeam { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
 
 .arena-controls {
   display: flex;
@@ -595,15 +535,12 @@ input:focus, select:focus { border-color: var(--accent); }
 
 .nav-btn {
   flex: 1;
-  background: transparent;
-  border: none;
   color: var(--text-muted);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  cursor: pointer;
   position: relative;
 }
 .nav-btn.active { color: var(--accent); }
@@ -621,18 +558,24 @@ input:focus, select:focus { border-color: var(--accent); }
   border-radius: 999px;
 }
 
-/* ---------- Hub（排行 / 商店 / 檔案）共用卡片與清單 ---------- */
-.hub-subtabs {
+/* ---------- Hub（商店 / 排行 / 檔案）完整相容樣式 ---------- */
+#view-hub {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+#view-hub.active { display: flex; }
+
+/* 全面相容 sub-tabs / hub-subtabs 命名 */
+.sub-tabs, .hub-subtabs, .tab-bar {
   display: flex;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 8px;
-  margin-bottom: 10px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
-
-.hub-subtab-btn {
+.sub-tab, .hub-subtab-btn, .tab-btn, .sub-tabs button {
   background: var(--bg-surface);
   color: var(--text-muted);
   border: 1px solid var(--border-subtle);
@@ -641,38 +584,60 @@ input:focus, select:focus { border-color: var(--accent); }
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  cursor: pointer;
 }
-.hub-subtab-btn.active {
+.sub-tab.active, .hub-subtab-btn.active, .tab-btn.active, .sub-tabs button.active {
   background: var(--accent);
   color: #08101c;
   border-color: var(--accent);
 }
 
-.hub-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* 防止 Hub 內任何預覽 SVG 失控變巨無霸 */
+#view-hub svg {
+  max-width: 56px;
+  max-height: 56px;
+}
+#view-hub .winline-preview svg, #view-hub svg[viewBox="0 0 500 500"] {
+  max-width: 100%;
+  max-height: 100%;
 }
 
-.hub-row {
+/* 商店預覽舞台與商品格 */
+.shop-stage, .preview-stage, .preview-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 10px 12px;
+  border-radius: 14px;
+  padding: 12px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
 }
 
-.shop-grid {
+.preview-pieces, .preview-row, .shop-preview-row {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-cell);
+  border-radius: 10px;
+  padding: 12px 8px;
+}
+.preview-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.preview-cell svg { width: 46px; height: 46px; }
+
+.shop-grid, .item-grid, .cosmetic-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 
-.shop-card {
+.shop-card, .item-card, .cosmetic-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -682,26 +647,59 @@ input:focus, select:focus { border-color: var(--accent); }
   justify-content: space-between;
   gap: 8px;
 }
-.shop-card.equipped { border-color: var(--accent); }
-
-.shop-preview {
-  height: 58px;
-  background: var(--bg-cell);
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 6px;
+.shop-card.equipped, .item-card.equipped, .cosmetic-card.equipped,
+.shop-card.selected, .item-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* ---------- 規則說明圖例 ---------- */
-.legend-list {
+/* 檔案頁卡片、數據格與設定列 */
+.profile-card, .hub-card, .card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stat-grid, .rating-grid, .profile-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stat-box, .stat-card, .rating-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hub-list, .rank-list, .quest-list, .trophy-list, .history-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 8px;
 }
+
+.hub-row, .rank-row, .quest-row, .trophy-row, .history-row, .setting-row {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+/* ---------- 規則說明圖例 ---------- */
+.legend-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .legend-row {
   display: flex;
   align-items: center;
@@ -721,11 +719,7 @@ input:focus, select:focus { border-color: var(--accent); }
   align-items: center;
   justify-content: center;
 }
-.legend-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
+.legend-text { display: flex; flex-direction: column; gap: 2px; }
 .legend-text strong { font-size: 12px; }
 .legend-text small { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
 
