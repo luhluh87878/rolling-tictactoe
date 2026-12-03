@@ -273,19 +273,19 @@ function populateRanksList(boardId, rows) {
 function formatBoardMetrics(boardId, row, totalCatalog) {
   if (boardId === 'rank_1v1' || boardId === 'rank_3p') {
     const tier = getTierByScore(row.sortScore || 0);
-    return `<span class="metric-main">${row.sortScore} 分</span><span class="metric-sub">${tier.name} · ${row.wins \vert{}\vert{} 0}勝 (${row.winRate || 0}%)</span>`;
+    return `<span class="metric-main">${row.sortScore} 分</span><span class="metric-sub">${tier.name} · ${row.wins || 0}勝 (${row.winRate || 0}%)</span>`;
   }
   if (boardId === 'daily_puzzle') {
     const avgSec = ((row.avgClearTimeMs || 0) / 1000).toFixed(1);
-    return `<span class="metric-main">連解 ${row.currentStreak || 0} 天</span><span class="metric-sub">累計 ${row.totalSolved \vert{}\vert{} 0} 題 · 均 ${avgSec}s</span>`;
+    return `<span class="metric-main">連解 ${row.currentStreak || 0} 天</span><span class="metric-sub">累計 ${row.totalSolved || 0} 題 · 均 ${avgSec}s</span>`;
   }
   if (boardId === 'winrate') {
-    return `<span class="metric-main">${row.winRate || 0}%</span><span class="metric-sub">${row.games || 0}場 · 先${row.firstWinRate \vert{}\vert{} 0}\% / 後${row.secondWinRate || 0}%</span>`;
+    return `<span class="metric-main">${row.winRate || 0}%</span><span class="metric-sub">${row.games || 0}場 · 先${row.firstWinRate || 0}% / 後${row.secondWinRate || 0}%</span>`;
   }
   if (boardId === 'streak') {
     return `<span class="metric-main">最高 ${row.maxStreak || 0} 連勝</span><span class="metric-sub">${row.bestMode === 'ffa_3p' ? '三人' : '雙人'}</span>`;
   }
-  return `<span class="metric-main">${row.sortScore || 0} 幣</span><span class="metric-sub">造型 ${row.ownedCount \vert{}\vert{} 0} /${totalCatalog}</span>`;
+  return `<span class="metric-main">${row.sortScore || 0} 幣</span><span class="metric-sub">造型 ${row.ownedCount || 0} / ${totalCatalog}</span>`;
 }
 
 function buildStickySelfBar(boardId, rows, myUid, user) {
@@ -512,7 +512,28 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
         if (res.ok) {
           playSfx('ui_click');
           if (item.slot === 'theme') previewingThemeId = null;
-          deps.onToast(`已裝備【${item.name}】`); } } } finally { shopTxBusy = false; if (activeTab === 'shop') renderShopView(); } }); }  /* ---------- 檔案、每日任務、純獎盃牆與歷史棋譜 ---------- */ function stopDailyCountdown() { if (dailyCountdownTimer) { clearInterval(dailyCountdownTimer); dailyCountdownTimer = null; } }  function formatTimeUntilTaiwanMidnight(serverNowMs) { const twMs = serverNowMs + CONFIG.APP.timezoneOffsetHours * 3_600_000; const remainMs = 86_400_000 - (twMs \% 86_400_000); const h = Math.floor(remainMs / 3_600_000); const m = Math.floor((remainMs \% 3_600_000) / 60_000); const s = Math.floor((remainMs \% 60_000) / 1000); return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          deps.onToast(`已裝備【${item.name}】`);
+        }
+      }
+    } finally {
+      shopTxBusy = false;
+      if (activeTab === 'shop') renderShopView();
+    }
+  });
+}
+
+/* ---------- 檔案、每日任務、純獎盃牆與歷史棋譜 ---------- */
+function stopDailyCountdown() {
+  if (dailyCountdownTimer) { clearInterval(dailyCountdownTimer); dailyCountdownTimer = null; }
+}
+
+function formatTimeUntilTaiwanMidnight(serverNowMs) {
+  const twMs = serverNowMs + CONFIG.APP.timezoneOffsetHours * 3_600_000;
+  const remainMs = 86_400_000 - (twMs % 86_400_000);
+  const h = Math.floor(remainMs / 3_600_000);
+  const m = Math.floor((remainMs % 3_600_000) / 60_000);
+  const s = Math.floor((remainMs % 60_000) / 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function renderProfileView() {
@@ -781,8 +802,8 @@ function renderHistoryPanel(container, user) {
       <button class="history-row" data-replay-id="${escapeHtml(item.id)}">
         <strong>${resLabel}</strong>
         <div style="flex:1;">
-          <div><strong>[${modeLabel}]</strong> vs${escapeHtml(oppText)}</div>
-          <small style="color:var(--text-muted);">${dateStr} ·${(item.h || '').length} 步</small>
+          <div><strong>[${modeLabel}]</strong> vs ${escapeHtml(oppText)}</div>
+          <small style="color:var(--text-muted);">${dateStr} · ${(item.h || '').length} 步</small>
         </div>
         <span>${deltaStr}</span>
       </button>
@@ -839,4 +860,47 @@ function renderReplayDrawerContent() {
   drawer.innerHTML = `
     <div class="drawer-backdrop" id="replay-backdrop"></div>
     <div class="drawer-sheet">
-      <div style="display:flex;
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h4>棋譜重播（第 ${replayState.step} / ${maxStep} 步）</h4>
+        <button class="btn-ghost btn-sm" id="btn-close-replay">關閉</button>
+      </div>
+      <div class="replay-mini-grid">${cellsHtml}</div>
+      <input type="range" class="replay-slider" id="replay-slider" min="0" max="${maxStep}" value="${replayState.step}"/>
+      <div class="replay-controls">
+        <button class="btn-ghost btn-sm" id="rep-prev">上一步</button>
+        <button class="btn-primary btn-sm" id="rep-play">${replayState.playing ? '暫停' : '播放'}</button>
+        <button class="btn-ghost btn-sm" id="rep-next">下一步</button>
+      </div>
+    </div>
+  `;
+
+  drawer.querySelector('#replay-backdrop').onclick = () => closeReplayDrawer(true);
+  drawer.querySelector('#btn-close-replay').onclick = () => closeReplayDrawer(true);
+  const setStep = (n) => { replayState.step = Math.max(0, Math.min(maxStep, n)); renderReplayDrawerContent(); };
+  drawer.querySelector('#replay-slider').oninput = (e) => { stopReplayAuto(); setStep(Number(e.target.value)); };
+  drawer.querySelector('#rep-prev').onclick = () => { stopReplayAuto(); setStep(replayState.step - 1); };
+  drawer.querySelector('#rep-next').onclick = () => { stopReplayAuto(); setStep(replayState.step + 1); };
+  drawer.querySelector('#rep-play').onclick = () => {
+    if (replayState.playing) { stopReplayAuto(); renderReplayDrawerContent(); }
+    else {
+      if (replayState.step >= maxStep) replayState.step = 0;
+      replayState.playing = true;
+      replayState.playTimer = setInterval(() => {
+        if (replayState.step >= maxStep) stopReplayAuto();
+        else replayState.step += 1;
+        renderReplayDrawerContent();
+      }, 650);
+      renderReplayDrawerContent();
+    }
+  };
+}
+
+function stopReplayAuto() {
+  if (replayState.playTimer) clearInterval(replayState.playTimer);
+  replayState.playTimer = null;
+  replayState.playing = false;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
