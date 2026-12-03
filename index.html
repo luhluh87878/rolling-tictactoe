@@ -145,9 +145,6 @@ input.code:focus{border-color:rgba(255,255,255,.4)}
   </div>
 </div>
 </main>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
 <script>
 // ===== 規則引擎（5×5、連續四格、每人最多四顆、第五顆落下時最早的先消失）=====
 const N=5, NC=25, WIN_LEN=4, MAXP=4;
@@ -825,12 +822,41 @@ function setMode(m){
 }
 
 // ---------- 連線對戰（Firebase）----------
-https://www.google.com/search?q=const+FIREBASE_CONFIG%3D%7B+apiKey%3A%22AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4%22%2C+authDomain%3A%22rolling-tictactoe.firebaseapp.com%22%2C+databaseURL%3A%22https%3A%2F%2Frolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app%22%2C+projectId%3A%22rolling-tictactoe%22%2C+appId%3A%221%3A947551071754%3Aweb%3A5ac8eb77f63589b187f9f3%22+%7D%3B&client=tablet-android-lenovo-rvo3&sourceid=chrome-mobile&source=chrome.ob&ie=UTF-8
+const FIREBASE_CONFIG={
+  apiKey:"AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4",
+  authDomain:"rolling-tictactoe.firebaseapp.com",
+  databaseURL:"https://rolling-tictactoe-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId:"rolling-tictactoe",
+  appId:"1:947551071754:web:5ac8eb77f63589b187f9f3"
+};
 const ROOM_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
 function netMsg(t){ $('netMsg').textContent=t; }
+// 連線對戰才需要 Firebase：第一次使用時才從網路載入（開啟網站不需要等待）
+const FB_SCRIPTS=['https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js','https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js'];
+let fbLoading=null;
+function loadFirebase(){
+  if(typeof firebase!=='undefined') return Promise.resolve();
+  if(fbLoading) return fbLoading;
+  fbLoading=new Promise((resolve,reject)=>{
+    let i=0, done=false;
+    const fail=(msg)=>{ if(done) return; done=true; fbLoading=null; reject(new Error(msg)); };
+    const timer=setTimeout(()=>fail('Firebase 載入逾時（網路可能較慢或無法連到 Google）'),10000);
+    const next=()=>{
+      if(i>=FB_SCRIPTS.length){ if(!done){ done=true; clearTimeout(timer); resolve(); } return; }
+      const el=document.createElement('script');
+      el.src=FB_SCRIPTS[i++];
+      el.onload=next;
+      el.onerror=()=>fail('無法載入 Firebase（網路可能無法連到 Google）');
+      document.head.appendChild(el);
+    };
+    next();
+  });
+  return fbLoading;
+}
 async function fbInit(){
   if(FB) return FB;
   if(FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) throw new Error('尚未設定 Firebase 專案');
+  await loadFirebase();
   if(typeof firebase==='undefined') throw new Error('無法載入 Firebase');
   if(!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
   const cred=await firebase.auth().signInAnonymously();
@@ -839,7 +865,7 @@ async function fbInit(){
 }
 async function netEnter(code){
   if(NET){ netMsg('已在房間中，請先離開。'); return; }
-  netMsg('連線中…');
+  netMsg('連線中…（第一次需要載入約數秒）');
   let f;
   try{ f=await fbInit(); } catch(e){ netMsg('無法連線：'+e.message); return; }
   const ref=f.db.ref('rooms/'+code);
@@ -946,12 +972,18 @@ $('netNew').onclick=()=>{ if(NET) NET.ref.update({h:'', ep:(NET.ep||0)+1}); };
 $('leaveBtn').onclick=()=>{ netLeave(); netMsg(''); };
 
 // ---------- 啟動 ----------
-buildTut();
-newGame(1);
-$('tut').hidden=true;
-renderModes();
-$('status').textContent='載入中…';
-setTimeout(()=>{ S=true; render(); },50);
+try{
+  buildTut();
+  newGame(1);
+  $('tut').hidden=true;
+  renderModes();
+  S=true;
+  render();
+}catch(e){
+  $('status').textContent='載入失敗：'+(e && e.message ? e.message : e);
+}
+// 遊戲開始後，在背景預先載入 Firebase，之後進入連線對戰就不必等待
+setTimeout(()=>{ loadFirebase().catch(()=>{}); }, 3000);
 
 </script>
 </body>
