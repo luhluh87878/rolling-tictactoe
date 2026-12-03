@@ -413,4 +413,675 @@ function stopClockLoop() {
 
 /* ---------- 會話管理 ---------- */
 function enterArenaUI(modeLabel) {
-  document.getElementById('play-lobby
+  document.getElementById('play-lobby').classList.add('hidden');
+  document.getElementById('game-arena').classList.remove('hidden');
+  document.getElementById('arena-mode-badge').textContent = modeLabel;
+  document.getElementById('bottom-nav').classList.add('dimmed');
+  BoardPool.reset();
+}
+
+function exitCurrentSession() {
+  stopClockLoop();
+  cancelWorkerAll();
+  detachRoomListeners();
+  leaveQueue();
+  session = null;
+  inputLocked = false;
+  document.getElementById('game-arena').classList.add('hidden');
+  document.getElementById('play-lobby').classList.remove('hidden');
+  document.getElementById('arena-hint-bar').classList.add('hidden');
+  document.getElementById('bottom-nav').classList.remove('dimmed');
+  BoardPool.reset();
+}
+
+function updateArenaStatusText() {
+  const el = document.getElementById('arena-status-text');
+  if (!el || !session) return;
+  const st = session.state;
+  if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
+  else if (st.status === 'draw') el.textContent = '雙方和局';
+  else if (session.type === 'daily_puzzle') el.textContent = '找出唯一必勝步';
+  else if (session.type === 'tutorial') el.textContent = `教學步驟 ${session.tutStep + 1} / ${session.tutSteps.length}`;
+  else if (session.mySeat >= 0) el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
+  else el.textContent = `觀戰中 · 輪到玩家 ${st.turn}`;
+}
+
+function renderArenaControls() {
+  const el = document.getElementById('arena-controls');
+  if (!el || !session) return;
+
+  if (session.type === 'ranked_online') {
+    const drawOfferedByOpp = session.roomData?.state?.drawOfferBy >= 0 && session.roomData.state.drawOfferBy !== session.mySeat;
+    if (drawOfferedByOpp) {
+      el.innerHTML = `<button class="btn-primary btn-sm" id="btn-accept-draw">接受提和</button><button class="btn-ghost btn-sm" id="btn-decline-draw">拒絕提和</button>`;
+      el.querySelector('#btn-accept-draw').onclick = () => respondDraw(true);
+      el.querySelector('#btn-decline-draw').onclick = () => respondDraw(false);
+    } else {
+      const canOfferDraw = session.modeId === 'classic_1v1' && session.state.ply >= CONFIG.MODES.classic_1v1.drawOfferAfter;
+      el.innerHTML = `${canOfferDraw ? `<button class="btn-secondary btn-sm" id="btn-offer-draw">提議和局</button>` : ''}<button class="btn-ghost btn-sm" id="btn-resign">認輸</button>`;
+      el.querySelector('#btn-offer-draw')?.addEventListener('click', () => offerDraw());
+      el.querySelector('#btn-resign')?.addEventListener('click', () => resign());
+    }
+  } else if (session.type === 'custom_online') {
+    const modeCfg = CONFIG.MODES[session.modeId];
+    const seats = session.roomData?.seats || {};
+    const seatBtns = [];
+    for (let i = 0; i < modeCfg.players; i++) {
+      if (!seats[i] || !seats[i].uid) seatBtns.push(`<button class="btn-secondary btn-sm" data-claim-seat="${i}">入座 ${i + 1}</button>`);
+    }
+    const isFinished = session.roomData?.meta?.status === 'finished';
+    el.innerHTML = `<span class="arena-mode-badge">房號：${session.roomId}</span>${seatBtns.join('')}${isFinished && session.mySeat >= 0 ? `<button class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}`;
+    el.querySelectorAll('[data-claim-seat]').forEach(b => { b.onclick = () => claimCustomSeat(Number(b.dataset.claimSeat)); });
+    el.querySelector('#btn-custom-restart')?.addEventListener('click', () => restartCustomRoom());
+  } else if (session.type === 'local_ai' || session.type === 'local_passplay') {
+    el.innerHTML = `<button class="btn-secondary btn-sm" id="btn-local-restart">重新開局</button>`;
+    el.querySelector('#btn-local-restart').onclick = () => {
+      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile);
+      else startPassPlaySession(session.modeId);
+    };
+  } else {
+    el.innerHTML = '';
+  }
+}
+
+function startLocalAiSession(modeId, aiProfile = 'lv2') {
+  startNewWorkerSession();
+  const user = getCurrentUser();
+  const myLoadout = user?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const aiLoadout = getAiLoadout(aiProfile);
+  const modeCfg = CONFIG.MODES[modeId];
+
+  const seats = [{ name: user?.profile?.name || '你' }];
+  const appearances = [resolveSeatAppearance(0, myLoadout, { isSelf: true, cleanView })];
+  for (let i = 1; i < modeCfg.players; i++) {
+    seats.push({ name: `AI (${aiProfile.toUpperCase()}) #${i}` });
+    appearances.push(resolveSeatAppearance(i, aiLoadout, { isSelf: false, cleanView }));
+  }
+
+  session = { type: 'local_ai', modeId, aiProfile, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false };
+  enterArenaUI(`${modeCfg.label} · 單機 AI`);
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+}
+
+async function triggerLocalAiTurnIfNeeded() {
+  if (!session || session.type !== 'local_ai' || session.state.status !== 'playing') return;
+  if (session.state.turn === session.mySeat + 1) return;
+
+  inputLocked = true;
+  updateArenaStatusText();
+  try {
+    const res = await sendWorkerRequest('AI_MOVE', { modeId: session.modeId, state: session.state, profileKey: session.aiProfile });
+    if (!session || session.type !== 'local_ai' || res.bestMove < 0) return;
+    const moveRes = applyMove(session.state, res.bestMove);
+    if (moveRes.valid) {
+      session.state = moveRes.state;
+      await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
+      renderSeatPlaques();
+      updateArenaStatusText();
+      BoardPool.sync(session.state, session.appearances, { interactable: session.state.turn === session.mySeat + 1 });
+      if (session.state.status === 'playing' && session.state.turn !== session.mySeat + 1) {
+        setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
+      }
+    }
+  } catch (_) { inputLocked = false; }
+}
+
+function startPassPlaySession(modeId) {
+  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const modeCfg = CONFIG.MODES[modeId];
+  const seats = Array.from({ length: modeCfg.players }, (_, i) => ({ name: `玩家 ${i + 1}` }));
+  const appearances = Array.from({ length: modeCfg.players }, (_, i) => resolveSeatAppearance(i, eq, { isSelf: true, cleanView: false }));
+
+  session = { type: 'local_passplay', modeId, state: createInitialState(modeId), mySeat: -1, seats, appearances, hasClock: false };
+  enterArenaUI(`${modeCfg.label} · 同機對戰`);
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+}
+
+function buildStateFromPuzzle(puzzle) {
+  let state = createInitialState('classic_1v1');
+  const maxLen = Math.max(puzzle.a.length, puzzle.b.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (i < puzzle.a.length) state = applyMove(state, puzzle.a[i]).state;
+    if (i < puzzle.b.length) state = applyMove(state, puzzle.b[i]).state;
+  }
+  return state;
+}
+
+function startDailyPuzzleSession() {
+  if (puzzleCatalog.length === 0) { showToast('題庫尚未載入完成'); return; }
+  startNewWorkerSession();
+  const idx = getDailyPuzzleIndex(puzzleCatalog.length, getServerNow());
+  const puzzle = puzzleCatalog[idx];
+  const initState = buildStateFromPuzzle(puzzle);
+  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+
+  session = {
+    type: 'daily_puzzle', modeId: 'classic_1v1', puzzle, initialState: initState, state: initState, mySeat: 0,
+    seats: [{ name: '挑戰者 (你)' }, { name: '殘局守關 AI' }],
+    appearances: [
+      resolveSeatAppearance(0, eq, { isSelf: true, cleanView: false }),
+      resolveSeatAppearance(1, getAiLoadout('lv4'), { isSelf: false, cleanView })
+    ],
+    hasClock: false, startedAt: performance.now(), attempts: 1
+  };
+
+  switchTab('play', true);
+  enterArenaUI(`每日殘局 · ${puzzle.tag}`);
+  const hintBar = document.getElementById('arena-hint-bar');
+  hintBar.textContent = `【${puzzle.title}】${puzzle.hint}`;
+  hintBar.classList.remove('hidden');
+
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true, forceRedraw: true });
+}
+
+/**
+ * 雙模式互動新手教學（依大廳選擇自動進入雙人或三人教學）
+ */
+function startTutorialSession(modeId = 'classic_1v1') {
+  const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
+  const is3p = modeId === 'ffa_3p';
+
+  const tutSteps = is3p ? [
+    { cell: 12, text: '三人教學 (1/3)：三人混戰在 5×5 棋盤進行，每人最多留 3 顆棋子，先連成 3 顆就獲勝！' },
+    { cell: 13, text: '三人教學 (2/3)：再下一顆連成兩子！如果場上某位對手快要連成 3 顆，他的名牌會亮起紅色警戒圈。' },
+    { cell: 14, text: '三人教學 (3/3)：完成三子連線奪冠！記住：下第 4 顆時最舊的虛線棋子會先消失喔。' }
+  ] : [
+    { cell: 6,  text: '雙人教學 (1/4)：點擊高亮格落子。雙人模式目標是連成 4 顆棋子。' },
+    { cell: 12, text: '雙人教學 (2/4)：繼續延伸斜線（每人場上最多同時保留 4 顆棋子）。' },
+    { cell: 18, text: '雙人教學 (3/4)：場上滿 4 顆時，最舊的棋子會出現「虛線框」，代表下一手它會消失。' },
+    { cell: 24, text: '雙人教學 (4/4)：完成四子連線！記住：棋子剛消失的那一格，當回合不能馬上重下。' }
+  ];
+
+  const seats = is3p
+    ? [{ name: '學員 (你)' }, { name: '教學對手 A' }, { name: '教學對手 B' }]
+    : [{ name: '學員 (你)' }, { name: '教學對手' }];
+
+  const appearances = seats.map((_, i) =>
+    resolveSeatAppearance(i, i === 0 ? eq : CONFIG.COSMETIC_SLOTS.defaults, { isSelf: i === 0, cleanView: false })
+  );
+
+  session = { type: 'tutorial', modeId, state: createInitialState(modeId), mySeat: 0, seats, appearances, hasClock: false, tutSteps, tutStep: 0 };
+  enterArenaUI(is3p ? '三人混戰新手教學' : '雙人對戰新手教學');
+
+  const hintBar = document.getElementById('arena-hint-bar');
+  hintBar.textContent = tutSteps[0].text;
+  hintBar.classList.remove('hidden');
+
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: tutSteps[0].cell, forceRedraw: true });
+}
+
+async function onBoardCellClick(cell) {
+  if (!session || inputLocked || session.state.status !== 'playing') return;
+
+  if (session.type === 'ranked_online' || session.type === 'custom_online') {
+    if (session.mySeat < 0 || session.state.turn !== session.mySeat + 1) return;
+    inputLocked = true;
+    const res = await submitMove(cell);
+    inputLocked = false;
+    if (!res.ok) showToast('落子無效或已超時');
+    return;
+  }
+
+  if (session.type === 'local_passplay' || session.type === 'local_ai') {
+    const moveRes = applyMove(session.state, cell);
+    if (!moveRes.valid) return;
+    session.state = moveRes.state;
+    await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
+    renderSeatPlaques();
+    updateArenaStatusText();
+    BoardPool.sync(session.state, session.appearances, { interactable: session.type === 'local_passplay' || session.state.turn === session.mySeat + 1 });
+    if (session.type === 'local_ai') setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+    return;
+  }
+
+  if (session.type === 'daily_puzzle') {
+    inputLocked = true;
+    try {
+      const res = await sendWorkerRequest('PUZZLE_STEP', { puzzleState: session.state, moveCell: cell });
+      if (!res.validMove || res.blunder) {
+        playSfx('blunder');
+        session.attempts += 1;
+        showToast('這步無法必勝，觀察一下棋子上的 1~4 順序再試一次！');
+        inputLocked = false;
+        return;
+      }
+
+      const pMove = applyMove(session.state, cell);
+      session.state = pMove.state;
+      await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
+
+      if (res.solved) {
+        const clearMs = Math.round(performance.now() - session.startedAt);
+        const rec = await recordDailyPuzzleClear(clearMs, session.attempts, getServerNow());
+        showToast(rec.ok
+          ? `通關成功！耗時 ${(clearMs / 1000).toFixed(1)}s，獲得 +${rec.grantedCoins} 時光幣`
+          : `通關成功！耗時 ${(clearMs / 1000).toFixed(1)}s`);
+        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder: true });
+        updateArenaStatusText();
+        return;
+      }
+
+      if (res.replyMove >= 0) {
+        const dMove = applyMove(session.state, res.replyMove);
+        session.state = dMove.state;
+        await BoardPool.playDeltaTransition(dMove.delta, session.state, session.appearances);
+      }
+
+      renderSeatPlaques();
+      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true });
+    } finally {
+      inputLocked = false;
+    }
+    return;
+  }
+
+  if (session.type === 'tutorial') {
+    const curStep = session.tutSteps[session.tutStep];
+    if (cell !== curStep.cell) return;
+    const pMove = applyMove(session.state, cell);
+    session.state = pMove.state;
+    await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
+
+    if (session.state.status === 'won') {
+      showToast('新手教學完成！你已經完全掌握玩法了');
+      BoardPool.sync(session.state, session.appearances, { interactable: false });
+      updateArenaStatusText();
+      return;
+    }
+
+    // 教學對手依序在角落落子
+    const dummyPool = session.modeId === 'ffa_3p' ? [0, 4, 20, 24] : [0, 4, 20];
+    while (session.state.status === 'playing' && session.state.turn !== 1) {
+      const oppCell = dummyPool.find(c => session.state.board[c] === 0) ?? 1;
+      const oMove = applyMove(session.state, oppCell);
+      if (oMove.valid) {
+        session.state = oMove.state;
+        await BoardPool.playDeltaTransition(oMove.delta, session.state, session.appearances);
+      } else break;
+    }
+
+    session.tutStep += 1;
+    const nextStep = session.tutSteps[session.tutStep];
+    document.getElementById('arena-hint-bar').textContent = nextStep.text;
+    renderSeatPlaques();
+    updateArenaStatusText();
+    BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: nextStep.cell });
+  }
+}
+
+/* ---------- 白話規則速查彈窗 ---------- */
+function openRuleCornerModal() {
+  playSfx('ui_click');
+  const html = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3>玩法說明與動畫圖例</h3>
+      <button class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
+    </div>
+    <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆直接獲勝；超時的人棋子會全部清空，剩下兩人繼續打。</li>
+      <li><strong>輪轉消失規則</strong>：場上棋子滿了之後，再下新一顆時「最舊的那顆」會先消失，而且當回合不能立刻重下剛消失的那一格。</li>
+    </ul>
+    <h4 style="font-size:13px;">畫面提示圖例（點擊可重播動畫）</h4>
+    <div class="legend-list" id="rule-legend-list">
+      <div class="legend-row" data-demo="doomed">
+        <div class="legend-demo cell p1 doomed" style="color:var(--p1-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot">${resolvePieceSVG('piece_default', 0)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>虛線框（即將消失）</strong>
+          <small>代表這顆是你最舊的棋子，下一手落子前它就會消失，當回合不能重下這格。</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="vanish">
+        <div class="legend-demo cell p2" style="color:var(--p2-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>棋子退場特效</strong>
+          <small>超過數量上限時，最舊的棋子會自動退場消失（可在商店更換酷炫特效）。</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="threat">
+        <div class="legend-demo seat-plaque threat-alert" style="padding:4px;justify-content:center;">
+          <svg viewBox="0 0 60 60" style="width:26px;height:26px;color:var(--p3-color);">${resolvePieceSVG('piece_default', 2)}</svg>
+        </div>
+        <div class="legend-text">
+          <strong>三人局紅色警戒圈</strong>
+          <small>只有三人混戰會出現，提醒你這位對手下一手就要連成三顆贏了，快去擋他！</small>
+        </div>
+      </div>
+
+      <div class="legend-row" data-demo="winbeam">
+        <div class="legend-demo" style="padding:2px;">
+          <svg viewBox="0 0 500 500" id="demo-win-svg" style="width:100%;height:100%;"></svg>
+        </div>
+        <div class="legend-text">
+          <strong>勝利連線光束</strong>
+          <small>成功連成一線立即獲勝（可在商店購買雙軌電漿、彩虹極光、高壓雷電）。</small>
+        </div>
+      </div>
+    </div>
+  `;
+
+  openModal(html);
+  const winSvg = document.getElementById('demo-win-svg');
+  renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_aurora');
+
+  document.getElementById('btn-close-modal').onclick = closeModal;
+  document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const kind = row.dataset.demo;
+      if (kind === 'vanish') {
+        const el = document.getElementById('demo-vanish-svg');
+        el.classList.remove('vfx-shockwave');
+        void el.offsetWidth;
+        el.classList.add('vfx-shockwave');
+        playSfx('vanish');
+        setTimeout(() => el.classList.remove('vfx-shockwave'), 450);
+      } else if (kind === 'winbeam') {
+        clearWinLine(winSvg);
+        void winSvg.getBoundingClientRect();
+        renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_aurora');
+        playSfx('win');
+      } else {
+        playSfx('ui_click');
+      }
+    });
+  });
+}
+
+function openModal(html) {
+  const root = document.getElementById('modal-root');
+  document.getElementById('modal-card').innerHTML = html;
+  root.classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modal-root').classList.add('hidden');
+  document.getElementById('modal-card').innerHTML = '';
+}
+
+function showToast(text) {
+  const box = document.getElementById('toast-container');
+  if (!box || !text) return;
+  const item = document.createElement('div');
+  item.className = 'toast-item';
+  item.textContent = text;
+  box.appendChild(item);
+  setTimeout(() => item.remove(), 3200);
+}
+
+function switchTab(tabId, force = false) {
+  if (!force && session && activeTab === 'play' && tabId !== 'play') {
+    if (!confirm('對局正在進行中，確定要離開目前棋盤嗎？')) return;
+    exitCurrentSession();
+  }
+  activeTab = tabId;
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.stage-view').forEach(v => v.classList.remove('active'));
+
+  if (tabId === 'play') {
+    unmountHub();
+    document.getElementById('view-play').classList.add('active');
+  } else if (tabId === 'puzzle') {
+    unmountHub();
+    document.getElementById('view-puzzle').classList.add('active');
+    renderDailyPuzzleLobbyCard();
+  } else {
+    const hubEl = document.getElementById('view-hub');
+    hubEl.classList.add('active');
+    mountHub(tabId, hubEl);
+  }
+}
+
+function renderDailyPuzzleLobbyCard() {
+  const dateKey = getTaiwanDateKey(getServerNow());
+  document.getElementById('puzzle-date-tag').textContent = dateKey;
+  const box = document.getElementById('puzzle-card-meta');
+  if (puzzleCatalog.length === 0) { box.textContent = '題庫載入中…'; return; }
+  const idx = getDailyPuzzleIndex(puzzleCatalog.length, getServerNow());
+  const p = puzzleCatalog[idx];
+  const user = getCurrentUser();
+  const solved = Boolean(user?.daily?.[dateKey]?.puzzleSolved);
+  const streak = user?.stats?.dailyPuzzle?.currentStreak || 0;
+  box.innerHTML = `
+    <div style="font-size:13px;margin:8px 0;">
+      <div>今日題目：<strong>${escapeHtml(p.title)}</strong>（${escapeHtml(p.tag)}）</div>
+      <div style="color:var(--text-muted);margin-top:4px;">狀態：${solved ? '今日已通關 ✓' : '尚未通關'} · 連續通關：${streak} 天</div>
+    </div>
+  `;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+async function lazyInitFirebase() {
+  if (!CONFIG.FIREBASE.apiKey || CONFIG.FIREBASE.apiKey === 'YOUR_API_KEY') return null;
+  try {
+    const base = 'https://www.gstatic.com/firebasejs/10.12.2';
+    await loadScript(`${base}/firebase-app-compat.js`);
+    await Promise.all([
+      loadScript(`${base}/firebase-auth-compat.js`),
+      loadScript(`${base}/firebase-database-compat.js`)
+    ]);
+    if (!window.firebase.apps.length) window.firebase.initializeApp(CONFIG.FIREBASE);
+    return {
+      auth: window.firebase.auth(),
+      db: window.firebase.database(),
+      GoogleAuthProvider: window.firebase.auth.GoogleAuthProvider,
+      ServerValue: window.firebase.database.ServerValue
+    };
+  } catch (err) {
+    console.warn('[App] Firebase lazy load failed:', err);
+    return null;
+  }
+}
+
+async function bootstrap() {
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  BoardPool.init(document.getElementById('board-grid'), document.getElementById('winline-layer'), onBoardCellClick);
+
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => { playSfx('ui_click'); switchTab(btn.dataset.tab); });
+  });
+
+  document.getElementById('btn-top-coins').onclick = () => switchTab('shop');
+  document.getElementById('btn-rule-corner').onclick = openRuleCornerModal;
+  document.getElementById('modal-backdrop').onclick = closeModal;
+  document.getElementById('btn-arena-exit').onclick = () => exitCurrentSession();
+
+  const muteBtn = document.getElementById('btn-top-mute');
+  const syncMuteIcon = () => { muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊'; };
+  syncMuteIcon();
+  muteBtn.onclick = () => { setMuted(!getAudioSettings().muted); syncMuteIcon(); };
+
+  document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(btn => {
+    btn.onclick = () => {
+      playSfx('ui_click');
+      lobbyModeId = btn.dataset.mode;
+      document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      updateLobbyTierCard(getCurrentUser());
+    };
+  });
+
+  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value);
+  document.getElementById('btn-start-passplay').onclick = () => startPassPlaySession(lobbyModeId);
+  document.getElementById('btn-start-tutorial').onclick = () => startTutorialSession(lobbyModeId);
+  document.getElementById('btn-start-daily-puzzle').onclick = () => startDailyPuzzleSession();
+
+  document.getElementById('btn-start-ranked').onclick = async () => {
+    const res = await joinQueue(lobbyModeId);
+    if (!res.ok) {
+      if (res.reason === 'cooldown') showToast(`排隊冷卻中，請於 ${res.remainSec} 秒後再試`);
+      else showToast('目前為離線模式，請先確認網路連線');
+    }
+  };
+
+  document.getElementById('btn-open-custom').onclick = () => {
+    openModal(`
+      <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
+      <button class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
+        <button class="btn-secondary" id="btn-modal-join-room">加入</button>
+      </div>
+    `);
+    document.getElementById('btn-modal-create-room').onclick = async () => {
+      const r = await createCustomRoom(lobbyModeId);
+      if (r.ok) { closeModal(); showToast(`已建立房間：${r.roomCode}`); }
+      else showToast('離線狀態無法建立房間');
+    };
+    document.getElementById('btn-modal-join-room').onclick = async () => {
+      const r = await joinCustomRoom(document.getElementById('input-room-code').value);
+      if (r.ok) closeModal();
+      else showToast('找不到該房間或房號格式錯誤');
+    };
+  };
+
+  initWorker();
+  fetch('./data/puzzles.json')
+    .then(r => r.json())
+    .then(data => {
+      puzzleCatalog = Array.isArray(data?.puzzles) ? data.puzzles : [];
+      if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
+    })
+    .catch(() => {});
+
+  const fb = await lazyInitFirebase();
+  await initAccount(fb);
+
+  subscribeAccount((user) => {
+    if (!user) return;
+    applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
+    setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
+    document.getElementById('top-identity').innerHTML = renderIdentityBadge(user.profile?.name, user.profile?.equipped?.frame);
+    document.getElementById('top-coins-val').textContent = String(user.wallet?.coins ?? 0);
+    updateLobbyTierCard(user);
+    for (const t of popToastQueue()) {
+      showToast(String(t.text || '').replace('解鎖成就：undefined', '🏆 獲得新獎盃！'));
+    }
+  });
+
+  initNetwork(fb, {
+    onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
+    onQueueUpdate: (q) => {
+      if (q.active) {
+        openModal(`
+          <h3 style="margin-bottom:8px;">配對對手中…</h3>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">模式：${CONFIG.MODES[q.modeId].label} · 搜尋分差 ±${q.range}</p>
+          <div id="queue-ai-offer-slot"></div>
+          <button class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
+        `);
+        document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
+      } else if (document.getElementById('btn-cancel-queue')) closeModal();
+    },
+    onAiFillOffer: (modeId) => {
+      const slot = document.getElementById('queue-ai-offer-slot');
+      if (!slot) return;
+      slot.innerHTML = `<button class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
+      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3'); };
+    },
+    onRoomStateChange: async ({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) => {
+      closeModal();
+      const seatsArr = Object.values(roomData.seats || {});
+      const appearances = seatsArr.map((s, idx) => resolveSeatAppearance(idx, s?.loadoutSnapshot, { isSelf: idx === mySeat, cleanView }));
+      const isFirstEnter = !session || session.roomId !== roomId;
+      const prevLen = session?.lastDeltaCount ?? 0;
+
+      session = {
+        type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
+        roomId, modeId, mySeat, roomData, state: engineState, seats: seatsArr, appearances,
+        previewDeltas: roomType === 'ranked' ? previewMatchDelta(modeId, seatsArr) : null,
+        hasClock: true, lastDeltaCount: deltas.length
+      };
+
+      if (isFirstEnter) {
+        playSfx('match_found');
+        enterArenaUI(`${CONFIG.MODES[modeId].label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+      } else if (deltas.length === prevLen + 1) {
+        await BoardPool.playDeltaTransition(deltas[deltas.length - 1], engineState, appearances);
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1 });
+      } else {
+        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+      }
+
+      renderSeatPlaques();
+      renderArenaControls();
+      updateArenaStatusText();
+      startClockLoop();
+    },
+    onMatchSettled: (report) => {
+      if (!report?.settled) return;
+      const dStr = report.delta >= 0 ? `+${report.delta}` : `${report.delta}`;
+      openModal(`
+        <h3 style="margin-bottom:8px;">對局結算</h3>
+        <p style="font-size:14px;margin-bottom:6px;">結果：<strong>${report.result === 'win' ? '勝利' : report.result === 'draw' ? '和局' : '落敗'}</strong></p>
+        <p style="font-size:13px;color:var(--text-muted);margin-bottom:6px;">天梯分數：${report.tierRes.nextScore} 分（${dStr}）</p>
+        <p style="font-size:13px;color:var(--p3-color);margin-bottom:14px;">獲得時光幣：+${report.grantedCoins} ◈</p>
+        <button class="btn-primary btn-lg" id="btn-close-settle">確認</button>
+      `);
+      document.getElementById('btn-close-settle').onclick = closeModal;
+    },
+    onRoomError: (msg) => { showToast(msg); exitCurrentSession(); }
+  });
+
+  initHub(fb, {
+    getServerNow,
+    requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
+      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress).then(r => r?.report),
+    cancelPostAnalysis: cancelWorkerAll,
+    getCleanView: () => cleanView,
+    onCleanViewChange: (val) => {
+      cleanView = Boolean(val);
+      try { localStorage.setItem(STORAGE_CLEAN_VIEW, cleanView ? '1' : '0'); } catch (_) {}
+      showToast(cleanView ? '已開啟純淨視角' : '已關閉純淨視角');
+    },
+    onBadgeCountChange: (count) => {
+      const b = document.getElementById('nav-profile-badge');
+      if (!b) return;
+      b.textContent = String(count);
+      b.classList.toggle('hidden', count <= 0);
+    },
+    onToast: showToast
+  });
+
+  if (fb) setTimeout(() => tryResumeRankedRoom(), 800);
+}
+
+function updateLobbyTierCard(user) {
+  const el = document.getElementById('lobby-tier-info');
+  if (!el || !user) return;
+  const score = user.ratings?.[CONFIG.MODES[lobbyModeId].ratingKey]?.score ?? CONFIG.RATING.initialScore;
+  const tier = getTierByScore(score);
+  el.innerHTML = `<span>目前段位：<strong style="color:var(${tier.colorVar})">${tier.name}</strong></span><span><strong>${score}</strong> 分</span>`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+bootstrap();
