@@ -1,6 +1,6 @@
 /**
- * 部件六：幾何造型系統與炫酷特效渲染管線 (js/cosmetics.js)
- * 版本：v1.1.0（高辨識度棋子、炫酷霓虹光束、強化消失特效與名牌流光框）
+ * 部件六：幾何造型系統與多風格特效渲染管線 (js/cosmetics.js)
+ * 版本：v1.4.0（精準幾何邊界校準、多風格高質感造型、無越界保證）
  */
 
 import { CONFIG } from './config.js';
@@ -8,16 +8,17 @@ import { CONFIG } from './config.js';
 const P = CONFIG.ECONOMY.prices;
 
 export const COSMETIC_REGISTRY = Object.freeze([
-  // -------------------- 1. 棋子形態 (piece) --------------------
+  // -------------------- 1. 棋子形態 (piece) - 全部嚴格校準於 60x60 安全區內 --------------------
   {
     id: 'piece_default',
     slot: 'piece',
     name: '極簡線條',
-    desc: '經典高對比幾何（X / O / △）',
+    desc: '乾淨俐落的經典高對比幾何（X / O / △）',
     unlockType: 'free',
     price: 0,
     spec: {
-      strokeWidth: 5.0,
+      strokeWidth: 5.2,
+      glow: false,
       shapes: [
         '<path pathLength="100" d="M15 15 L45 45"/><path pathLength="100" d="M45 15 L15 45"/>',
         '<circle pathLength="100" cx="30" cy="30" r="16"/>',
@@ -26,19 +27,59 @@ export const COSMETIC_REGISTRY = Object.freeze([
     }
   },
   {
-    id: 'piece_neon_core',
+    id: 'piece_origami',
     slot: 'piece',
-    name: '霓虹星核',
-    desc: '雙層發光外框搭配實心能量核心',
+    name: '立體折紙',
+    desc: '多面體折痕與分區明暗切面，呈現立體紙雕質感',
     unlockType: 'shop',
     price: P.piece.common,
     spec: {
-      strokeWidth: 3.6,
+      strokeWidth: 2.6,
+      glow: false,
+      shapes: [
+        // X：四葉立體風車折面
+        '<polygon points="30,30 14,14 23,11" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 14,14 11,23" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 46,14 49,23" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 46,14 37,11" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 46,46 37,49" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 46,46 49,37" fill="currentColor" fill-opacity="0.18"/><polygon points="30,30 14,46 11,37" fill="currentColor" fill-opacity="0.45"/><polygon points="30,30 14,46 23,49" fill="currentColor" fill-opacity="0.18"/>',
+        // O：八角鑽石切面環
+        '<polygon points="30,11 43,17 49,30 43,43 30,49 17,43 11,30 17,17" fill="currentColor" fill-opacity="0.22"/><polygon points="30,19 38,22 41,30 38,38 30,41 22,38 19,30 22,22" fill="var(--bg-cell)"/><path d="M30,11 V19 M43,17 L38,22 M49,30 H41 M43,43 L38,38 M30,49 V41 M17,43 L22,38 M11,30 H19 M17,17 L22,22"/>',
+        // △：三角錐三面立體折痕（重心 30,33）
+        '<polygon points="30,11 48,45 30,34" fill="currentColor" fill-opacity="0.48"/><polygon points="30,11 12,45 30,34" fill="currentColor" fill-opacity="0.22"/><polygon points="12,45 48,45 30,34" fill="currentColor" fill-opacity="0.1"/>'
+      ]
+    }
+  },
+  {
+    id: 'piece_eclipse',
+    slot: 'piece',
+    name: '日蝕金環',
+    desc: '粗實心建築結構搭配雙層偏心日蝕幾何',
+    unlockType: 'shop',
+    price: P.piece.common,
+    spec: {
+      strokeWidth: 3.8,
+      glow: false,
+      shapes: [
+        // X：雙重交錯粗十字
+        '<path pathLength="100" d="M14 14 L46 46 M46 14 L14 46" stroke-width="6.5"/><rect x="23" y="23" width="14" height="14" transform="rotate(45 30 30)" fill="var(--bg-cell)" stroke-width="3"/>',
+        // O：日蝕偏心雙環
+        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-width="4.5"/><circle cx="33" cy="27" r="9" fill="currentColor" fill-opacity="0.35" stroke-width="2.5"/>',
+        // △：雙層重疊實心三角（完全內含）
+        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.18"/><polygon points="30,22 41,42 19,42" fill="currentColor" fill-opacity="0.45" stroke="none"/>'
+      ]
+    }
+  },
+  {
+    id: 'piece_neon_core',
+    slot: 'piece',
+    name: '霓虹星核',
+    desc: '發光外框搭配實心能量核心',
+    unlockType: 'shop',
+    price: P.piece.common,
+    spec: {
+      strokeWidth: 3.4,
       glow: true,
       shapes: [
-        '<polygon pathLength="100" points="30,8 37,23 52,30 37,37 30,52 23,37 8,30 23,23" fill="currentColor" fill-opacity="0.22"/><circle cx="30" cy="30" r="4" fill="currentColor"/>',
-        '<circle pathLength="100" cx="30" cy="30" r="18" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="30" r="9"/><circle cx="30" cy="30" r="3" fill="currentColor"/>',
-        '<polygon pathLength="100" points="30,9 50,45 10,45" fill="currentColor" fill-opacity="0.2"/><polygon pathLength="100" points="30,22 39,38 21,38"/>'
+        '<polygon pathLength="100" points="30,10 36,24 50,30 36,36 30,50 24,36 10,30 24,24" fill="currentColor" fill-opacity="0.22"/><circle cx="30" cy="30" r="3.5" fill="currentColor"/>',
+        '<circle pathLength="100" cx="30" cy="30" r="17" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="30" r="9"/><circle cx="30" cy="30" r="3" fill="currentColor"/>',
+        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.2"/><polygon pathLength="100" points="30,24 38,39 22,39"/>'
       ]
     }
   },
@@ -46,16 +87,36 @@ export const COSMETIC_REGISTRY = Object.freeze([
     id: 'piece_cyber_hex',
     slot: 'piece',
     name: '賽博裝甲',
-    desc: '銳利科技切角與機甲鎖定準星',
+    desc: '銳利機甲切角與戰術準星',
     unlockType: 'shop',
     price: P.piece.rare,
     spec: {
-      strokeWidth: 4.0,
-      glow: true,
+      strokeWidth: 3.6,
+      glow: false,
       shapes: [
-        '<path pathLength="100" d="M12 18 L18 12 L30 24 L42 12 L48 18 L36 30 L48 42 L42 48 L30 36 L18 48 L12 42 L24 30 Z" fill="currentColor" fill-opacity="0.25"/>',
-        '<polygon pathLength="100" points="30,9 48,19 48,41 30,51 12,41 12,19" fill="currentColor" fill-opacity="0.2"/><path pathLength="100" d="M22 30 H38 M30 22 V38"/>',
-        '<polygon pathLength="100" points="30,8 50,28 30,50 10,28" fill="currentColor" fill-opacity="0.25"/><circle cx="30" cy="29" r="5" fill="currentColor"/>'
+        '<path pathLength="100" d="M13 18 L18 13 L30 25 L42 13 L47 18 L35 30 L47 42 L42 47 L30 35 L18 47 L13 42 L25 30 Z" fill="currentColor" fill-opacity="0.26"/>',
+        '<polygon pathLength="100" points="30,10 47,20 47,40 30,50 13,40 13,20" fill="currentColor" fill-opacity="0.2"/><path pathLength="100" d="M22 30 H38 M30 22 V38"/>',
+        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.22"/><line x1="30" y1="22" x2="30" y2="39"/><line x1="22" y1="33" x2="38" y2="33"/>'
+      ]
+    }
+  },
+  {
+    id: 'piece_runic',
+    slot: 'piece',
+    name: '神聖徽印',
+    desc: '對稱古典紋章與雙重幾何結界',
+    unlockType: 'shop',
+    price: P.piece.rare,
+    spec: {
+      strokeWidth: 3.0,
+      glow: false,
+      shapes: [
+        // X：紋章尖矛十字
+        '<path pathLength="100" d="M14 14 L46 46 M46 14 L14 46" stroke-width="4.2"/><circle cx="14" cy="14" r="2.8" fill="currentColor"/><circle cx="46" cy="14" r="2.8" fill="currentColor"/><circle cx="14" cy="46" r="2.8" fill="currentColor"/><circle cx="46" cy="46" r="2.8" fill="currentColor"/>',
+        // O：雙環羅盤印記
+        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-width="3.5"/><circle pathLength="100" cx="30" cy="30" r="12" stroke-dasharray="4 4"/><path d="M30 10 V16 M30 44 V50 M10 30 H16 M44 30 H50"/>',
+        // △：三角結界（內含小三角與頂點圓珠）
+        '<polygon pathLength="100" points="30,12 47,44 13,44" stroke-width="3.5"/><polygon points="30,22 39,39 21,39" fill="currentColor" fill-opacity="0.3"/><circle cx="30" cy="12" r="2.5" fill="currentColor"/>'
       ]
     }
   },
@@ -63,16 +124,19 @@ export const COSMETIC_REGISTRY = Object.freeze([
     id: 'piece_orbital',
     slot: 'piece',
     name: '星軌共鳴',
-    desc: '交錯行星軌道與高能光環',
+    desc: '精準比例行星軌道與內切星環（完美貼合邊界）',
     unlockType: 'shop',
     price: P.piece.epic,
     spec: {
-      strokeWidth: 3.4,
+      strokeWidth: 3.2,
       glow: true,
       shapes: [
-        '<ellipse pathLength="100" cx="30" cy="30" rx="20" ry="8" transform="rotate(45 30 30)"/><ellipse pathLength="100" cx="30" cy="30" rx="20" ry="8" transform="rotate(-45 30 30)"/><circle cx="30" cy="30" r="5" fill="currentColor"/>',
-        '<circle pathLength="100" cx="30" cy="30" r="18" stroke-dasharray="14 6"/><circle pathLength="100" cx="30" cy="30" r="11" fill="currentColor" fill-opacity="0.28"/>',
-        '<polygon pathLength="100" points="30,10 49,44 11,44" fill="currentColor" fill-opacity="0.18"/><circle pathLength="100" cx="30" cy="31" r="12"/>'
+        // X：雙橢圓軌道 + 中心恆星
+        '<ellipse pathLength="100" cx="30" cy="30" rx="19" ry="7.5" transform="rotate(45 30 30)"/><ellipse pathLength="100" cx="30" cy="30" rx="19" ry="7.5" transform="rotate(-45 30 30)"/><circle cx="30" cy="30" r="4.5" fill="currentColor"/>',
+        // O：斷裂星環 + 實心行星
+        '<circle pathLength="100" cx="30" cy="30" r="17" stroke-dasharray="16 6"/><circle cx="30" cy="30" r="9.5" fill="currentColor" fill-opacity="0.32"/>',
+        // △：外三角 + 嚴格內切的小圓環（cy=34.5, r=7.5，完全在三角形內部不突出！）
+        '<polygon pathLength="100" points="30,11 48,45 12,45" fill="currentColor" fill-opacity="0.16"/><circle pathLength="100" cx="30" cy="34.5" r="7.5"/><circle cx="30" cy="34.5" r="2.5" fill="currentColor"/>'
       ]
     }
   },
@@ -86,6 +150,15 @@ export const COSMETIC_REGISTRY = Object.freeze([
     unlockType: 'free',
     price: 0,
     spec: { cssClass: 'vfx-default', durationMs: 320 }
+  },
+  {
+    id: 'vanish_fold',
+    slot: 'vanish',
+    name: '空間折疊',
+    desc: '如紙張般沿中軸對折壓扁後消失',
+    unlockType: 'shop',
+    price: P.vanish.common,
+    spec: { cssClass: 'vfx-fold', durationMs: 380 }
   },
   {
     id: 'vanish_shockwave',
@@ -102,7 +175,7 @@ export const COSMETIC_REGISTRY = Object.freeze([
     name: '故障訊號',
     desc: '賽博錯位閃爍並撕裂消散',
     unlockType: 'shop',
-    price: P.vanish.common,
+    price: P.vanish.rare,
     spec: { cssClass: 'vfx-glitch', durationMs: 400 }
   },
   {
@@ -135,10 +208,19 @@ export const COSMETIC_REGISTRY = Object.freeze([
     spec: { style: 'solid', strokeWidth: 6 }
   },
   {
+    id: 'line_ribbon',
+    slot: 'line',
+    name: '幾何緞帶',
+    desc: '雙色立體緞帶與斜紋切邊（無發光純幾何風格）',
+    unlockType: 'shop',
+    price: P.line.common,
+    spec: { style: 'ribbon', strokeWidth: 12 }
+  },
+  {
     id: 'line_dual',
     slot: 'line',
     name: '雙軌電漿',
-    desc: '兩道高能平行光束加上中央白熱核心',
+    desc: '兩道平行光束加上中央白熱核心',
     unlockType: 'shop',
     price: P.line.common,
     spec: { style: 'dual', strokeWidth: 4.5, offsetPx: 8 }
@@ -147,7 +229,7 @@ export const COSMETIC_REGISTRY = Object.freeze([
     id: 'line_aurora',
     slot: 'line',
     name: '彩虹極光',
-    desc: '多層霓虹發光寬幅彩虹流光帶',
+    desc: '多層寬幅漸層流光帶',
     unlockType: 'shop',
     price: P.line.rare,
     spec: { style: 'aurora', strokeWidth: 10 }
@@ -175,8 +257,8 @@ export const COSMETIC_REGISTRY = Object.freeze([
   {
     id: 'frame_rosegold',
     slot: 'frame',
-    name: '鎏金光暈',
-    desc: '金屬漸層外發光高質感銘牌框',
+    name: '鎏金徽框',
+    desc: '金屬漸層高質感銘牌框',
     unlockType: 'shop',
     price: P.frame.common,
     spec: { cssClass: 'frame-rosegold' }
@@ -184,8 +266,8 @@ export const COSMETIC_REGISTRY = Object.freeze([
   {
     id: 'frame_prism',
     slot: 'frame',
-    name: '霓虹流光',
-    desc: '會流動變色的動態霓虹銘牌框',
+    name: '流光稜鏡',
+    desc: '動態流動變色銘牌框',
     unlockType: 'shop',
     price: P.frame.rare,
     spec: { cssClass: 'frame-prism' }
@@ -351,10 +433,10 @@ export function resolveSeatAppearance(seatIdx, rawLoadout = {}, { isSelf = false
 
 export function getAiLoadout(profileKey = 'lv2') {
   const presets = {
-    lv1: { piece: 'piece_default',   vanish: 'vanish_default',     line: 'line_default', frame: 'frame_default' },
-    lv2: { piece: 'piece_neon_core', vanish: 'vanish_shockwave',   line: 'line_dual',    frame: 'frame_default' },
-    lv3: { piece: 'piece_cyber_hex', vanish: 'vanish_glitch',      line: 'line_aurora',  frame: 'frame_rosegold' },
-    lv4: { piece: 'piece_orbital',   vanish: 'vanish_singularity', line: 'line_pulse',   frame: 'frame_prism' }
+    lv1: { piece: 'piece_default', vanish: 'vanish_default', line: 'line_default', frame: 'frame_default' },
+    lv2: { piece: 'piece_origami', vanish: 'vanish_fold',    line: 'line_ribbon',  frame: 'frame_default' },
+    lv3: { piece: 'piece_eclipse', vanish: 'vanish_glitch',  line: 'line_dual',    frame: 'frame_rosegold' },
+    lv4: { piece: 'piece_orbital', vanish: 'vanish_singularity', line: 'line_pulse', frame: 'frame_prism' }
   };
   return presets[profileKey] || presets.lv2;
 }
@@ -364,7 +446,7 @@ export function resolvePieceSVG(pieceId, seatIdx) {
   const idx = Math.max(0, Math.min(2, Number(seatIdx) || 0));
   const shapeMarkup = item.spec.shapes[idx] || item.spec.shapes[0];
   const sw = item.spec.strokeWidth || 4.5;
-  const glowStyle = item.spec.glow ? 'style="filter: drop-shadow(0 0 5px currentColor);"' : '';
+  const glowStyle = item.spec.glow ? 'style="filter: drop-shadow(0 0 4px currentColor);"' : '';
   return `<g ${glowStyle} fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${shapeMarkup}</g>`;
 }
 
@@ -399,17 +481,22 @@ export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_de
 
   let markup = '';
 
-  if (spec.style === 'dual') {
+  if (spec.style === 'ribbon') {
+    markup = `
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="16" stroke-opacity="0.32" stroke-linecap="butt"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="7" stroke-linecap="butt"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="var(--bg-app)" stroke-width="2" stroke-dasharray="10 8" stroke-linecap="butt"/>
+    `;
+  } else if (spec.style === 'dual') {
     const dx = p1.x - p0.x;
     const dy = p1.y - p0.y;
     const len = Math.hypot(dx, dy) || 1;
     const nx = (-dy / len) * (spec.offsetPx || 8);
     const ny = (dx / len) * (spec.offsetPx || 8);
     markup = `
-      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="18" stroke-opacity="0.25" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x + nx}" y1="${p0.y + ny}" x2="${p1.x + nx}" y2="${p1.y + ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x - nx}" y1="${p0.y - ny}" x2="${p1.x - nx}" y2="${p1.y - ny}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
     `;
   } else if (spec.style === 'pulse') {
     const segments = 10;
@@ -429,9 +516,9 @@ export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_de
     pts1.push(`${p1.x},${p1.y}`);
     pts2.push(`${p1.x},${p1.y}`);
     markup = `
-      <polyline class="win-beam win-beam-glow" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline class="win-beam win-beam-glow" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.32" stroke-linecap="round" stroke-linejoin="round"/>
       <polyline class="win-beam" pathLength="100" points="${pts1.join(' ')}" fill="none" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>
-      <polyline class="win-beam" pathLength="100" points="${pts2.join(' ')}" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline class="win-beam" pathLength="100" points="${pts2.join(' ')}" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
     `;
   } else if (spec.style === 'aurora') {
     markup = `
@@ -442,13 +529,12 @@ export function renderWinLine(svgLayer, winLine, winnerPlayer, lineId = 'line_de
           <stop offset="100%" stop-color="#fbbf24"/>
         </linearGradient>
       </defs>
-      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="24" stroke-opacity="0.35" stroke-linecap="round"/>
+      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="22" stroke-opacity="0.32" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="url(#auroraGrad)" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
-      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="3" stroke-opacity="0.85" stroke-linecap="round"/>
+      <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.85" stroke-linecap="round"/>
     `;
   } else {
     markup = `
-      <line class="win-beam win-beam-glow" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="14" stroke-opacity="0.3" stroke-linecap="round"/>
       <line class="win-beam" pathLength="100" x1="${p0.x}" y1="${p0.y}" x2="${p1.x}" y2="${p1.y}" stroke="${colorVar}" stroke-width="${spec.strokeWidth}" stroke-linecap="round"/>
     `;
   }
@@ -467,7 +553,7 @@ export function renderIdentityBadge(name, frameId = 'frame_default') {
 }
 
 function escapeHtml(str) {
-  return String(str)
+  return String(str ?? '')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
