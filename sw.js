@@ -3,7 +3,7 @@
  * 版本：v3.2.1（納入全 60 款圖鑑模組離線快取、自動清除舊快取）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.2.1';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.2.3';
 
 const CORE_ASSETS = [
   './',
