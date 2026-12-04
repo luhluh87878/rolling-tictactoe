@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.2.3（新增等待對手進場狀態提示、保留配對彈窗 AI 補位按鈕、v3.2.3 快取刷新）
+ * 版本：v3.2.5（新增解謎主執行緒精準求解備援、修正殘局點擊與提示高亮零延遲回應）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -9,6 +9,7 @@ import {
   applyMove,
   applyElimination,
   getLegalMoves,
+  getWinningMoves,
   getDoomedCell,
   hasImmediateThreat,
   isLegalMove
@@ -96,25 +97,14 @@ function computeFallbackAiMove(state) {
   if (!legal.length) return -1;
 
   const myPlayer = state.turn;
-  for (const cell of legal) {
-    const r = applyMove(state, cell);
-    if (r.valid && r.state.status === 'won' && r.state.winner === myPlayer) return cell;
-  }
+  const myWins = getWinningMoves(state, myPlayer).filter(c => legal.includes(c));
+  if (myWins.length > 0) return myWins[0];
 
   const aliveArr = Array.isArray(state.alive) ? state.alive : [];
   for (let p = 1; p < aliveArr.length; p++) {
     if (p === myPlayer || !aliveArr[p]) continue;
-    for (const cell of legal) {
-      const sim = {
-        ...state,
-        board: state.board.slice(),
-        queues: state.queues.map(q => (Array.isArray(q) ? q.slice() : null)),
-        masks: state.masks.slice(),
-        turn: p
-      };
-      const r = applyMove(sim, cell);
-      if (r.valid && r.state.status === 'won' && r.state.winner === p) return cell;
-    }
+    const oppWins = getWinningMoves(state, p).filter(c => legal.includes(c));
+    if (oppWins.length > 0) return oppWins[0];
   }
 
   const centerOrder = [
@@ -126,6 +116,93 @@ function computeFallbackAiMove(state) {
     if (legal.includes(c)) return c;
   }
   return legal[0];
+}
+
+/* ---------- 主執行緒精準殘局求解器（確保點擊與提示 100% 即時回應且必勝） ---------- */
+const PUZZLE_MATE = 100000;
+
+function puzzleMinimax(state, depth, alpha, beta) {
+  if (state.status === 'won') {
+    return state.winner === 1 ? PUZZLE_MATE - state.ply : -PUZZLE_MATE + state.ply;
+  }
+  if (state.status === 'draw' || depth <= 0) return 0;
+
+  const legal = getLegalMoves(state);
+  if (!legal.length) return 0;
+
+  const winNow = getWinningMoves(state, state.turn).filter(c => legal.includes(c));
+  const ordered = winNow.length
+    ? [...winNow, ...legal.filter(c => !winNow.includes(c))]
+    : legal;
+
+  const isMax = state.turn === 1;
+  let best = isMax ? -Infinity : Infinity;
+  for (const cell of ordered) {
+    const res = applyMove(state, cell);
+    if (!res.valid) continue;
+    const sc = puzzleMinimax(res.state, depth - 1, alpha, beta);
+    if (isMax) {
+      if (sc > best) best = sc;
+      if (best > alpha) alpha = best;
+    } else {
+      if (sc < best) best = sc;
+      if (best < beta) beta = best;
+    }
+    if (alpha >= beta) break;
+  }
+  return Number.isFinite(best) ? best : 0;
+}
+
+function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
+  const afterPlayer = applyMove(puzzleState, moveCell);
+  if (!afterPlayer.valid) return { validMove: false, blunder: true, solved: false, replyMove: -1 };
+  if (afterPlayer.state.status === 'won' && afterPlayer.state.winner === 1) {
+    return { validMove: true, blunder: false, solved: true, replyMove: -1 };
+  }
+  if (afterPlayer.state.status === 'draw') {
+    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
+  }
+
+  const legalOpp = getLegalMoves(afterPlayer.state);
+  if (!legalOpp.length) return { validMove: true, blunder: true, solved: false, replyMove: -1 };
+
+  const searchDepth = Math.max(1, maxRemainPlies - 1);
+  let worstScoreForPlayer = Infinity;
+  let bestOppMove = legalOpp[0];
+
+  for (const oppCell of legalOpp) {
+    const afterOpp = applyMove(afterPlayer.state, oppCell);
+    if (!afterOpp.valid) continue;
+    const sc = puzzleMinimax(afterOpp.state, searchDepth - 1, -Infinity, Infinity);
+    if (sc < worstScoreForPlayer) {
+      worstScoreForPlayer = sc;
+      bestOppMove = oppCell;
+    }
+  }
+
+  const isForcedWin = worstScoreForPlayer > PUZZLE_MATE - 200;
+  const pliesLeft = isForcedWin ? (PUZZLE_MATE - worstScoreForPlayer - afterPlayer.state.ply) : 999;
+  if (!isForcedWin || pliesLeft > maxRemainPlies - 1) {
+    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
+  }
+  return { validMove: true, blunder: false, solved: false, replyMove: bestOppMove };
+}
+
+function findPuzzleHintLocal(puzzleState, maxRemainPlies) {
+  const legal = getLegalMoves(puzzleState);
+  if (!legal.length) return -1;
+  let bestCell = -1;
+  let bestScore = -Infinity;
+  for (const cell of legal) {
+    const res = applyMove(puzzleState, cell);
+    if (!res.valid) continue;
+    const sc = puzzleMinimax(res.state, Math.max(0, maxRemainPlies - 1), -Infinity, Infinity);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestCell = cell;
+    }
+  }
+  return bestScore > PUZZLE_MATE - 200 ? bestCell : computeFallbackAiMove(puzzleState);
 }
 
 function buildFallbackDailyPuzzle(dateKey) {
@@ -455,7 +532,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.2.3', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.2.5', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -529,7 +606,7 @@ async function ensureDailyPuzzleLoaded() {
   if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) return cachedDailyPuzzle;
   if (generatingDailyPromise) return generatingDailyPromise;
 
-  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 7000)
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 3500)
     .then((res) => {
       cachedDailyPuzzle = res?.puzzle || buildFallbackDailyPuzzle(dateKey);
       return cachedDailyPuzzle;
@@ -750,7 +827,7 @@ function updateArenaStatusText() {
   if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
   else if (st.status === 'draw') el.textContent = '雙方和局';
   else if (session.type === 'daily_puzzle') {
-    const remainMoves = Math.ceil(session.remainPlies / 2);
+    const remainMoves = Math.max(1, Math.ceil(session.remainPlies / 2));
     el.textContent = `${session.puzzle.stepsToWin} 步必勝 · 剩 ${remainMoves} 手`;
   } else if (session.type === 'tutorial') {
     el.textContent = `教學步驟 ${session.tutStep + 1} / ${session.tutSteps.length}`;
@@ -821,7 +898,7 @@ function renderArenaControls() {
     const playing = session.state.status === 'playing';
     el.innerHTML = `
       ${summaryBtnHtml}
-      ${playing ? `<button type="button" class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出當下最佳步)</button>` : ''}
+      ${playing ? `<button type="button" class="btn-secondary btn-sm" id="btn-puzzle-hint">查看提示 (標出最佳步)</button>` : ''}
       <button type="button" class="btn-ghost btn-sm" id="btn-puzzle-reset">重置本題</button>
     `;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
@@ -834,11 +911,13 @@ function renderArenaControls() {
           const res = await sendWorkerRequest('PUZZLE_HINT', {
             puzzleState: session.state,
             maxRemainPlies: session.remainPlies
-          }, null, 2000);
+          }, null, 1200);
           hintCell = res?.hintCell ?? -1;
         } catch (_) {
-          hintCell = computeFallbackAiMove(session.state);
+          hintCell = findPuzzleHintLocal(session.state, session.remainPlies);
         }
+        if (hintCell < 0) hintCell = findPuzzleHintLocal(session.state, session.remainPlies);
+
         if (hintCell >= 0) {
           session.hintCell = hintCell;
           session.usedHint = true;
@@ -1111,17 +1190,26 @@ async function onBoardCellClick(cell) {
     inputLocked = true;
     const showOrder = session.puzzle.stars <= 2;
     try {
-      const res = await sendWorkerRequest('PUZZLE_STEP', {
-        puzzleState: session.state,
-        moveCell: cell,
-        maxRemainPlies: session.remainPlies
-      }, null, 3000);
+      let res = null;
+      try {
+        res = await sendWorkerRequest('PUZZLE_STEP', {
+          puzzleState: session.state,
+          moveCell: cell,
+          maxRemainPlies: session.remainPlies
+        }, null, 1500);
+      } catch (_) {
+        res = evaluatePuzzleStepLocal(session.state, cell, session.remainPlies);
+      }
 
-      if (!res.validMove || res.blunder) {
+      if (!res || !res.validMove || res.blunder) {
         playSfx('blunder');
         session.attempts += 1;
         showToast('這步無法在剩餘手數內必勝，再想想看（或點下方查看提示）！');
-        inputLocked = false;
+        BoardPool.sync(session.state, session.appearances, {
+          interactable: true,
+          hintCell: session.hintCell,
+          showOrder
+        });
         return;
       }
 
@@ -1131,7 +1219,7 @@ async function onBoardCellClick(cell) {
       session.remainPlies -= 1;
       await BoardPool.playDeltaTransition(pMove.delta, session.state, session.appearances);
 
-      if (res.solved) {
+      if (res.solved || session.state.status === 'won') {
         const clearMs = Math.round(performance.now() - session.startedAt);
         const effectiveAttempts = session.usedHint ? Math.max(2, session.attempts) : session.attempts;
         const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow());
@@ -1159,16 +1247,16 @@ async function onBoardCellClick(cell) {
 
       if (res.replyMove >= 0) {
         const dMove = applyMove(session.state, res.replyMove);
-        session.state = dMove.state;
-        session.remainPlies -= 1;
-        await BoardPool.playDeltaTransition(dMove.delta, session.state, session.appearances);
+        if (dMove.valid) {
+          session.state = dMove.state;
+          session.remainPlies -= 1;
+          await BoardPool.playDeltaTransition(dMove.delta, session.state, session.appearances);
+        }
       }
 
       renderSeatPlaques();
       updateArenaStatusText();
       BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder });
-    } catch (_) {
-      showToast('驗證引擎回應逾時，請再點一次');
     } finally {
       inputLocked = false;
     }
@@ -1391,7 +1479,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.2.3').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.2.5').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
