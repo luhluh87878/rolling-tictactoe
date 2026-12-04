@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.4.0（對齊共用零配置位元求解核心 puzzle_solver.js，消除三端判定分歧）
+ * 版本：v3.5.0（單機 AI 點擊銘牌切換先後手/順位、同機對戰開局抽籤、PWA 版號同步）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -97,6 +97,23 @@ function renderStarsText(stars) {
 function syncMuteIcon() {
   const muteBtn = document.getElementById('btn-top-mute');
   if (muteBtn) muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊';
+}
+
+/* ---------- 加密級隨機抽籤決定行動順序（1 ~ playerCount） ---------- */
+function drawTurnOrderLottery(playerCount) {
+  const order = Array.from({ length: playerCount }, (_, i) => i + 1);
+  for (let i = order.length - 1; i > 0; i--) {
+    let j = 0;
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      j = buf[0] % (i + 1);
+    } else {
+      j = Math.floor(Math.random() * (i + 1));
+    }
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
 }
 
 /* ---------- 主執行緒 AI 戰術備援 ---------- */
@@ -393,30 +410,32 @@ async function triggerLocalMatchSummary(extraReason = '') {
   const trophies = await collectAndAutoClaimNewTrophies();
 
   if (session.type === 'local_ai') {
-    const isWin = st.status === 'won' && st.winner === 1;
+    const myPlayer = (session.mySeat >= 0 ? session.mySeat : 0) + 1;
+    const isWin = st.status === 'won' && st.winner === myPlayer;
     const isDraw = st.status === 'draw';
     const modeLabel = CONFIG.MODES[session.modeId]?.label || '單機練習';
     showMatchSummaryModal({
       outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
       headline: isWin ? '勝利！擊敗 AI 對手' : isDraw ? '雙方和局' : '惜敗，再試一局！',
-      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
+      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: '單機練習（不增減排位分）',
       coinsEarned: 0,
       extraCoinsNote: '線上排位可賺幣',
       trophies,
       replayLabel: '再戰一場',
-      onReplay: () => startLocalAiSession(session.modeId, session.aiProfile)
+      onReplay: () => startLocalAiSession(session.modeId, session.aiProfile, session.mySeat)
     });
   } else if (session.type === 'local_passplay') {
     const isDraw = st.status === 'draw';
+    const winnerName = !isDraw ? (session.seats[st.winner - 1]?.name || `玩家 ${st.winner}`) : '';
     showMatchSummaryModal({
       outcomeType: isDraw ? 'draw' : 'win',
-      headline: isDraw ? '雙方和局' : `玩家 ${st.winner} 獲勝！`,
-      subline: `同機對戰 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
+      headline: isDraw ? '雙方和局' : `${winnerName} 獲勝！`,
+      subline: `同機抽籤對戰 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: '同機模式（不增減排位分）',
       coinsEarned: 0,
       trophies,
-      replayLabel: '再來一局',
+      replayLabel: '重新抽籤開局',
       onReplay: () => startPassPlaySession(session.modeId)
     });
   } else if (session.type === 'tutorial') {
@@ -428,7 +447,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
       coinsEarned: 0,
       trophies,
       replayLabel: '直接挑戰 AI',
-      onReplay: () => startLocalAiSession(session.modeId, 'lv2')
+      onReplay: () => startLocalAiSession(session.modeId, 'lv2', 0)
     });
   }
 }
@@ -436,7 +455,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.4.2', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.5.0', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -512,7 +531,6 @@ async function ensureDailyPuzzleLoaded() {
   if (generatingDailyPromise) return generatingDailyPromise;
 
   generatingDailyPromise = (async () => {
-    // 1. 優先讀取 GitHub Actions 凌晨產生的靜態題目檔
     try {
       const resp = await fetch(`./daily_puzzle.json?t=${Date.now()}`, { cache: 'no-store' });
       if (resp.ok) {
@@ -527,7 +545,6 @@ async function ensureDailyPuzzleLoaded() {
       }
     } catch (_) {}
 
-    // 2. 等待 Firebase 登入就緒後，讀取全體玩家共享快取
     const fb = await authReadyPromise;
     const db = fb?.db || null;
     if (db) {
@@ -543,7 +560,6 @@ async function ensureDailyPuzzleLoaded() {
       } catch (_) {}
     }
 
-    // 3. 跨日空檔補位：由第一位進入的玩家在背景算出並寫入共享
     let generated = null;
     try {
       const res = await sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 5000);
@@ -641,6 +657,26 @@ async function handleLocalTimeout(timedOutSeat) {
   }
 }
 
+function swapLocalAiSeat(targetSeat) {
+  if (!session || session.type !== 'local_ai') return;
+  const maxSeats = session.seats.length;
+  if (targetSeat < 0 || targetSeat >= maxSeats || targetSeat === session.mySeat) return;
+
+  const hadMoves = session.state.ply > 0;
+  playSfx('ui_click');
+  startLocalAiSession(session.modeId, session.aiProfile, targetSeat);
+
+  if (maxSeats === 2) {
+    showToast(
+      targetSeat === 1
+        ? `已切換：電腦先手（你為後手 ○）${hadMoves ? ' · 已重新開局' : ''}`
+        : `已切換：你先手（✕）${hadMoves ? ' · 已重新開局' : ''}`
+    );
+  } else {
+    showToast(`已切換為第 ${targetSeat + 1} 順位行動${hadMoves ? ' · 已重新開局' : ''}`);
+  }
+}
+
 function renderSeatPlaques() {
   const topEl = document.getElementById('plaques-top');
   const botEl = document.getElementById('plaques-bottom');
@@ -648,6 +684,7 @@ function renderSeatPlaques() {
 
   const is3p = session.modeId === 'ffa_3p';
   const state = session.state;
+  const isLocalAi = session.type === 'local_ai';
 
   const buildPlaqueHtml = (seatIdx) => {
     const seat = session.seats[seatIdx] || { name: `空位 ${seatIdx + 1}` };
@@ -655,6 +692,7 @@ function renderSeatPlaques() {
     const player = seatIdx + 1;
     const isTurn = state.status === 'playing' && state.turn === player;
     const isElim = !state.alive[player];
+    const canSwapAiSeat = isLocalAi && seatIdx !== session.mySeat && state.status === 'playing';
 
     const isThreat =
       is3p &&
@@ -665,11 +703,20 @@ function renderSeatPlaques() {
     const deltaObj = session.previewDeltas?.[seatIdx];
     const deltaText = deltaObj ? `勝 +${deltaObj.winDelta} / 負 ${deltaObj.lossDelta}` : (isElim ? '已出局' : '');
 
-    const cls = ['seat-plaque', isTurn ? 'active-turn' : '', isElim ? 'eliminated' : '', isThreat ? 'threat-alert' : '']
-      .filter(Boolean).join(' ');
+    const swapHintHtml = canSwapAiSeat
+      ? `<span class="plaque-swap-hint">${is3p ? '⇄ 換順位' : '⇄ 換先後'}</span>`
+      : '';
+
+    const cls = [
+      'seat-plaque',
+      isTurn ? 'active-turn' : '',
+      isElim ? 'eliminated' : '',
+      isThreat ? 'threat-alert' : '',
+      canSwapAiSeat ? 'clickable-swap' : ''
+    ].filter(Boolean).join(' ');
 
     return `
-      <div class="${cls}" data-plaque-seat="${seatIdx}">
+      <div class="${cls}" data-plaque-seat="${seatIdx}" ${canSwapAiSeat ? 'role="button" tabindex="0" title="點擊切換先後手／行動順位"' : ''}>
         <svg class="plaque-symbol p${player}" viewBox="0 0 60 60">
           ${resolvePieceSVG(app?.pieceId || 'piece_default', seatIdx)}
         </svg>
@@ -677,6 +724,7 @@ function renderSeatPlaques() {
           <span class="plaque-name">${escapeHtml(seat.name || `玩家 ${player}`)}</span>
           ${deltaText ? `<span class="plaque-delta">${deltaText}</span>` : ''}
         </div>
+        ${swapHintHtml}
         ${session.hasClock ? `<span class="plaque-clock" id="clock-seat-${seatIdx}">--:--</span>` : ''}
       </div>
     `;
@@ -690,6 +738,15 @@ function renderSeatPlaques() {
     topEl.innerHTML = buildPlaqueHtml(1 - mySeat);
     botEl.innerHTML = buildPlaqueHtml(mySeat);
   }
+
+  if (isLocalAi) {
+    topEl.querySelectorAll('.seat-plaque.clickable-swap').forEach((el) => {
+      el.addEventListener('click', () => {
+        swapLocalAiSeat(Number(el.dataset.plaqueSeat));
+      });
+    });
+  }
+
   lastClockStr.length = 0;
 }
 
@@ -785,9 +842,12 @@ function updateArenaStatusText() {
   }
 
   const st = session.state;
-  if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
-  else if (st.status === 'draw') el.textContent = '雙方和局';
-  else if (session.type === 'daily_puzzle') {
+  if (st.status === 'won') {
+    const winSeatName = session.seats?.[st.winner - 1]?.name;
+    el.textContent = winSeatName ? `${winSeatName} 獲勝！` : `玩家 ${st.winner} 獲勝！`;
+  } else if (st.status === 'draw') {
+    el.textContent = '雙方和局';
+  } else if (session.type === 'daily_puzzle') {
     const remainMoves = Math.max(1, Math.ceil(session.remainPlies / 2));
     el.textContent = `${session.puzzle.stepsToWin} 步必勝 · 剩 ${remainMoves} 手`;
   } else if (session.type === 'tutorial') {
@@ -795,7 +855,8 @@ function updateArenaStatusText() {
   } else if (session.mySeat >= 0) {
     el.textContent = st.turn === session.mySeat + 1 ? '輪到你行動' : '等待對手行動…';
   } else {
-    el.textContent = `輪到玩家 ${st.turn} 行動`;
+    const curName = session.seats?.[st.turn - 1]?.name || `玩家 ${st.turn}`;
+    el.textContent = `輪到 ${curName} 行動`;
   }
 }
 
@@ -849,10 +910,11 @@ function renderArenaControls() {
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-custom-restart')?.addEventListener('click', () => restartCustomRoom());
   } else if (session.type === 'local_ai' || session.type === 'local_passplay') {
-    el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-secondary btn-sm" id="btn-local-restart">重新開局</button>`;
+    const restartLabel = session.type === 'local_passplay' ? '重新抽籤開局' : '重新開局';
+    el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-secondary btn-sm" id="btn-local-restart">${restartLabel}</button>`;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-local-restart').onclick = () => {
-      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile);
+      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile, session.mySeat);
       else startPassPlaySession(session.modeId);
     };
   } else if (session.type === 'daily_puzzle') {
@@ -902,18 +964,32 @@ function renderArenaControls() {
   }
 }
 
-function startLocalAiSession(modeId, aiProfile = 'lv2') {
+function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0) {
   startNewWorkerSession();
+  inputLocked = false;
   const user = getCurrentUser();
   const myLoadout = user?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const modeCfg = CONFIG.MODES[modeId];
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+  const mySeat = Math.max(0, Math.min(modeCfg.players - 1, preferredMySeat));
 
-  const seats = [{ name: user?.profile?.name || '你' }];
-  const appearances = [resolveSeatAppearance(0, myLoadout, { isSelf: true, cleanView })];
-  for (let i = 1; i < modeCfg.players; i++) {
-    seats.push({ name: `AI (${aiProfile.toUpperCase()}) #${i}` });
-    appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: false, cleanView }));
+  const seats = [];
+  const appearances = [];
+  let aiIndex = 0;
+
+  for (let i = 0; i < modeCfg.players; i++) {
+    if (i === mySeat) {
+      seats.push({ name: user?.profile?.name || '你' });
+      appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: true, cleanView }));
+    } else {
+      aiIndex += 1;
+      seats.push({
+        name: modeCfg.players === 2
+          ? `AI (${aiProfile.toUpperCase()})`
+          : `AI #${aiIndex}`
+      });
+      appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: false, cleanView }));
+    }
   }
 
   session = {
@@ -921,7 +997,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2') {
     modeId,
     aiProfile,
     state: createInitialState(modeId),
-    mySeat: 0,
+    mySeat,
     seats,
     appearances,
     hasClock: true,
@@ -930,12 +1006,19 @@ function startLocalAiSession(modeId, aiProfile = 'lv2') {
     lastClockTickAt: performance.now(),
     timeoutHandling: false
   };
+
+  const isPlayerFirst = session.state.turn === mySeat + 1;
   enterArenaUI(`${modeCfg.label} · 單機 AI`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
-  BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
+  BoardPool.sync(session.state, session.appearances, { interactable: isPlayerFirst, forceRedraw: true });
   startClockLoop();
+
+  if (!isPlayerFirst) {
+    inputLocked = true;
+    setTimeout(() => triggerLocalAiTurnIfNeeded(), 350);
+  }
 }
 
 async function triggerLocalAiTurnIfNeeded() {
@@ -1003,12 +1086,19 @@ function startPassPlaySession(modeId) {
   const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const modeCfg = CONFIG.MODES[modeId];
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
-  const seats = Array.from({ length: modeCfg.players }, (_, i) => ({ name: `玩家 ${i + 1}` }));
+  const lotteryOrder = drawTurnOrderLottery(modeCfg.players);
+  const rankTags = ['1st', '2nd', '3rd'];
+
+  const seats = lotteryOrder.map((playerNum, seatIdx) => ({
+    name: `玩家 ${playerNum} (${rankTags[seatIdx] || `${seatIdx + 1}`})`,
+    drawnPlayerNum: playerNum
+  }));
   const appearances = Array.from({ length: modeCfg.players }, (_, i) => resolveSeatAppearance(i, eq, { isSelf: true, cleanView: false }));
 
   session = {
     type: 'local_passplay',
     modeId,
+    lotteryOrder,
     state: createInitialState(modeId),
     mySeat: -1,
     seats,
@@ -1019,12 +1109,18 @@ function startPassPlaySession(modeId) {
     lastClockTickAt: performance.now(),
     timeoutHandling: false
   };
-  enterArenaUI(`${modeCfg.label} · 同機對戰`);
+  enterArenaUI(`${modeCfg.label} · 抽籤同機`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
   BoardPool.sync(session.state, session.appearances, { interactable: true, forceRedraw: true });
   startClockLoop();
+
+  if (modeCfg.players === 2) {
+    showToast(`🎲 抽籤結果：玩家 ${lotteryOrder[0]} 先手（✕），玩家 ${lotteryOrder[1]} 後手（○）`);
+  } else {
+    showToast(`🎲 抽籤順位：1st 玩家 ${lotteryOrder[0]} → 2nd 玩家 ${lotteryOrder[1]} → 3rd 玩家 ${lotteryOrder[2]}`);
+  }
 }
 
 async function startDailyPuzzleSession() {
@@ -1258,6 +1354,7 @@ async function onBoardCellClick(cell) {
     BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: nextStep.cell });
   }
 }
+
 /* ---------- 白話規則速查與互動動畫圖例彈窗 ---------- */
 function openRuleCornerModal() {
   playSfx('ui_click');
@@ -1359,7 +1456,6 @@ function openRuleCornerModal() {
     });
   });
 }
-
 
 function openModal(html) {
   const root = document.getElementById('modal-root');
@@ -1466,7 +1562,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.4.2').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.5.0').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1541,7 +1637,7 @@ async function bootstrap() {
     };
   });
 
-  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value);
+  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value, 0);
   document.getElementById('btn-start-passplay').onclick = () => startPassPlaySession(lobbyModeId);
   document.getElementById('btn-start-tutorial').onclick = () => startTutorialSession(lobbyModeId);
   document.getElementById('btn-start-daily-puzzle').onclick = () => startDailyPuzzleSession();
@@ -1612,7 +1708,7 @@ async function bootstrap() {
         `);
         const aiBtn = document.getElementById('btn-accept-ai-fill');
         if (aiBtn) {
-          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3'); };
+          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3', 0); };
         }
         document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
       } else if (document.getElementById('btn-cancel-queue')) {
@@ -1623,7 +1719,7 @@ async function bootstrap() {
       const slot = document.getElementById('queue-ai-offer-slot');
       if (!slot) return;
       slot.innerHTML = `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
-      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3'); };
+      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3', 0); };
     },
     onRoomStateChange: async ({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) => {
       closeModal();
