@@ -1,9 +1,9 @@
 /**
  * 5×5 輪轉井字棋 Service Worker (sw.js)
- * 版本：v3.2.0（納入全 60 款圖鑑模組離線快取、自動清除舊快取）
+ * 版本：v3.2.1（納入全 60 款圖鑑模組離線快取、自動清除舊快取）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.2.0';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.2.1';
 
 const CORE_ASSETS = [
   './',
