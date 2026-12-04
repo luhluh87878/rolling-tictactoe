@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.4.3（整合殘局按鍵即時解鎖、完整初學者規則圖例、共用位元求解核心）
+ * 版本：v3.4.0（對齊共用零配置位元求解核心 puzzle_solver.js，消除三端判定分歧）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -436,7 +436,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.4.3', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.4.2', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -512,6 +512,7 @@ async function ensureDailyPuzzleLoaded() {
   if (generatingDailyPromise) return generatingDailyPromise;
 
   generatingDailyPromise = (async () => {
+    // 1. 優先讀取 GitHub Actions 凌晨產生的靜態題目檔
     try {
       const resp = await fetch(`./daily_puzzle.json?t=${Date.now()}`, { cache: 'no-store' });
       if (resp.ok) {
@@ -526,6 +527,7 @@ async function ensureDailyPuzzleLoaded() {
       }
     } catch (_) {}
 
+    // 2. 等待 Firebase 登入就緒後，讀取全體玩家共享快取
     const fb = await authReadyPromise;
     const db = fb?.db || null;
     if (db) {
@@ -541,6 +543,7 @@ async function ensureDailyPuzzleLoaded() {
       } catch (_) {}
     }
 
+    // 3. 跨日空檔補位：由第一位進入的玩家在背景算出並寫入共享
     let generated = null;
     try {
       const res = await sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 5000);
@@ -1255,7 +1258,6 @@ async function onBoardCellClick(cell) {
     BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: nextStep.cell });
   }
 }
-
 /* ---------- 白話規則速查與互動動畫圖例彈窗 ---------- */
 function openRuleCornerModal() {
   playSfx('ui_click');
@@ -1331,6 +1333,31 @@ function openRuleCornerModal() {
       } else if (kind === 'winbeam') {
         clearWinLine(winSvg);
         requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_default', winBox));
+        playSfx('win');
+      } else {
+        playSfx('ui_click');
+      }
+    });
+  });
+}
+
+  openModal(html);
+  const winBox = document.getElementById('demo-win-box');
+  const winSvg = document.getElementById('demo-win-svg');
+  requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
+
+  document.getElementById('btn-close-modal').onclick = closeModal;
+  document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const kind = row.dataset.demo;
+      if (kind === 'vanish') {
+        const box = document.getElementById('demo-vanish-box');
+        const svg = document.getElementById('demo-vanish-svg');
+        playSfx('vanish');
+        playVanishEffect(box, svg, 'vanish_star_burst', { keepPieceAfter: true });
+      } else if (kind === 'winbeam') {
+        clearWinLine(winSvg);
+        requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
         playSfx('win');
       } else {
         playSfx('ui_click');
@@ -1444,7 +1471,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.4.3').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.4.2').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
