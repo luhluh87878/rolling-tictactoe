@@ -1258,62 +1258,88 @@ async function onBoardCellClick(cell) {
     BoardPool.sync(session.state, session.appearances, { interactable: true, tutorialTarget: nextStep.cell });
   }
 }
-
 /* ---------- 白話規則速查與互動動畫圖例彈窗 ---------- */
 function openRuleCornerModal() {
   playSfx('ui_click');
   const html = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-      <h3>玩法說明與動畫圖例</h3>
+      <h3>玩法說明與畫面圖例</h3>
       <button type="button" class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
     </div>
     <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
-      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝（初始 30 秒，每步 +2 秒）。</li>
-      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆獲勝（初始 20 秒，每步 +1 秒）；超時者棋子清空淘汰，剩下兩人繼續打。</li>
-      <li><strong>輪轉消失規則</strong>：場上棋子滿了之後，再下新一顆時「最舊的那顆」會先消失，而且當回合不能立刻重下剛消失的那一格。</li>
+      <li><strong>基本目標</strong>：在 <strong>5×5 棋盤</strong>輪流下在空格中，先將自己的棋子<strong>橫、直或斜連成一線</strong>即獲勝（若盤面重複循環過多次則判和局）。</li>
+      <li><strong>輪轉消失規則</strong>：每人場上的棋子有數量上限；放滿後再下新一顆時，<strong>最舊的那顆棋子會先消失</strong>，且<strong>當回合不能立刻重下剛消失的那一格</strong>。</li>
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆</strong>棋子，先連成 <strong>4 顆</strong>獲勝（初始 30 秒，每步加 2 秒）。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆</strong>棋子，先連成 <strong>3 顆</strong>獲勝（初始 20 秒，每步加 1 秒）；超時者棋子清空淘汰，剩下兩人繼續對決。</li>
+      <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 AI 練習，以及限定步數通關的每日殘局。</li>
     </ul>
-    <h4 style="font-size:13px;">畫面提示圖例（點擊可重播動畫）</h4>
+    <h4 style="font-size:13px;margin-bottom:8px;">畫面提示圖例（點擊可重播動畫）</h4>
     <div class="legend-list" id="rule-legend-list">
       <div class="legend-row" data-demo="doomed">
-        <div class="legend-demo cell p1 doomed" style="color:var(--p1-color);">
+        <div class="legend-demo cell p1 doomed" style="width:48px;height:48px;min-width:48px;flex-shrink:0;color:var(--p1-color);">
           <svg viewBox="0 0 60 60" class="piece-slot">${resolvePieceSVG('piece_default', 0)}</svg>
         </div>
         <div class="legend-text">
           <strong>虛線框（即將消失）</strong>
-          <small>代表這顆是你最舊的棋子，下一手落子前它就會消失，當回合不能重下這格。</small>
+          <small>代表這顆是你場上最舊的棋子，你下一次落子時它就會消失，且當回合不能馬上重下這格。</small>
         </div>
       </div>
       <div class="legend-row" data-demo="vanish">
-        <div class="legend-demo cell p2" id="demo-vanish-box" style="color:var(--p2-color);">
-          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_black_eclipse', 1)}</svg>
+        <div class="legend-demo cell p2" id="demo-vanish-box" style="width:48px;height:48px;min-width:48px;flex-shrink:0;color:var(--p2-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
         </div>
         <div class="legend-text">
-          <strong>棋子退場特效（點擊演示星核爆裂）</strong>
-          <small>超過數量上限時，最舊的棋子會自動退場消失（商店收錄 10 款炫酷退場特效）。</small>
+          <strong>棋子退場消失（點擊示範）</strong>
+          <small>場上棋子達到上限、再下新一顆時，最舊的那顆棋子會自動退場消失。</small>
         </div>
       </div>
       <div class="legend-row" data-demo="threat">
-        <div class="legend-demo seat-plaque threat-alert" style="padding:4px;justify-content:center;">
-          <svg viewBox="0 0 60 60" style="width:26px;height:26px;color:var(--p3-color);">${resolvePieceSVG('piece_default', 2)}</svg>
+        <div class="legend-demo seat-plaque threat-alert" style="width:48px;height:48px;min-width:48px;flex-shrink:0;padding:0;justify-content:center;align-items:center;">
+          <svg viewBox="0 0 60 60" style="width:28px;height:28px;color:var(--p3-color);">${resolvePieceSVG('piece_default', 2)}</svg>
         </div>
         <div class="legend-text">
-          <strong>三人局紅色警戒圈</strong>
-          <small>只有三人混戰會出現，提醒你這位對手下一手就要連成三顆贏了，快去擋他！</small>
+          <strong>三人局紅色警戒框</strong>
+          <small>只會在三人混戰出現，提醒你這位對手下一手就要連成 3 顆獲勝了，記得優先阻擋他！</small>
         </div>
       </div>
       <div class="legend-row" data-demo="winbeam">
-        <div class="legend-demo" id="demo-win-box" style="position:relative;padding:2px;">
-          <div data-cell="0" style="position:absolute;left:18%;top:18%;width:4px;height:4px;"></div>
-          <div data-cell="1" style="position:absolute;left:82%;top:82%;width:4px;height:4px;"></div>
+        <div class="legend-demo" id="demo-win-box" style="width:48px;height:48px;min-width:48px;flex-shrink:0;position:relative;padding:0;">
+          <div data-cell="0" style="position:absolute;left:22%;top:22%;width:4px;height:4px;"></div>
+          <div data-cell="1" style="position:absolute;left:78%;top:78%;width:4px;height:4px;"></div>
           <svg id="demo-win-svg" class="winline-layer"></svg>
         </div>
         <div class="legend-text">
-          <strong>勝利連線光束（點擊演示天雷斷界）</strong>
-          <small>成功連成一線立即獲勝（商店收錄天雷斷界、終焉一閃、神域裁決等 10 款必殺光束）。</small>
+          <strong>勝利連線（點擊示範）</strong>
+          <small>當你的棋子橫、直或斜連成規定數量時，會畫出連線並立即獲勝。</small>
         </div>
       </div>
     </div>
   `;
+
+  openModal(html);
+  const winBox = document.getElementById('demo-win-box');
+  const winSvg = document.getElementById('demo-win-svg');
+  requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_default', winBox));
+
+  document.getElementById('btn-close-modal').onclick = closeModal;
+  document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const kind = row.dataset.demo;
+      if (kind === 'vanish') {
+        const box = document.getElementById('demo-vanish-box');
+        const svg = document.getElementById('demo-vanish-svg');
+        playSfx('vanish');
+        playVanishEffect(box, svg, 'vanish_default', { keepPieceAfter: true });
+      } else if (kind === 'winbeam') {
+        clearWinLine(winSvg);
+        requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_default', winBox));
+        playSfx('win');
+      } else {
+        playSfx('ui_click');
+      }
+    });
+  });
+}
 
   openModal(html);
   const winBox = document.getElementById('demo-win-box');
