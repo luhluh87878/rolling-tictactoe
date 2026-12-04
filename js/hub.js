@@ -924,7 +924,7 @@ function renderReplayDrawerContent() {
       ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
           ${keyMistakes.map(m => `
             <button type="button" class="btn-xs btn-secondary" data-jump-ply="${m.ply}" style="border-color:${tagLabelMap[m.tag]?.color};">
-              第${m.ply}手 · ${m.tag === 'missed_win' ? '漏殺' : m.tag === 'blunder' ? '失誤' : '緩手'}
+              第${m.ply}手 · ${m.tag === 'missed_win' ? '漏殺' : m.tag === 'blunder' ? '失誤' : '不積極'}
             </button>
           `).join('')}
         </div>`
