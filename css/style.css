@@ -1,6 +1,6 @@
 /* ==========================================================================
    5×5 輪轉井字棋 全域樣式表 (css/style.css)
-   版本：v3.1.0（完整對齊 hub.js 商店/排行/檔案/重播抽屜 Class、補齊宗師色碼與 6 款消失特效）
+   版本：v3.5.0（PWA 全螢幕上下安全區域對齊、三人銘牌防裁切、AI 銘牌切換先後手樣式）
    ========================================================================== */
 
 :root {
@@ -26,6 +26,8 @@
   --tier-diamond: #60a5fa;
   --tier-master: #c084fc;
   --tier-grandmaster: #f43f5e;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 * {
@@ -36,34 +38,49 @@
 }
 
 html, body {
+  width: 100%;
   height: 100%;
+  min-height: 100dvh;
   background: var(--bg-app);
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
 }
 
 .hidden { display: none !important; }
 
 /* ---------- 外殼與頂部狀態列 ---------- */
+#theme-bg-fx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: background 0.35s ease;
+}
+
 #app-shell {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  height: 100%;
   height: 100dvh;
   max-width: 520px;
   margin: 0 auto;
-  background: var(--bg-app);
+  background: transparent;
   position: relative;
+  z-index: 1;
+  overflow: hidden;
 }
 
 .top-bar {
-  min-height: calc(52px + env(safe-area-inset-top, 0px));
+  min-height: calc(52px + var(--safe-top));
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: env(safe-area-inset-top, 0px) 12px 0;
+  padding: calc(6px + var(--safe-top)) 12px 6px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -72,6 +89,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .conn-dot {
@@ -97,6 +115,9 @@ html, body {
   border: 1px solid var(--border-subtle);
   background: var(--bg-cell);
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .id-badge.frame-rosegold {
   border-color: #f59e0b;
@@ -131,6 +152,7 @@ html, body {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -146,6 +168,7 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 .icon-btn:active { transform: scale(0.95); }
 
@@ -162,6 +185,7 @@ html, body {
   gap: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.2);
   z-index: 950;
+  flex-shrink: 0;
 }
 .fatal-error-close {
   color: #fff;
@@ -174,7 +198,7 @@ html, body {
 /* ---------- 通知吐司 ---------- */
 .toast-container {
   position: fixed;
-  top: 60px;
+  top: calc(60px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 900;
@@ -204,8 +228,10 @@ html, body {
 /* ---------- 主工作區與分頁 ---------- */
 .main-stage {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
 }
@@ -214,6 +240,7 @@ html, body {
   display: none;
   flex-direction: column;
   flex: 1;
+  min-height: 0;
 }
 .stage-view.active { display: flex; }
 
@@ -348,8 +375,9 @@ input[type="range"] {
 .game-arena {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
+  min-height: 0;
   justify-content: space-between;
 }
 
@@ -358,6 +386,7 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .arena-mode-badge {
@@ -368,11 +397,27 @@ input[type="range"] {
   background: var(--bg-cell);
   color: var(--accent);
   border: 1px solid var(--border-subtle);
+  white-space: nowrap;
 }
 
-.arena-status-text { font-size: 13px; font-weight: 700; }
+.arena-status-text {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-.plaques-bar { display: flex; gap: 6px; min-height: 44px; }
+.plaques-bar {
+  display: flex;
+  gap: 6px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.plaques-bar:empty {
+  display: none;
+}
 
 .seat-plaque {
   flex: 1;
@@ -384,7 +429,7 @@ input[type="range"] {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   min-width: 0;
-  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.2s;
+  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.2s, transform 0.1s;
 }
 .seat-plaque.active-turn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .seat-plaque.eliminated { opacity: 0.4; }
@@ -398,6 +443,32 @@ input[type="range"] {
   50%      { box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
 }
 
+/* 單機 AI 模式可點擊電腦銘牌切換先後手 */
+.seat-plaque.clickable-swap {
+  cursor: pointer;
+  border-style: dashed;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+.seat-plaque.clickable-swap:hover {
+  background: var(--bg-cell-hover);
+}
+.seat-plaque.clickable-swap:active {
+  transform: scale(0.985);
+}
+
+.plaque-swap-hint {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .plaque-symbol { width: 24px; height: 24px; flex-shrink: 0; }
 .plaque-symbol.p1 { color: var(--p1-color); }
 .plaque-symbol.p2 { color: var(--p2-color); }
@@ -405,7 +476,7 @@ input[type="range"] {
 
 .plaque-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .plaque-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plaque-delta { font-size: 10px; color: var(--text-muted); }
+.plaque-delta { font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .plaque-clock {
   font-variant-numeric: tabular-nums;
@@ -419,26 +490,63 @@ input[type="range"] {
 }
 .plaque-clock.clock-warn { color: #fff; background: var(--danger); }
 
+/* 三人局橫排銘牌自適應雙行布局（防止窄螢幕裁切名稱與倒數時間） */
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3),
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque {
+  flex-wrap: wrap;
+  padding: 5px 7px;
+  gap: 3px 5px;
+}
+
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) .plaque-symbol,
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque .plaque-symbol {
+  width: 17px;
+  height: 17px;
+}
+
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) .plaque-meta,
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque .plaque-meta {
+  flex: 1 1 calc(100% - 24px);
+}
+
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) .plaque-name,
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque .plaque-name {
+  font-size: 11px;
+}
+
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) .plaque-clock,
+.plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque .plaque-clock {
+  font-size: 11px;
+  padding: 1px 6px;
+  margin-left: auto;
+}
+
 .arena-hint-bar {
   background: var(--bg-surface);
   border: 1px solid var(--accent);
   border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
-  line-height: 1.5;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  flex-shrink: 0;
 }
 
 /* ---------- 持久化 5x5 DOM 棋盤池 ---------- */
 .board-wrapper {
   position: relative;
-  width: 100%;
+  width: min(100%, 420px, calc(100dvh - 280px - var(--safe-top) - var(--safe-bottom)));
   max-width: 420px;
-  margin: 0 auto;
+  margin: auto;
   aspect-ratio: 1 / 1;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
   padding: 8px;
+  flex-shrink: 0;
+}
+
+.game-arena:has(.arena-hint-bar:not(.hidden)) .board-wrapper {
+  width: min(100%, 420px, calc(100dvh - 315px - var(--safe-top) - var(--safe-bottom)));
 }
 
 .board-grid {
@@ -459,7 +567,7 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   transition: background 0.12s, border-color 0.15s;
 }
 .cell:not(:disabled):hover { background: var(--bg-cell-hover); }
@@ -551,9 +659,10 @@ input[type="range"] {
 /* ---------- 勝利連線 SVG 圖層 ---------- */
 .winline-layer {
   position: absolute;
-  inset: 8px;
-  width: calc(100% - 16px);
-  height: calc(100% - 16px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 10;
   pointer-events: none;
 }
 .win-beam { stroke-dasharray: 100; stroke-dashoffset: 0; animation: drawBeam 0.36s ease-out; }
@@ -569,16 +678,19 @@ input[type="range"] {
   flex-wrap: wrap;
   gap: 8px;
   min-height: 34px;
+  flex-shrink: 0;
 }
 
 /* ---------- 底部五分頁導覽列 ---------- */
 .bottom-nav {
-  height: 58px;
+  height: calc(58px + var(--safe-bottom));
+  min-height: calc(58px + var(--safe-bottom));
   flex-shrink: 0;
   display: flex;
+  align-items: stretch;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
 }
 .bottom-nav.dimmed { opacity: 0.55; }
 
@@ -614,6 +726,7 @@ input[type="range"] {
   display: none;
   flex-direction: column;
   flex: 1;
+  min-height: 0;
 }
 #view-hub.active { display: flex; }
 
@@ -747,6 +860,8 @@ input[type="range"] {
 }
 
 .preview-mini-cell {
+  position: relative;
+  overflow: visible;
   background: var(--bg-cell);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -805,6 +920,16 @@ input[type="range"] {
   border-radius: 10px;
 }
 
+.preview-line-stage {
+  position: relative;
+  width: 100%;
+  height: 86px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: visible;
+}
+
 .theme-swatches {
   display: flex;
   align-items: center;
@@ -841,6 +966,13 @@ input[type="range"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+.shop-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
 .shop-item-title {
   font-size: 14px;
   font-weight: 700;
@@ -852,6 +984,17 @@ input[type="range"] {
   line-height: 1.45;
   flex: 1;
 }
+
+.rarity-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.rarity-tag.common { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+.rarity-tag.rare   { background: rgba(56, 189, 248, 0.2);  color: #38bdf8; }
+.rarity-tag.epic   { background: rgba(192, 132, 252, 0.22); color: #d8b4fe; }
 
 .shop-tag {
   display: inline-block;
@@ -1042,11 +1185,11 @@ input[type="range"] {
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   border-radius: 18px 18px 0 0;
-  padding: 16px;
+  padding: 16px 16px calc(16px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 88dvh;
+  max-height: 90dvh;
   overflow-y: auto;
 }
 .replay-mini-grid {
@@ -1063,6 +1206,7 @@ input[type="range"] {
   border: 1px solid var(--border-subtle);
 }
 .replay-cell {
+  position: relative;
   background: var(--bg-cell);
   border-radius: 6px;
   display: flex;
@@ -1116,7 +1260,7 @@ input[type="range"] {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
 }
 .modal-backdrop {
   position: absolute;
@@ -1136,84 +1280,9 @@ input[type="range"] {
   padding: 16px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
 }
+
 /* ==========================================================================
-   v3.2.0 全 60 款特效整合：主題光影層、真實像素對齊、特效溢出與稀有度標籤
-   ========================================================================== */
-#theme-bg-fx {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  transition: background 0.35s ease;
-}
-
-#app-shell {
-  background: transparent;
-  z-index: 1;
-}
-
-.cell,
-.preview-mini-cell {
-  position: relative;
-  overflow: visible;
-}
-
-.winline-layer {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 10;
-}
-
-.shop-item-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-}
-
-.rarity-tag {
-  font-size: 10px;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-.rarity-tag.common { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
-.rarity-tag.rare   { background: rgba(56, 189, 248, 0.2);  color: #38bdf8; }
-.rarity-tag.epic   { background: rgba(192, 132, 252, 0.22); color: #d8b4fe; }
-
-.preview-line-stage {
-  position: relative;
-  width: 100%;
-  height: 86px;
-  background: var(--bg-app);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  overflow: visible;
-}
-/* ==========================================================================
-   v3.2.5 解謎與教學模式手機螢幕高度自適應（防止頂部標題與離開鈕被裁切）
-   ========================================================================== */
-.game-arena {
-  min-height: 0;
-  gap: 6px;
-}
-
-.arena-hint-bar {
-  padding: 6px 10px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  flex-shrink: 0;
-}
-
-.game-arena:has(.arena-hint-bar:not(.hidden)) .board-wrapper {
-  width: min(100%, 420px, calc(100dvh - 305px));
-  max-width: min(420px, calc(100dvh - 305px));
-}
-/* ==========================================================================
-   v3.4.2 覆盤糾正抽屜：零抖動固定高度、三色玩家分頁、中央分析遮罩、新落子與正解視覺標記
+   覆盤糾正抽屜：零抖動固定高度、三色玩家分頁、中央分析遮罩、新落子與正解視覺標記
    ========================================================================== */
 .replay-sheet-stable {
   gap: 8px;
@@ -1362,11 +1431,6 @@ input[type="range"] {
 .legend-dot.dot-err { background: var(--danger); }
 .legend-dot.dot-best { background: #4ade80; }
 
-/* 棋盤格視覺化標記：新落子 / 失誤 / 正解殘影 */
-.replay-cell {
-  position: relative;
-}
-
 .replay-cell-new {
   box-shadow: inset 0 0 0 2px currentColor;
 }
@@ -1416,7 +1480,6 @@ input[type="range"] {
 .replay-cell-badge.badge-inacc { background: var(--p3-color); color: #0b1220; }
 .replay-cell-badge.badge-best { background: #4ade80; color: #052e16; }
 
-/* 底部評比區：固定高度防止抽屜抖動 */
 .replay-analysis-panel {
   min-height: 122px;
 }
@@ -1506,6 +1569,3 @@ input[type="range"] {
   color: #4ade80;
   font-weight: 600;
 }
-
-
-
