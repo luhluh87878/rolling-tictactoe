@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.1.0（固定長度座位、統一排位/好友房結算、applyElimination 超時清盤、動態 AI 逾時門檻）
+ * 版本：v3.2.0（接通全 60 款消失疊加層、真實 DOM 像素鎖定勝利連線、v3.2.0 快取刷新）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -44,7 +44,7 @@ import {
 import {
   resolveSeatAppearance,
   resolvePieceSVG,
-  getVanishSpec,
+  playVanishEffect,
   applyBoardTheme,
   renderWinLine,
   clearWinLine,
@@ -79,26 +79,6 @@ let session = null;
 let inputLocked = false;
 let clockRafId = null;
 const lastClockStr = [];
-
-function waitAnimation(el, fallbackMs = 480) {
-  if (!el) return Promise.resolve();
-  return new Promise((resolve) => {
-    let done = false;
-    const cleanup = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      el.removeEventListener('animationend', onEnd);
-      el.removeEventListener('animationcancel', onCancel);
-      resolve();
-    };
-    const onEnd = (e) => { if (e.target === el) cleanup(); };
-    const onCancel = (e) => { if (e.target === el) cleanup(); };
-    el.addEventListener('animationend', onEnd);
-    el.addEventListener('animationcancel', onCancel);
-    const timer = setTimeout(cleanup, fallbackMs);
-  });
-}
 
 function renderStarsText(stars) {
   const s = Math.max(1, Math.min(5, Number(stars) || 1));
@@ -206,6 +186,7 @@ const BoardPool = {
     for (const c of this.cells) {
       c.btn.className = 'cell';
       c.btn.disabled = false;
+      c.btn.querySelectorAll('.vfx60-layer').forEach(n => n.remove());
       c.svg.innerHTML = '';
       c.badge.textContent = '';
       c.owner = 0;
@@ -279,14 +260,10 @@ const BoardPool = {
       if (delta.expiredCell >= 0) {
         const expCache = this.cells[delta.expiredCell];
         const app = appearances[delta.player - 1];
-        const vSpec = getVanishSpec(app?.vanishId);
         expCache.badge.textContent = '';
-        expCache.svg.classList.add(vSpec.cssClass);
         playSfx('vanish');
         tasks.push(
-          waitAnimation(expCache.svg, vSpec.durationMs + 100).then(() => {
-            expCache.svg.classList.remove(vSpec.cssClass);
-            expCache.svg.innerHTML = '';
+          playVanishEffect(expCache.btn, expCache.svg, app?.vanishId).then(() => {
             expCache.owner = 0;
             expCache.pieceId = '';
           })
@@ -305,15 +282,12 @@ const BoardPool = {
       playSfx('place', { seatIdx: delta.player - 1 });
     } else if (delta.type === 'elimination' && delta.clearedCells?.length) {
       const app = appearances[delta.player - 1];
-      const vSpec = getVanishSpec(app?.vanishId);
       playSfx('vanish');
       for (const idx of delta.clearedCells) {
         const c = this.cells[idx];
-        c.svg.classList.add(vSpec.cssClass);
+        c.badge.textContent = '';
         tasks.push(
-          waitAnimation(c.svg, vSpec.durationMs + 100).then(() => {
-            c.svg.classList.remove(vSpec.cssClass);
-            c.svg.innerHTML = '';
+          playVanishEffect(c.btn, c.svg, app?.vanishId).then(() => {
             c.owner = 0;
             c.pieceId = '';
           })
@@ -325,7 +299,8 @@ const BoardPool = {
 
     if (nextState.status === 'won' && nextState.winLine) {
       const winApp = appearances[nextState.winner - 1];
-      renderWinLine(this.winlineSvg, nextState.winLine, nextState.winner, winApp?.lineId);
+      const wrapperEl = document.getElementById('board-wrapper') || this.winlineSvg?.parentElement;
+      renderWinLine(this.winlineSvg, nextState.winLine, nextState.winner, winApp?.lineId, wrapperEl);
       playSfx('win');
     }
     inputLocked = false;
@@ -477,10 +452,10 @@ async function triggerLocalMatchSummary(extraReason = '') {
   }
 }
 
-/* ---------- Worker 封裝（v3.1.0 強制刷新 ＋ 錯誤監聽 ＋ 動態逾時降級） ---------- */
+/* ---------- Worker 封裝（v3.2.0 強制刷新 ＋ 錯誤監聽 ＋ 動態逾時降級） ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.1.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.2.0', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -1242,12 +1217,12 @@ function openRuleCornerModal() {
         </div>
       </div>
       <div class="legend-row" data-demo="vanish">
-        <div class="legend-demo cell p2" style="color:var(--p2-color);">
-          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_default', 1)}</svg>
+        <div class="legend-demo cell p2" id="demo-vanish-box" style="color:var(--p2-color);">
+          <svg viewBox="0 0 60 60" class="piece-slot" id="demo-vanish-svg">${resolvePieceSVG('piece_black_eclipse', 1)}</svg>
         </div>
         <div class="legend-text">
-          <strong>棋子退場特效（點擊演示超新星爆裂）</strong>
-          <small>超過數量上限時，最舊的棋子會自動退場消失（可在商店更換酷炫特效）。</small>
+          <strong>棋子退場特效（點擊演示星核爆裂）</strong>
+          <small>超過數量上限時，最舊的棋子會自動退場消失（商店收錄 10 款炫酷退場特效）。</small>
         </div>
       </div>
       <div class="legend-row" data-demo="threat">
@@ -1260,37 +1235,36 @@ function openRuleCornerModal() {
         </div>
       </div>
       <div class="legend-row" data-demo="winbeam">
-        <div class="legend-demo" style="padding:2px;">
-          <svg viewBox="0 0 500 500" id="demo-win-svg" style="width:100%;height:100%;"></svg>
+        <div class="legend-demo" id="demo-win-box" style="position:relative;padding:2px;">
+          <div data-cell="0" style="position:absolute;left:18%;top:18%;width:4px;height:4px;"></div>
+          <div data-cell="1" style="position:absolute;left:82%;top:82%;width:4px;height:4px;"></div>
+          <svg id="demo-win-svg" class="winline-layer"></svg>
         </div>
         <div class="legend-text">
-          <strong>勝利連線光束</strong>
-          <small>成功連成一線立即獲勝（可在商店購買幾何緞帶、雙軌電漿、彩虹極光、高壓雷電）。</small>
+          <strong>勝利連線光束（點擊演示天雷斷界）</strong>
+          <small>成功連成一線立即獲勝（商店收錄天雷斷界、終焉一閃、神域裁決等 10 款必殺光束）。</small>
         </div>
       </div>
     </div>
   `;
 
   openModal(html);
+  const winBox = document.getElementById('demo-win-box');
   const winSvg = document.getElementById('demo-win-svg');
-  renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_ribbon');
+  requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
 
   document.getElementById('btn-close-modal').onclick = closeModal;
   document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
     row.addEventListener('click', () => {
       const kind = row.dataset.demo;
       if (kind === 'vanish') {
-        getVanishSpec('vanish_shockwave');
-        const el = document.getElementById('demo-vanish-svg');
-        el.classList.remove('vfx-shockwave');
-        void el.offsetWidth;
-        el.classList.add('vfx-shockwave');
+        const box = document.getElementById('demo-vanish-box');
+        const svg = document.getElementById('demo-vanish-svg');
         playSfx('vanish');
-        setTimeout(() => el.classList.remove('vfx-shockwave'), 460);
+        playVanishEffect(box, svg, 'vanish_star_burst', { keepPieceAfter: true });
       } else if (kind === 'winbeam') {
         clearWinLine(winSvg);
-        void winSvg.getBoundingClientRect();
-        renderWinLine(winSvg, [0, 6, 12, 18], 1, 'line_ribbon');
+        requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
         playSfx('win');
       } else {
         playSfx('ui_click');
@@ -1400,7 +1374,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.1.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.2.0').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1581,7 +1555,6 @@ async function bootstrap() {
       updateArenaStatusText();
       startClockLoop();
 
-      // 觀戰者不觸發 onMatchSettled，於此顯示純觀戰結束彈窗
       if (mySeat < 0 && engineState.status !== 'playing' && !session.summaryShown) {
         session.summaryShown = true;
         setTimeout(() => {
