@@ -1,11 +1,6 @@
 /**
  * 部件五：即時對戰網路與雙軌配對層 (js/network.js)
- * 版本：v1.0.2
- * - .info/serverTimeOffset 零誤差時間校正 + 切頁/重連全自動狀態同步（無手動同步鈕）
- * - 排位臨時匹配：階梯冷卻檢查、動態分差擴大、5 秒租約撮合、全員 ready 握手開局、逾時可選 AI 補位
- * - 自訂房隔離：6 碼房號、預設觀戰、自由選座、原地再戰
- * - 全場公開棋鐘零流量插值 (getLiveClocks) + expectedHistoryLen 版本化超時仲裁
- * - 遠端棋譜雙向 replayHistory 攔截 + 終局無縫交棒部件四獨立冪等結算
+ * 版本：v3.2.2（修復排位配對「先通知後建房」競態導致找不到房間的致命 Bug、修復 Transaction 首次 null 中止）
  */
 
 import { CONFIG } from './config.js';
@@ -31,7 +26,6 @@ let ServerValue = null;
 let serverOffsetMs = 0;
 let isConnected = false;
 
-// 事件回呼（由部件八註冊）
 let callbacks = {
   onConnectionChange: () => {},
   onQueueUpdate: () => {},
@@ -41,7 +35,6 @@ let callbacks = {
   onRoomError: () => {}
 };
 
-// 排隊狀態
 let queueState = {
   active: false,
   modeId: null,
@@ -49,13 +42,12 @@ let queueState = {
   ref: null,
   scanTimer: null,
   aiOfferTimer: null,
-  aiOffered: false
+  aiOffered: false,
+  claiming: false
 };
 
-// 近期對手冷卻紀錄（記憶體維護）
 const recentOpponents = [];
 
-// 當前房間狀態
 let activeRoom = {
   type: null,       // 'ranked' | 'custom'
   id: null,         // roomId 或 6 碼 roomCode
@@ -83,9 +75,6 @@ export function getActiveRoom() {
   return activeRoom;
 }
 
-/**
- * 初始化網路層並掛載全域時間校正與自動同步監聽
- */
 export function initNetwork(firebaseServices, eventCallbacks = {}) {
   callbacks = { ...callbacks, ...eventCallbacks };
 
@@ -98,12 +87,10 @@ export function initNetwork(firebaseServices, eventCallbacks = {}) {
   fbDb = firebaseServices.db;
   ServerValue = firebaseServices.ServerValue || { TIMESTAMP: Date.now() };
 
-  // 1. 伺服器時間偏差校正
   fbDb.ref('.info/serverTimeOffset').on('value', (snap) => {
     serverOffsetMs = Number(snap.val() || 0);
   });
 
-  // 2. 連線狀態監控與恢復自動同步
   fbDb.ref('.info/connected').on('value', (snap) => {
     const connected = snap.val() === true;
     const wasDisconnected = !isConnected && connected;
@@ -115,7 +102,6 @@ export function initNetwork(firebaseServices, eventCallbacks = {}) {
     }
   });
 
-  // 3. 手機/分頁切回前景時自動拉取最新房間快照並校正棋鐘
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && activeRoom.ref && isConnected) {
@@ -138,7 +124,7 @@ async function forceResyncActiveRoom() {
 }
 
 /* ==========================================================================
- * 二、 排位臨時匹配（租約撮合 + 全員 Ready 握手開局）
+ * 二、 排位臨時匹配（先建房再鎖定通知，徹底消除找不到房間競態）
  * ========================================================================== */
 
 function generateRoomId(modeId) {
@@ -159,9 +145,6 @@ function recordRecentOpponent(uids) {
   }
 }
 
-/**
- * 加入排位臨時匹配佇列
- */
 export async function joinQueue(modeId) {
   const uid = getCurrentUid();
   const user = getCurrentUser();
@@ -171,7 +154,6 @@ export async function joinQueue(modeId) {
     return { ok: false, reason: 'offline_or_unready' };
   }
 
-  // 1. 階梯式排隊冷卻前置檢查
   const cooldownUntil = user.penalty?.cooldownUntil || 0;
   const now = getServerNow();
   if (cooldownUntil > now) {
@@ -194,10 +176,10 @@ export async function joinQueue(modeId) {
     ref: qRef,
     scanTimer: null,
     aiOfferTimer: null,
-    aiOffered: false
+    aiOffered: false,
+    claiming: false
   };
 
-  // 寫入排隊節點並綁定斷線自動移除
   await qRef.onDisconnect().remove();
   await qRef.set({
     score: myScore,
@@ -221,12 +203,12 @@ export async function joinQueue(modeId) {
     }
   });
 
-  // 定期掃描候選人並擴大配對分差
+  // 立即執行第一次掃描，之後按間隔持續掃描
+  setTimeout(() => scanAndClaimMatch(modeId, myScore), 350);
   queueState.scanTimer = setInterval(() => {
     scanAndClaimMatch(modeId, myScore);
   }, CONFIG.MATCHMAKING.scanIntervalMs);
 
-  // 等待逾時提供 AI 補位選項
   queueState.aiOfferTimer = setTimeout(() => {
     if (queueState.active && !queueState.aiOffered) {
       queueState.aiOffered = true;
@@ -234,13 +216,16 @@ export async function joinQueue(modeId) {
     }
   }, CONFIG.MATCHMAKING.aiOfferAfterMs);
 
-  callbacks.onQueueUpdate({ active: true, modeId, elapsedMs: 0, range: CONFIG.MATCHMAKING.initialRange });
+  callbacks.onQueueUpdate({
+    active: true,
+    modeId,
+    elapsedMs: 0,
+    range: CONFIG.MATCHMAKING.initialRange,
+    aiFillReady: false
+  });
   return { ok: true };
 }
 
-/**
- * 退出排位配對佇列
- */
 export async function leaveQueue() {
   if (queueState.scanTimer) clearInterval(queueState.scanTimer);
   if (queueState.aiOfferTimer) clearTimeout(queueState.aiOfferTimer);
@@ -253,7 +238,8 @@ export async function leaveQueue() {
     ref: null,
     scanTimer: null,
     aiOfferTimer: null,
-    aiOffered: false
+    aiOffered: false,
+    claiming: false
   };
 
   if (ref) {
@@ -267,11 +253,8 @@ export async function leaveQueue() {
   callbacks.onQueueUpdate({ active: false });
 }
 
-/**
- * 動態分差掃描 + 5 秒租約原子撮合
- */
 async function scanAndClaimMatch(modeId, myScore) {
-  if (!queueState.active || !fbDb) return;
+  if (!queueState.active || queueState.claiming || !fbDb) return;
 
   const uid = getCurrentUid();
   const modeCfg = CONFIG.MODES[modeId];
@@ -282,7 +265,13 @@ async function scanAndClaimMatch(modeId, myScore) {
   const steps = Math.floor(elapsedMs / mmCfg.expandIntervalMs);
   const currentRange = Math.min(mmCfg.maxRange, mmCfg.initialRange + steps * mmCfg.expandStep);
 
-  callbacks.onQueueUpdate({ active: true, modeId, elapsedMs, range: currentRange });
+  callbacks.onQueueUpdate({
+    active: true,
+    modeId,
+    elapsedMs,
+    range: currentRange,
+    aiFillReady: queueState.aiOffered
+  });
 
   const poolSnap = await fbDb.ref(`matchmaking/${modeId}`).once('value');
   if (!poolSnap.exists() || !queueState.active) return;
@@ -292,7 +281,6 @@ async function scanAndClaimMatch(modeId, myScore) {
 
   for (const [candUid, data] of Object.entries(pool)) {
     if (!data) continue;
-    // 允許篩選 waiting 狀態，或鎖定租約已過期的殘留節點
     const isAvailable =
       data.status === 'waiting' ||
       (data.status === 'matched' && data.lockExpiresAt > 0 && data.lockExpiresAt < now);
@@ -300,8 +288,8 @@ async function scanAndClaimMatch(modeId, myScore) {
     if (!isAvailable) continue;
     if (Math.abs((data.score ?? 1000) - myScore) > currentRange) continue;
 
-    // 過濾近期重複對手（超過 10 秒後放寬冷卻避免冷門時段死等）
-    if (candUid !== uid && elapsedMs < 10_000 && recentOpponents.includes(candUid)) {
+    // 過濾近期重複對手（超過 6 秒後自動放寬，方便朋友或同區玩家對練）
+    if (candUid !== uid && elapsedMs < 6_000 && recentOpponents.includes(candUid)) {
       continue;
     }
 
@@ -310,7 +298,6 @@ async function scanAndClaimMatch(modeId, myScore) {
 
   if (candidates.length < modeCfg.players) return;
 
-  // 依分數接近程度挑出所需人數（包含自己）
   const me = candidates.find(c => c.uid === uid);
   if (!me) return;
 
@@ -320,93 +307,107 @@ async function scanAndClaimMatch(modeId, myScore) {
     .slice(0, modeCfg.players - 1);
 
   const group = [me, ...others];
-  // 由字典序最小 UID 擔任撮合發起方，降低並發競爭
   group.sort((a, b) => (a.uid < b.uid ? -1 : 1));
   if (group[0].uid !== uid) return;
 
+  queueState.claiming = true;
   const roomId = generateRoomId(modeId);
-  const leaseUntil = getServerNow() + mmCfg.lockLeaseMs;
-  const lockedUids = [];
 
-  // 依序透過 Transaction 鎖定所有參與者（附帶 5 秒租約）
-  for (const member of group) {
-    const mRef = fbDb.ref(`matchmaking/${modeId}/${member.uid}`);
-    const tx = await mRef.transaction((cur) => {
-      if (!cur) return undefined;
-      const canLock =
-        cur.status === 'waiting' ||
-        (cur.status === 'matched' && cur.lockExpiresAt > 0 && cur.lockExpiresAt < getServerNow());
-      if (!canLock) return undefined;
-
-      return {
-        ...cur,
-        status: 'matched',
-        roomId,
-        lockExpiresAt: leaseUntil
+  try {
+    // 關鍵修正 1：先在 Firebase 建立完整排位房間，確保對手收到通知時房間已 100% 存在
+    const shuffled = [...group].sort(() => Math.random() - 0.5);
+    const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+    const seats = {};
+    shuffled.forEach((p, idx) => {
+      seats[idx] = {
+        uid: p.uid,
+        name: p.name || '旅人',
+        score: p.score ?? CONFIG.RATING.initialScore,
+        timeLeftMs: clockCfg.initialMs,
+        eliminated: false,
+        ready: false,
+        loadoutSnapshot: p.loadoutSnapshot || CONFIG.COSMETIC_SLOTS.defaults
       };
     });
 
-    if (!tx.committed) {
-      // 中途失敗：釋放已鎖定節點（若仍屬本 roomId）
-      for (const lUid of lockedUids) {
-        fbDb.ref(`matchmaking/${modeId}/${lUid}`).transaction((cur) => {
-          if (cur && cur.roomId === roomId) {
-            return { ...cur, status: 'waiting', roomId: null, lockExpiresAt: 0 };
-          }
-          return undefined;
-        });
+    await fbDb.ref(`rooms_ranked/${roomId}`).set({
+      meta: {
+        mode: modeId,
+        createdAt: ServerValue.TIMESTAMP,
+        status: 'waiting_ready',
+        winner: 0,
+        endReason: null,
+        finishedAt: 0
+      },
+      seats,
+      state: {
+        h: '',
+        turn: 1,
+        turnStartAt: 0,
+        drawOfferBy: -1
       }
-      return;
+    });
+
+    // 關鍵修正 2：再鎖定並通知所有參與者（正確處理 Transaction 首次 cur === null 重試）
+    const leaseUntil = getServerNow() + mmCfg.lockLeaseMs;
+    const lockedUids = [];
+
+    for (const member of group) {
+      const mRef = fbDb.ref(`matchmaking/${modeId}/${member.uid}`);
+      let abortedByBusy = false;
+
+      const tx = await mRef.transaction((cur) => {
+        if (cur === null) return null; // 讓 Firebase SDK 向伺服器同步最新節點後重試
+        const canLock =
+          cur.status === 'waiting' ||
+          (cur.status === 'matched' && cur.lockExpiresAt > 0 && cur.lockExpiresAt < getServerNow());
+        if (!canLock) {
+          abortedByBusy = true;
+          return undefined;
+        }
+        return {
+          ...cur,
+          status: 'matched',
+          roomId,
+          lockExpiresAt: leaseUntil
+        };
+      });
+
+      if (!tx.committed || abortedByBusy) {
+        for (const lUid of lockedUids) {
+          fbDb.ref(`matchmaking/${modeId}/${lUid}`).transaction((cur) => {
+            if (cur === null) return null;
+            if (cur.roomId === roomId) {
+              return { ...cur, status: 'waiting', roomId: null, lockExpiresAt: 0 };
+            }
+            return undefined;
+          });
+        }
+        await fbDb.ref(`rooms_ranked/${roomId}`).remove().catch(() => {});
+        return;
+      }
+      lockedUids.push(member.uid);
     }
-    lockedUids.push(member.uid);
+  } finally {
+    queueState.claiming = false;
   }
-
-  // 全員鎖定成功 -> 隨機洗牌決定先後手並建立排位房
-  const shuffled = [...group].sort(() => Math.random() - 0.5);
-  const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
-  const seats = {};
-  shuffled.forEach((p, idx) => {
-    seats[idx] = {
-      uid: p.uid,
-      name: p.name || '旅人',
-      score: p.score ?? CONFIG.RATING.initialScore,
-      timeLeftMs: clockCfg.initialMs,
-      eliminated: false,
-      ready: false,
-      loadoutSnapshot: p.loadoutSnapshot || CONFIG.COSMETIC_SLOTS.defaults
-    };
-  });
-
-  await fbDb.ref(`rooms_ranked/${roomId}`).set({
-    meta: {
-      mode: modeId,
-      createdAt: ServerValue.TIMESTAMP,
-      status: 'waiting_ready',
-      winner: 0,
-      endReason: null,
-      finishedAt: 0
-    },
-    seats,
-    state: {
-      h: '', // Patch v1.0.2：強制初始化為空字串
-      turn: 1,
-      turnStartAt: 0,
-      drawOfferBy: -1
-    }
-  });
 }
 
-/**
- * 進入排位房並執行 Ready 握手
- */
 export async function enterRankedRoom(roomId, modeId) {
   detachRoomListeners();
   if (!fbDb) return;
 
   const uid = getCurrentUid();
   const roomRef = fbDb.ref(`rooms_ranked/${roomId}`);
-  const snap = await roomRef.once('value');
+
+  // 最多重試 2 次讀取，防止極端網路延遲
+  let snap = await roomRef.once('value');
   if (!snap.exists()) {
+    await new Promise(r => setTimeout(r, 250));
+    snap = await roomRef.once('value');
+  }
+  if (!snap.exists()) {
+    clearRankedSession();
     callbacks.onRoomError('找不到該排位房間');
     return;
   }
@@ -430,7 +431,6 @@ export async function enterRankedRoom(roomId, modeId) {
   saveRankedSession(roomId, activeRoom.modeId);
   attachRoomListeners();
 
-  // 若處於 waiting_ready 階段且自己在座位上，送出 ready 握手
   if (mySeat >= 0 && data.meta?.status === 'waiting_ready') {
     await markSeatReady(roomRef, mySeat);
   }
@@ -438,7 +438,8 @@ export async function enterRankedRoom(roomId, modeId) {
 
 async function markSeatReady(roomRef, mySeat) {
   await roomRef.transaction((room) => {
-    if (!room || !room.meta || room.meta.status !== 'waiting_ready') return room;
+    if (room === null) return null;
+    if (!room.meta || room.meta.status !== 'waiting_ready') return room;
     if (!room.seats || !room.seats[mySeat]) return room;
 
     room.seats[mySeat].ready = true;
@@ -459,7 +460,6 @@ async function markSeatReady(roomRef, mySeat) {
     return room;
   });
 
-  // 若逾時仍有人未握手，自動流局取消不扣正常玩家分
   activeRoom.readyTimer = setTimeout(async () => {
     if (activeRoom.snapshot?.meta?.status === 'waiting_ready') {
       await roomRef.child('meta/status').transaction((st) => (st === 'waiting_ready' ? 'aborted' : st));
@@ -533,7 +533,7 @@ export async function joinCustomRoom(rawCode) {
     modeId: data.meta?.mode || 'classic_1v1',
     ref: roomRef,
     snapshot: data,
-    mySeat: -1, // 預設以觀戰者進入
+    mySeat: -1,
     settledLocal: false,
     readyTimer: null
   };
@@ -549,7 +549,6 @@ export async function claimCustomSeat(seatIdx) {
   const modeCfg = CONFIG.MODES[activeRoom.modeId];
   if (seatIdx < 0 || seatIdx >= modeCfg.players) return { ok: false };
 
-  // 若原本已佔其他座位先釋放
   if (activeRoom.mySeat >= 0 && activeRoom.mySeat !== seatIdx) {
     await leaveCustomSeat();
   }
@@ -573,9 +572,9 @@ export async function claimCustomSeat(seatIdx) {
   await seatRef.onDisconnect().remove();
   activeRoom.mySeat = seatIdx;
 
-  // 若所有座位皆已坐滿且尚未開局，自動開始對局
   await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta.status !== 'waiting') return room;
+    if (room === null) return null;
+    if (room.meta.status !== 'waiting') return room;
     let full = true;
     for (let i = 0; i < modeCfg.players; i++) {
       if (!room.seats || !room.seats[i] || !room.seats[i].uid) {
@@ -609,7 +608,7 @@ export async function restartCustomRoom() {
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
 
   await activeRoom.ref.transaction((room) => {
-    if (!room) return room;
+    if (room === null) return null;
     room.meta.ep = (room.meta.ep || 1) + 1;
     room.meta.status = 'playing';
     room.meta.winner = 0;
@@ -636,9 +635,6 @@ export async function restartCustomRoom() {
  * 四、 全場公開棋鐘零流量插值計算
  * ========================================================================== */
 
-/**
- * 供部件八 requestAnimationFrame 每幀呼叫，回傳所有座位的即時剩餘毫秒數
- */
 export function getLiveClocks(roomSnapshot = activeRoom.snapshot) {
   if (!roomSnapshot || !roomSnapshot.seats) return [];
   const modeCfg = CONFIG.MODES[roomSnapshot.meta?.mode || 'classic_1v1'];
@@ -670,9 +666,6 @@ export function getLiveClocks(roomSnapshot = activeRoom.snapshot) {
  * 五、 對局動作原子交易（落子、版本化超時仲裁、認輸、提和）
  * ========================================================================== */
 
-/**
- * 送出合法落子並於同一交易內結算費雪加秒棋鐘
- */
 export async function submitMove(cell) {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false, reason: 'not_seated' };
   const mySeat = activeRoom.mySeat;
@@ -681,7 +674,8 @@ export async function submitMove(cell) {
   let failReason = null;
 
   const tx = await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta?.status !== 'playing') {
+    if (room === null) return null;
+    if (room.meta?.status !== 'playing') {
       failReason = 'not_playing';
       return undefined;
     }
@@ -701,7 +695,6 @@ export async function submitMove(cell) {
       return undefined;
     }
 
-    // 結算費雪加秒棋鐘（無單步強制上限）
     const seat = room.seats[mySeat];
     const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
     const remainBeforeInc = seat.timeLeftMs - elapsedMs;
@@ -712,7 +705,6 @@ export async function submitMove(cell) {
 
     seat.timeLeftMs = Math.min(clockCfg.capMs, remainBeforeInc + clockCfg.incrementMs);
 
-    // 追加恰好 1 個落子字元並驗證新狀態
     const nextH = h + encodeMove(cell);
     const nextRep = replayHistory(modeId, nextH);
     if (!nextRep.valid) {
@@ -738,22 +730,19 @@ export async function submitMove(cell) {
   return tx.committed ? { ok: true } : { ok: false, reason: failReason || 'tx_aborted' };
 }
 
-/**
- * 協作超時仲裁（Patch v1.0.2：使用 expectedHistoryLen 嚴格防止與合法落子競態）
- */
 export async function claimTimeout(targetSeat, expectedHistoryLen) {
   if (!activeRoom.ref) return { ok: false };
   const targetPlayer = targetSeat + 1;
 
   const tx = await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta?.status !== 'playing') return undefined;
+    if (room === null) return null;
+    if (room.meta?.status !== 'playing') return undefined;
 
     const modeId = room.meta.mode;
     const modeCfg = CONFIG.MODES[modeId];
     const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
     const h = room.state?.h || '';
 
-    // 嚴格比對歷史長度版本與當前回合方，防止遲到請求誤殺新回合
     if (h.length !== expectedHistoryLen) return undefined;
     if (room.state.turn !== targetPlayer) return undefined;
 
@@ -762,7 +751,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
 
     const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
 
-    // 1. 首輪流局檢查（ply < players 且超過 abortMs）
     const rep = replayHistory(modeId, h);
     if (!rep.valid) return undefined;
 
@@ -772,7 +760,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
       return room;
     }
 
-    // 2. 正常總時長歸零驗證（加上 500ms 網路寬限緩衝）
     if (elapsedMs < seat.timeLeftMs + clockCfg.timeoutGraceMs) {
       return undefined;
     }
@@ -787,7 +774,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
       return room;
     }
 
-    // 三人混戰：超時淘汰清盤，若剩 2 人則無縫續戰
     seat.eliminated = true;
     const nextH = h + encodeElimination(targetPlayer, 'timeout');
     const nextRep = replayHistory(modeId, nextH);
@@ -806,7 +792,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
     return room;
   });
 
-  // 若自己觸發首輪流局，記錄階梯式排隊冷卻
   if (tx.committed && tx.snapshot.val()?.meta?.status === 'aborted' && activeRoom.mySeat === targetSeat) {
     await recordAbortPenalty(getServerNow());
   }
@@ -814,16 +799,14 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
   return { ok: tx.committed };
 }
 
-/**
- * 主動認輸
- */
 export async function resign() {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false };
   const mySeat = activeRoom.mySeat;
   const myPlayer = mySeat + 1;
 
   const tx = await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta?.status !== 'playing') return undefined;
+    if (room === null) return null;
+    if (room.meta?.status !== 'playing') return undefined;
     const modeId = room.meta.mode;
     const modeCfg = CONFIG.MODES[modeId];
     const seat = room.seats?.[mySeat];
@@ -837,7 +820,6 @@ export async function resign() {
       return room;
     }
 
-    // 三人局認輸：追加認輸淘汰字元 '3'..'5' 清盤
     seat.eliminated = true;
     const h = room.state?.h || '';
     const nextH = h + encodeElimination(myPlayer, 'resign');
@@ -860,16 +842,14 @@ export async function resign() {
   return { ok: tx.committed };
 }
 
-/**
- * 1v1 提和與回應提和
- */
 export async function offerDraw() {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false };
   const modeCfg = CONFIG.MODES[activeRoom.modeId];
   if (!modeCfg.drawOfferAfter) return { ok: false };
 
   const tx = await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta?.status !== 'playing') return undefined;
+    if (room === null) return null;
+    if (room.meta?.status !== 'playing') return undefined;
     const rep = replayHistory(room.meta.mode, room.state?.h || '');
     if (!rep.valid || rep.state.ply < modeCfg.drawOfferAfter) return undefined;
     room.state.drawOfferBy = activeRoom.mySeat;
@@ -881,7 +861,8 @@ export async function offerDraw() {
 export async function respondDraw(accept) {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false };
   const tx = await activeRoom.ref.transaction((room) => {
-    if (!room || room.meta?.status !== 'playing') return undefined;
+    if (room === null) return null;
+    if (room.meta?.status !== 'playing') return undefined;
     if (room.state.drawOfferBy < 0 || room.state.drawOfferBy === activeRoom.mySeat) return undefined;
 
     if (accept) {
@@ -913,7 +894,6 @@ async function handleRoomSnapshot(roomData) {
   const modeId = roomData.meta?.mode || activeRoom.modeId;
   const h = roomData.state?.h || '';
 
-  // 客戶端雙向合法性攔截：驗證遠端棋譜是否符合 FIFO 規則
   const rep = replayHistory(modeId, h);
   if (!rep.valid) {
     clearRankedSession();
@@ -937,7 +917,6 @@ async function handleRoomSnapshot(roomData) {
     deltas: rep.deltas
   });
 
-  // 終局處理：觸發個人獨立冪等結算（部件四）
   if (
     roomData.meta?.status === 'finished' &&
     activeRoom.mySeat >= 0 &&
@@ -996,9 +975,6 @@ function clearRankedSession() {
   } catch (_) {}
 }
 
-/**
- * 網頁重新整理或斷線重連後，檢查並無縫接回進行中的排位房
- */
 export async function tryResumeRankedRoom() {
   if (!fbDb || !isConnected) return false;
   try {
@@ -1014,6 +990,8 @@ export async function tryResumeRankedRoom() {
       return true;
     }
     clearRankedSession();
-  } catch (_) {}
+  } catch (_) {
+    clearRankedSession();
+  }
   return false;
 }
