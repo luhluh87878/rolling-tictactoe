@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v1.1.0（純獎盃已解鎖牆、6 槽位炫酷商店預覽、白話化介面）
+ * 版本：v3.2.0（支援全 60 款稀有度標籤、疊加層消失預覽、真實像素連線舞台與 P1/P2/P3 音效試聽）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -25,7 +25,7 @@ import {
   getCosmeticItem,
   getCosmeticsBySlot,
   resolvePieceSVG,
-  getVanishSpec,
+  playVanishEffect,
   applyBoardTheme,
   renderWinLine,
   clearWinLine,
@@ -60,13 +60,15 @@ let lastRefreshClickAt = 0;
 let selfCalibrationDone = false;
 
 const SHOP_SLOTS = [
-  { id: 'piece',  label: '棋子' },
+  { id: 'piece', label: '棋子' },
   { id: 'vanish', label: '消失特效' },
-  { id: 'line',   label: '勝利光束' },
-  { id: 'frame',  label: '名牌框' },
-  { id: 'theme',  label: '棋盤主題' },
-  { id: 'audio',  label: '音效' }
+  { id: 'line', label: '勝利光束' },
+  { id: 'frame', label: '名牌框' },
+  { id: 'theme', label: '棋盤主題' },
+  { id: 'audio', label: '音效' }
 ];
+const RARITY_LABEL = { common: '普通', rare: '稀有', epic: '史詩' };
+
 let activeShopSlot = 'piece';
 let selectedShopItemId = 'piece_default';
 let previewingThemeId = null;
@@ -93,17 +95,14 @@ let replayState = {
 export function initHub(firebaseServices, injectedDeps = {}) {
   fbDb = firebaseServices?.db || null;
   deps = { ...deps, ...injectedDeps };
-
   if (unsubscribeAccount) unsubscribeAccount();
   unsubscribeAccount = subscribeAccount((user) => {
     const badgeCount = getUnclaimedRewardCount(user, deps.getServerNow());
     deps.onBadgeCountChange(badgeCount);
-
     if (user && fbDb && !selfCalibrationDone) {
       selfCalibrationDone = true;
       syncLeaderboards(user, Object.keys(CONFIG.LEADERBOARDS), deps.getServerNow()).catch(() => {});
     }
-
     if (activeTab && mountEl) renderCurrentTab();
   });
 }
@@ -111,7 +110,6 @@ export function initHub(firebaseServices, injectedDeps = {}) {
 export function getUnclaimedRewardCount(user, serverNowMs = Date.now()) {
   if (!user) return 0;
   let count = 0;
-
   const dateKey = getTaiwanDateKey(serverNowMs);
   const activeTasks = getDailyTasksForDate(dateKey);
   const dayTasks = user.daily?.[dateKey]?.tasks || {};
@@ -119,7 +117,6 @@ export function getUnclaimedRewardCount(user, serverNowMs = Date.now()) {
     const rec = dayTasks[t.id];
     if (rec && !rec.claimed && rec.progress >= t.targetCount) count++;
   }
-
   const achs = user.achievements || {};
   for (const ach of CONFIG.ACHIEVEMENTS) {
     const rec = achs[ach.id];
@@ -159,18 +156,15 @@ async function fetchLeaderboardRows(boardId, forceRefresh = false) {
     return cached.rows;
   }
   if (!fbDb) return [];
-
   const snap = await fbDb
     .ref(`leaderboards/${boardId}`)
     .orderByChild('sortScore')
     .limitToLast(CONFIG.HUB.topLimit)
     .once('value');
-
   const rows = [];
   if (snap.exists()) {
     snap.forEach((child) => rows.push({ uid: child.key, ...child.val() }));
   }
-
   rows.sort((a, b) => {
     const diff = (b.sortScore || 0) - (a.sortScore || 0);
     if (diff !== 0) return diff;
@@ -181,7 +175,6 @@ async function fetchLeaderboardRows(boardId, forceRefresh = false) {
     }
     return (a.updatedAt || 0) - (b.updatedAt || 0);
   });
-
   boardCache.set(boardId, { rows, fetchedAt: now });
   return rows;
 }
@@ -189,7 +182,6 @@ async function fetchLeaderboardRows(boardId, forceRefresh = false) {
 async function renderRanksView(forceRefresh = false) {
   if (!mountEl) return;
   const boards = Object.values(CONFIG.LEADERBOARDS);
-
   mountEl.innerHTML = `
     <div class="hub-view hub-ranks">
       <div class="hub-tabs-bar">
@@ -244,7 +236,6 @@ function populateRanksList(boardId, rows) {
   const listEl = mountEl?.querySelector('#ranks-list-body');
   const selfEl = mountEl?.querySelector('#ranks-sticky-self');
   if (!listEl || !selfEl) return;
-
   const myUid = getCurrentUid();
   const user = getCurrentUser();
   const totalCatalog = COSMETIC_REGISTRY.filter(c => c.unlockType === 'shop').length;
@@ -266,7 +257,6 @@ function populateRanksList(boardId, rows) {
       `;
     }).join('');
   }
-
   selfEl.innerHTML = buildStickySelfBar(boardId, rows, myUid, user);
 }
 
@@ -336,6 +326,10 @@ function renderShopView() {
           const owned = isItemOwned(user, item);
           const isEquipped = equippedId === item.id;
           const isSelected = selectedItem?.id === item.id;
+          const rKey = item.rarity || 'common';
+          const rarityHtml = item.unlockType === 'free'
+            ? '<span class="rarity-tag common">預設</span>'
+            : `<span class="rarity-tag ${rKey}">${RARITY_LABEL[rKey] || '普通'}</span>`;
           const tag = isEquipped
             ? '<span class="shop-tag equipped">裝備中</span>'
             : owned
@@ -343,7 +337,10 @@ function renderShopView() {
               : `<span class="shop-tag price">${item.price} 幣</span>`;
           return `
             <button class="shop-item-card ${isSelected ? 'selected' : ''}" data-item="${item.id}">
-              <div class="shop-item-title">${escapeHtml(item.name)}</div>
+              <div class="shop-item-head">
+                <div class="shop-item-title">${escapeHtml(item.name)}</div>
+                ${rarityHtml}
+              </div>
               <div class="shop-item-desc">${escapeHtml(item.desc)}</div>
               <div>${tag}</div>
             </button>
@@ -380,8 +377,8 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
 
   const owned = isItemOwned(user, item);
   const isEquipped = equippedId === item.id;
-
   let visualHtml = '';
+
   if (item.slot === 'piece') {
     visualHtml = `
       <div class="preview-pieces-row">
@@ -402,25 +399,32 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
     visualHtml = `
       <div class="preview-vanish-box">
         <div class="preview-mini-cell p1" id="preview-vanish-cell">
-          <svg viewBox="0 0 60 60">${resolvePieceSVG(myPiece, 0)}</svg>
+          <svg viewBox="0 0 60 60" class="piece-slot">${resolvePieceSVG(myPiece, 0)}</svg>
         </div>
         <button class="btn-secondary btn-sm" id="btn-replay-vanish">重播消失特效</button>
       </div>
     `;
   } else if (item.slot === 'line') {
     visualHtml = `
-      <div class="preview-line-box">
-        <svg class="preview-mini-board-svg" id="preview-line-svg" viewBox="0 0 500 500"></svg>
+      <div class="preview-line-box" style="flex-direction:column;">
+        <div class="preview-line-stage" id="preview-line-stage">
+          <div data-cell="0" style="position:absolute;left:14%;top:22%;width:10px;height:10px;"></div>
+          <div data-cell="1" style="position:absolute;left:38%;top:40%;width:10px;height:10px;"></div>
+          <div data-cell="2" style="position:absolute;left:62%;top:58%;width:10px;height:10px;"></div>
+          <div data-cell="3" style="position:absolute;left:86%;top:76%;width:10px;height:10px;"></div>
+          <svg class="winline-layer" id="preview-line-svg"></svg>
+        </div>
         <button class="btn-secondary btn-sm" id="btn-replay-line">重播光束</button>
       </div>
     `;
   } else if (item.slot === 'frame') {
-    visualHtml = `<div class="preview-identity-box" style="margin:14px 0;text-align:center;">${renderIdentityBadge(user?.profile?.name || '旅人', item.id)}</div>`;
+    visualHtml = `<div class="preview-identity-box" style="margin:12px 0;text-align:center;">${renderIdentityBadge(user?.profile?.name || '旅人', item.id)}</div>`;
   } else if (item.slot === 'theme') {
     const v = item.spec.vars;
     visualHtml = `
       <div class="preview-theme-box">
         <div class="theme-swatches">
+          <span class="swatch" style="background:${v['--bg-app']}"></span>
           <span class="swatch" style="background:${v['--bg-cell']}"></span>
           <span class="swatch" style="background:${v['--p1-color']}"></span>
           <span class="swatch" style="background:${v['--p2-color']}"></span>
@@ -434,9 +438,11 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
   } else if (item.slot === 'audio') {
     visualHtml = `
       <div class="preview-audio-box">
-        <button class="btn-secondary btn-sm" data-audition="place">試聽落子</button>
-        <button class="btn-secondary btn-sm" data-audition="vanish">試聽消失</button>
-        <button class="btn-secondary btn-sm" data-audition="win">試聽獲勝</button>
+        <button class="btn-secondary btn-sm" data-audition="place" data-seat="0">P1 落子</button>
+        <button class="btn-secondary btn-sm" data-audition="place" data-seat="1">P2 落子</button>
+        <button class="btn-secondary btn-sm" data-audition="place" data-seat="2">P3 落子</button>
+        <button class="btn-secondary btn-sm" data-audition="vanish" data-seat="0">試聽消失</button>
+        <button class="btn-secondary btn-sm" data-audition="win" data-seat="0">試聽獲勝</button>
       </div>
     `;
   }
@@ -456,9 +462,9 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
   }
 
   stageEl.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
       <div><h4>${escapeHtml(item.name)}</h4><p style="font-size:12px;color:var(--text-muted);">${escapeHtml(item.desc)}</p></div>
-      <div style="font-size:12px;">持有：<strong>${coins}</strong> 幣</div>
+      <div style="font-size:12px;white-space:nowrap;">持有：<strong>${coins}</strong> 幣</div>
     </div>
     <div>${visualHtml}</div>
     <div style="text-align:center;">${actionBtnHtml}</div>
@@ -466,24 +472,24 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
 
   stageEl.querySelector('#btn-replay-vanish')?.addEventListener('click', () => {
     const cell = stageEl.querySelector('#preview-vanish-cell');
-    if (!cell) return;
-    const spec = getVanishSpec(item.id);
-    cell.className = 'preview-mini-cell p1';
-    void cell.offsetWidth;
-    cell.classList.add(spec.cssClass);
+    const svg = cell?.querySelector('svg');
+    if (!cell || !svg) return;
     playSfx('vanish');
-    setTimeout(() => { cell.className = 'preview-mini-cell p1'; }, spec.durationMs + 120);
+    playVanishEffect(cell, svg, item.id, { keepPieceAfter: true });
   });
 
   if (item.slot === 'line') {
+    const stageBox = stageEl.querySelector('#preview-line-stage');
     const svg = stageEl.querySelector('#preview-line-svg');
     const replayBeam = () => {
       clearWinLine(svg);
-      void svg.getBoundingClientRect();
-      renderWinLine(svg, [0, 6, 12, 18], 1, item.id);
+      requestAnimationFrame(() => renderWinLine(svg, [0, 1, 2, 3], 1, item.id, stageBox));
     };
     replayBeam();
-    stageEl.querySelector('#btn-replay-line')?.addEventListener('click', () => { playSfx('win'); replayBeam(); });
+    stageEl.querySelector('#btn-replay-line')?.addEventListener('click', () => {
+      playSfx('win');
+      replayBeam();
+    });
   }
 
   stageEl.querySelector('#btn-toggle-theme-preview')?.addEventListener('click', () => {
@@ -494,7 +500,9 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
   });
 
   stageEl.querySelectorAll('[data-audition]').forEach((btn) => {
-    btn.addEventListener('click', () => previewPack(item.spec.packId, btn.dataset.audition));
+    btn.addEventListener('click', () =>
+      previewPack(item.spec.packId, btn.dataset.audition, Number(btn.dataset.seat || 0))
+    );
   });
 
   const actBtn = stageEl.querySelector('#btn-shop-action');
@@ -546,10 +554,10 @@ function renderProfileView() {
   }
 
   const subTabs = [
-    { id: 'overview',     label: '戰績設定' },
-    { id: 'tasks',        label: '每日任務' },
+    { id: 'overview', label: '戰績設定' },
+    { id: 'tasks', label: '每日任務' },
     { id: 'achievements', label: '🏆 獎盃牆' },
-    { id: 'history',      label: '歷史棋譜' }
+    { id: 'history', label: '歷史棋譜' }
   ];
 
   mountEl.innerHTML = `
@@ -619,7 +627,6 @@ function renderProfileOverview(container, user) {
       </div>
       ${conflictBanner}
     </div>
-
     <div class="tier-cards-grid">
       <div class="tier-card">
         <div class="tier-head"><span>雙人天梯</span><strong style="color:var(${t1.colorVar})">${t1.name}</strong></div>
@@ -632,14 +639,12 @@ function renderProfileOverview(container, user) {
         <div class="tier-meta">場次 ${r3.games} · 勝率 ${r3.games ? Math.round((r3.wins / r3.games) * 100) : 0}%</div>
       </div>
     </div>
-
     <div class="profile-card stats-summary">
       <div><span>先手勝率</span><strong>${firstWr}%</strong></div>
       <div><span>後手勝率</span><strong>${secondWr}%</strong></div>
       <div><span>解謎連勝</span><strong>${dp.currentStreak} 天</strong></div>
       <div><span>平均通關</span><strong>${(dp.avgClearTimeMs / 1000).toFixed(1)}s</strong></div>
     </div>
-
     <div class="profile-card">
       <label class="setting-row">
         <span>純淨視角（隱藏對手特效與造型）</span>
@@ -731,9 +736,6 @@ function renderDailyTasksPanel(container, user) {
   });
 }
 
-/**
- * 純獎盃牆：只顯示已達成的獎盃，不顯示名稱，統一以 🏆 符號呈現
- */
 function renderAchievementsPanel(container, user) {
   const userAchs = user.achievements || {};
   const unlockedList = CONFIG.ACHIEVEMENTS.filter(ach => Boolean(userAchs[ach.id]));
@@ -826,7 +828,8 @@ function openReplayDrawer(record) {
   if (!rep.valid) { deps.onToast('該筆棋譜格式異常，無法重播'); return; }
   replayState = {
     open: true, matchId: record.id, record, timeline: rep.timeline, deltas: rep.deltas,
-    step: 0, playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisReport: null
+    step: 0, playing: false, playTimer: null, analyzing: false, analysisProgress: 0,
+    analysisReport: null
   };
   renderReplayDrawerContent();
 }
@@ -834,7 +837,10 @@ function openReplayDrawer(record) {
 function closeReplayDrawer(rerender = true) {
   if (replayState.playTimer) clearInterval(replayState.playTimer);
   if (replayState.analyzing) deps.cancelPostAnalysis();
-  replayState = { open: false, matchId: null, record: null, timeline: [], deltas: [], step: 0, playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisReport: null };
+  replayState = {
+    open: false, matchId: null, record: null, timeline: [], deltas: [], step: 0,
+    playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisReport: null
+  };
   if (rerender) {
     const drawer = mountEl?.querySelector('#replay-drawer');
     if (drawer) { drawer.classList.remove('open'); drawer.innerHTML = ''; }
@@ -849,7 +855,6 @@ function renderReplayDrawerContent() {
   const maxStep = Math.max(0, replayState.timeline.length - 1);
   const curState = replayState.timeline[replayState.step];
   const doomedCell = curState.status === 'playing' ? getDoomedCell(curState, curState.turn) : -1;
-
   const cellsHtml = Array.from({ length: 25 }, (_, i) => {
     const owner = curState.board[i];
     const cls = ['replay-cell', owner ? `p${owner}` : '', i === doomedCell ? 'doomed' : ''].filter(Boolean).join(' ');
