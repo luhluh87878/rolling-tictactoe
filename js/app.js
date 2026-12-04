@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.2.0（接通全 60 款消失疊加層、真實 DOM 像素鎖定勝利連線、v3.2.0 快取刷新）
+ * 版本：v3.2.3（新增等待對手進場狀態提示、保留配對彈窗 AI 補位按鈕、v3.2.3 快取刷新）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -90,7 +90,7 @@ function syncMuteIcon() {
   if (muteBtn) muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊';
 }
 
-/* ---------- 主執行緒 AI 戰術備援（Worker 異常或逾時時立刻接手，保證絕不卡死） ---------- */
+/* ---------- 主執行緒 AI 戰術備援 ---------- */
 function computeFallbackAiMove(state) {
   const legal = getLegalMoves(state);
   if (!legal.length) return -1;
@@ -452,10 +452,10 @@ async function triggerLocalMatchSummary(extraReason = '') {
   }
 }
 
-/* ---------- Worker 封裝（v3.2.0 強制刷新 ＋ 錯誤監聽 ＋ 動態逾時降級） ---------- */
+/* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.2.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.2.3', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -736,6 +736,16 @@ function exitCurrentSession() {
 function updateArenaStatusText() {
   const el = document.getElementById('arena-status-text');
   if (!el || !session) return;
+
+  if (session.roomData?.meta?.status === 'waiting_ready') {
+    el.textContent = '等待對手進入棋盤…';
+    return;
+  }
+  if (session.roomData?.meta?.status === 'waiting') {
+    el.textContent = '等待玩家入座…';
+    return;
+  }
+
   const st = session.state;
   if (st.status === 'won') el.textContent = `玩家 ${st.winner} 獲勝！`;
   else if (st.status === 'draw') el.textContent = '雙方和局';
@@ -760,6 +770,12 @@ function renderArenaControls() {
     : '';
 
   if (session.type === 'ranked_online') {
+    if (session.roomData?.meta?.status === 'waiting_ready') {
+      el.innerHTML = `<button type="button" class="btn-ghost btn-sm" id="btn-cancel-waiting-room">取消等待並離開</button>`;
+      el.querySelector('#btn-cancel-waiting-room')?.addEventListener('click', () => exitCurrentSession());
+      return;
+    }
+
     if (session.state.status !== 'playing') {
       el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-primary btn-sm" id="btn-ranked-again">再配對一局</button>`;
       el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
@@ -1056,6 +1072,7 @@ async function onBoardCellClick(cell) {
   if (!session || inputLocked || session.state.status !== 'playing') return;
 
   if (session.type === 'ranked_online' || session.type === 'custom_online') {
+    if (session.roomData?.meta?.status !== 'playing') return;
     if (session.mySeat < 0 || session.state.turn !== session.mySeat + 1) return;
     inputLocked = true;
     const res = await submitMove(cell);
@@ -1374,7 +1391,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.2.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.2.3').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1507,14 +1524,23 @@ async function bootstrap() {
     onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
     onQueueUpdate: (q) => {
       if (q.active) {
+        const showAiBtn = Boolean(q.aiFillReady || document.getElementById('btn-accept-ai-fill'));
         openModal(`
           <h3 style="margin-bottom:8px;">配對對手中…</h3>
           <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">模式：${CONFIG.MODES[q.modeId].label} · 搜尋分差 ±${q.range}</p>
-          <div id="queue-ai-offer-slot"></div>
+          <div id="queue-ai-offer-slot">
+            ${showAiBtn ? `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>` : ''}
+          </div>
           <button type="button" class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
         `);
+        const aiBtn = document.getElementById('btn-accept-ai-fill');
+        if (aiBtn) {
+          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3'); };
+        }
         document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
-      } else if (document.getElementById('btn-cancel-queue')) closeModal();
+      } else if (document.getElementById('btn-cancel-queue')) {
+        closeModal();
+      }
     },
     onAiFillOffer: (modeId) => {
       const slot = document.getElementById('queue-ai-offer-slot');
@@ -1529,6 +1555,7 @@ async function bootstrap() {
       const appearances = seatsArr.map((s, idx) => resolveSeatAppearance(idx, s?.loadoutSnapshot, { isSelf: idx === mySeat, cleanView }));
       const isFirstEnter = !session || session.roomId !== roomId;
       const prevLen = session?.lastDeltaCount ?? 0;
+      const canAct = roomData.meta?.status === 'playing' && mySeat >= 0 && engineState.turn === mySeat + 1;
 
       session = {
         type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
@@ -1542,12 +1569,12 @@ async function bootstrap() {
       if (isFirstEnter) {
         playSfx('match_found');
         enterArenaUI(`${modeCfg.label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
-        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+        BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
       } else if (deltas.length === prevLen + 1) {
         await BoardPool.playDeltaTransition(deltas[deltas.length - 1], engineState, appearances);
-        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1 });
+        BoardPool.sync(engineState, appearances, { interactable: canAct });
       } else {
-        BoardPool.sync(engineState, appearances, { interactable: mySeat >= 0 && engineState.turn === mySeat + 1, forceRedraw: true });
+        BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
       }
 
       renderSeatPlaques();
