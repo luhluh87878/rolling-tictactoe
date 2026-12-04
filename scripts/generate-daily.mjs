@@ -99,13 +99,13 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
       const threats = getWinningMoves(res.state, 1);
       if (threats.length > 0) {
         forcing.push({ nextState: res.state, threatCount: threats.length });
-      } else if (remainPlies <= 7) {
+      } else if (remainPlies <= 6) {
         quiet.push({ nextState: res.state });
       }
     }
 
     forcing.sort((a, b) => b.threatCount - a.threatCount);
-    const candidates = remainPlies <= 7 ? [...forcing, ...quiet.slice(0, 6)] : forcing;
+    const candidates = remainPlies <= 6 ? [...forcing, ...quiet] : forcing;
 
     let best = -Infinity;
     for (const item of candidates) {
@@ -186,16 +186,30 @@ function solvePuzzleExact(state, maxPlies = 13) {
   return { bestMove: -1, mateInPlies: null, winningFirstMoves: 0 };
 }
 
-const FALLBACK_BANK = [
-  { title: '過期解封雙殺', setupMoves: [20, 5, 12, 0, 6, 2, 7, 24] },
-  { title: '輪轉時間差', setupMoves: [4, 21, 12, 20, 16, 22, 17, 0] },
-  { title: '四步連環迫殺', setupMoves: [24, 15, 20, 5, 12, 0, 6, 2, 7, 19] },
-  { title: '五步時空輪轉', setupMoves: [2, 10, 24, 15, 20, 5, 12, 0, 6, 2, 7, 19] }
-];
+function pickTacticalSetupMove(state, legal, rng) {
+  const weighted = [];
+  for (const cell of legal) {
+    const r = Math.floor(cell / 5);
+    const c = cell % 5;
+    let w = MOVE_RANK_MAP[cell] < 9 ? 4 : 1;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5 && state.board[nr * 5 + nc] !== 0) {
+          w += 3;
+        }
+      }
+    }
+    for (let k = 0; k < w; k++) weighted.push(cell);
+  }
+  return weighted[Math.floor(rng() * weighted.length)];
+}
 
 function generateDailyPuzzleForDate(dateKey) {
   const targetStars = pickWeightedTargetStars(dateKey);
-  const seed = hashString32(`rolling_ttt_cloud_${dateKey}`);
+  const seed = hashString32(`rolling_ttt_cloud_v331_${dateKey}`);
   const rng = createMulberry32(seed);
 
   const titlesByStars = {
@@ -207,7 +221,7 @@ function generateDailyPuzzleForDate(dateKey) {
   };
 
   let bestFallback = null;
-  const deadline = Date.now() + 18_000; // 雲端充足演算時間：18 秒
+  const deadline = Date.now() + 20_000;
 
   while (Date.now() < deadline) {
     let st = createInitialState('classic_1v1');
@@ -218,13 +232,7 @@ function generateDailyPuzzleForDate(dateKey) {
     for (let p = 0; p < setupPlies; p++) {
       const legal = getLegalMoves(st);
       if (!legal.length) { ok = false; break; }
-      const weighted = [];
-      for (const cell of legal) {
-        const rank = MOVE_RANK_MAP[cell];
-        const w = rank < 9 ? 6 : rank < 13 ? 3 : 1;
-        for (let k = 0; k < w; k++) weighted.push(cell);
-      }
-      const chosen = weighted[Math.floor(rng() * weighted.length)];
+      const chosen = pickTacticalSetupMove(st, legal, rng);
       const res = applyMove(st, chosen);
       if (!res.valid || res.state.status !== 'playing') { ok = false; break; }
       st = res.state;
@@ -234,6 +242,7 @@ function generateDailyPuzzleForDate(dateKey) {
     if (!ok || st.status !== 'playing' || st.turn !== 1) continue;
     if (hasImmediateThreat(st, 1) || hasImmediateThreat(st, 2)) continue;
 
+    // 嚴格驗證：真實最短必勝半手數必須 >= 5（至少 3 步必勝，絕不灌水）
     const solve = solvePuzzleExact(st, 13);
     if (!solve.mateInPlies || solve.mateInPlies < 5 || solve.mateInPlies > 13) continue;
     if (solve.winningFirstMoves > 2) continue;
@@ -263,30 +272,10 @@ function generateDailyPuzzleForDate(dateKey) {
   }
 
   if (bestFallback) return bestFallback;
-
-  const tpl = FALLBACK_BANK[seed % FALLBACK_BANK.length];
-  let st = createInitialState('classic_1v1');
-  for (const m of tpl.setupMoves) st = applyMove(st, m).state;
-  const solve = solvePuzzleExact(st, 13);
-  const plies = Math.max(5, solve.mateInPlies || 5);
-  const stepsToWin = Math.ceil(plies / 2);
-  const stars = Math.max(1, Math.min(5, stepsToWin - 2));
-
-  return {
-    id: `daily_${dateKey}`,
-    dateKey,
-    targetStars,
-    title: tpl.title,
-    stars,
-    stepsToWin,
-    plies,
-    bestFirstMove: solve.bestMove,
-    setupMoves: tpl.setupMoves,
-    generatedAt: new Date().toISOString()
-  };
+  throw new Error('Failed to generate >= 3-step puzzle within deadline');
 }
 
 const dateKey = getTaiwanDateKey();
 const puzzle = generateDailyPuzzleForDate(dateKey);
 fs.writeFileSync('daily_puzzle.json', JSON.stringify(puzzle, null, 2) + '\n', 'utf8');
-console.log(`[DailyPuzzle] Generated ${dateKey}: ${puzzle.title} (${puzzle.stars}★, ${puzzle.stepsToWin} steps)`);
+console.log(`[DailyPuzzle] Generated ${dateKey}: ${puzzle.title} (${puzzle.stars}★, ${puzzle.stepsToWin} steps, ${puzzle.plies} plies)`);
