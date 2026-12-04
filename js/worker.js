@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與每日殘局 Worker (js/worker.js)
- * 版本：v3.4.0（全面橋接共用零配置位元求解核心 puzzle_solver.js）
+ * 版本：v3.4.2（修正三人局 MaxN 覆盤反號錯誤、改用同深度全合法步評估杜絕正解誤判、一步即勝截斷加速）
  */
 
 import { CONFIG } from './config.js';
@@ -20,6 +20,8 @@ import {
 
 let activeSessionId = 'default';
 let abortRequested = false;
+
+const MATE_BOUND = MATE_SCORE - 500;
 
 const CENTER_BONUS = [
   0, 1, 2, 1, 0,
@@ -93,12 +95,17 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   const legal = getLegalMoves(state);
   if (legal.length === 0) return 0;
 
-  const isMax = state.turn === rootPlayer;
-  const winNow = getWinningMoves(state, state.turn);
-  const baseOrder = orderMoves(legal);
-  const ordered = winNow.length
-    ? [...winNow, ...baseOrder.filter(c => !winNow.includes(c))]
-    : baseOrder;
+  const actor = state.turn;
+  const winNow = getWinningMoves(state, actor).filter(c => legal.includes(c));
+  if (winNow.length > 0) {
+    // 行動方有一步即勝，直接精確截斷回傳
+    return actor === rootPlayer
+      ? MATE_SCORE - (state.ply + 1)
+      : -MATE_SCORE + (state.ply + 1);
+  }
+
+  const isMax = actor === rootPlayer;
+  const ordered = orderMoves(legal);
 
   let bestScore = isMax ? -Infinity : Infinity;
   for (const cell of ordered) {
@@ -140,6 +147,15 @@ function maxn3p(state, depth, ctx) {
   if (legal.length === 0) return [0, 0, 0, 0];
 
   const actor = state.turn;
+  const winNow = getWinningMoves(state, actor).filter(c => legal.includes(c));
+  if (winNow.length > 0) {
+    // 行動方有一步即勝，立即回傳精確勝負向量（大幅提速且必抓漏擋）
+    const winPly = state.ply + 1;
+    const vec = [0, -MATE_SCORE + winPly, -MATE_SCORE + winPly, -MATE_SCORE + winPly];
+    vec[actor] = MATE_SCORE - winPly;
+    return vec;
+  }
+
   const ordered = orderMoves(legal);
   let bestVec = null;
 
@@ -152,7 +168,7 @@ function maxn3p(state, depth, ctx) {
     if (!bestVec || vec[actor] > bestVec[actor]) {
       bestVec = vec;
     }
-    if (bestVec[actor] > MATE_SCORE - 200) break;
+    if (bestVec[actor] > MATE_BOUND) break;
   }
 
   return bestVec || [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
@@ -174,12 +190,12 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, sessionId = a
 
   let bestMove = legal[0];
   let bestScore = -Infinity;
-  const capDepth = is3p ? Math.min(maxDepth, 5) : maxDepth;
+  const capDepth = is3p ? Math.min(maxDepth, 4) : maxDepth;
 
   for (let d = 1; d <= capDepth; d++) {
     let iterBestMove = bestMove;
     let iterBestScore = -Infinity;
-    const winNow = getWinningMoves(state, rootPlayer);
+    const winNow = getWinningMoves(state, rootPlayer).filter(c => legal.includes(c));
     const baseOrder = orderMoves(legal);
     const ordered = winNow.length
       ? [...winNow, ...baseOrder.filter(c => !winNow.includes(c))]
@@ -205,11 +221,11 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, sessionId = a
     if (ctx.stopped) break;
     bestMove = iterBestMove;
     bestScore = iterBestScore;
-    if (bestScore > MATE_SCORE - 200) break;
+    if (bestScore > MATE_BOUND) break;
   }
 
   let mateInPlies = null;
-  if (bestScore > MATE_SCORE - 200) {
+  if (bestScore > MATE_BOUND) {
     mateInPlies = Math.max(1, (MATE_SCORE - bestScore) - state.ply);
   }
   return { bestMove, score: bestScore, mateInPlies };
@@ -240,7 +256,7 @@ function handleAiMove(payload) {
   if (legal.length === 0) return { bestMove: -1, evalScore: 0, mateInPlies: null };
 
   const myPlayer = state.turn;
-  const myWinMoves = getWinningMoves(state, myPlayer);
+  const myWinMoves = getWinningMoves(state, myPlayer).filter(c => legal.includes(c));
   if (myWinMoves.length > 0) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
@@ -267,75 +283,218 @@ function handleAiMove(payload) {
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
 
+/**
+ * 同深度全合法步評估器（覆盤專用）
+ * - 確保所有合法步皆在同一完成深度下由 targetPlayer 自身視角計分
+ * - d <= 2 強制完成（100% 抓出一步漏殺與漏擋下家順殺）
+ * - 三人局直接取 MaxN 向量 vec[targetPlayer]，徹底消除反號錯誤
+ */
+function evaluateAllMoves(stateBefore, targetPlayer, { maxDepth = 4, timeBudgetMs = 240, sessionId = activeSessionId } = {}) {
+  const legal = getLegalMoves(stateBefore);
+  const scores = new Map();
+  if (legal.length === 0) return { bestCell: -1, bestEval: 0, scores, immediateWins: [] };
+
+  const immediateWins = getWinningMoves(stateBefore, targetPlayer).filter(c => legal.includes(c));
+  const winNowScore = MATE_SCORE - (stateBefore.ply + 1);
+
+  if (legal.length === 1) {
+    const only = legal[0];
+    const sc = immediateWins.includes(only) ? winNowScore : 0;
+    scores.set(only, sc);
+    return { bestCell: only, bestEval: sc, scores, immediateWins };
+  }
+
+  const is3p = stateBefore.modeId === 'ffa_3p';
+  const capDepth = is3p ? Math.min(maxDepth, 3) : maxDepth;
+  const deadline = timeBudgetMs > 0 ? performance.now() + timeBudgetMs : 0;
+
+  const baseOrder = orderMoves(legal);
+  const orderedRoot = immediateWins.length
+    ? [...immediateWins, ...baseOrder.filter(c => !immediateWins.includes(c))]
+    : baseOrder;
+
+  let committedScores = null;
+  let committedBestCell = orderedRoot[0];
+  let committedBestEval = -Infinity;
+
+  for (let d = 1; d <= capDepth; d++) {
+    const iterDeadline = d <= 2 ? 0 : deadline;
+    const ctx = { nodes: 0, deadline: iterDeadline, sessionId, stopped: false };
+    const iterScores = new Map();
+    let iterBestCell = orderedRoot[0];
+    let iterBestEval = -Infinity;
+
+    for (const cell of orderedRoot) {
+      if (abortRequested || sessionId !== activeSessionId) {
+        ctx.stopped = true;
+        break;
+      }
+
+      if (immediateWins.includes(cell)) {
+        iterScores.set(cell, winNowScore);
+        if (winNowScore > iterBestEval) {
+          iterBestEval = winNowScore;
+          iterBestCell = cell;
+        }
+        continue;
+      }
+
+      // d >= 3 時，若上一層已確認這步會直接被下家順殺，沿用敗著分數加速搜尋
+      if (d >= 3 && committedScores && committedScores.get(cell) < -MATE_BOUND) {
+        const prevSc = committedScores.get(cell);
+        iterScores.set(cell, prevSc);
+        if (prevSc > iterBestEval) {
+          iterBestEval = prevSc;
+          iterBestCell = cell;
+        }
+        continue;
+      }
+
+      const res = applyMove(stateBefore, cell);
+      if (!res.valid) continue;
+
+      let sc = 0;
+      if (res.state.status === 'won') {
+        sc = res.state.winner === targetPlayer ? MATE_SCORE - res.state.ply : -MATE_SCORE + res.state.ply;
+      } else if (res.state.status === 'draw') {
+        sc = 0;
+      } else if (d === 1) {
+        sc = evaluateForPlayer(res.state, targetPlayer);
+      } else if (is3p) {
+        const vec = maxn3p(res.state, d - 1, ctx);
+        sc = vec[targetPlayer];
+      } else {
+        sc = alphabeta(res.state, d - 1, -Infinity, Infinity, targetPlayer, ctx);
+      }
+
+      if (ctx.stopped) break;
+      iterScores.set(cell, sc);
+      if (sc > iterBestEval) {
+        iterBestEval = sc;
+        iterBestCell = cell;
+      }
+    }
+
+    if (ctx.stopped) break;
+
+    committedScores = iterScores;
+    committedBestCell = iterBestCell;
+    committedBestEval = iterBestEval;
+
+    if (iterDeadline > 0 && performance.now() >= iterDeadline) break;
+  }
+
+  return {
+    bestCell: committedBestCell,
+    bestEval: Number.isFinite(committedBestEval) ? committedBestEval : 0,
+    scores: committedScores || scores,
+    immediateWins
+  };
+}
+
 function handleAnalyzeGame(reqId, payload) {
   const { modeId, h, targetPlayer, sessionId } = payload;
   const replay = replayHistory(modeId, h, { recordTimeline: true });
-  if (!replay.valid) return { report: { valid: false, moves: [], blunders: 0, missedWins: 0, accuracy: 0 } };
+  if (!replay.valid) {
+    return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, accuracy: 0 } };
+  }
 
-  const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 4, timeBudgetMs: 180 };
+  const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 4, timeBudgetMs: 240 };
   const timeline = replay.timeline;
   const deltas = replay.deltas;
   const analyzedMoves = [];
   let blunders = 0;
   let missedWins = 0;
+  let inaccuracies = 0;
   let goodMoves = 0;
   let totalTargetMoves = 0;
 
+  const isMateWin = (sc) => sc > MATE_BOUND;
+  const isMateLoss = (sc) => sc < -MATE_BOUND;
+
   for (let i = 0; i < deltas.length; i++) {
     if (abortRequested || sessionId !== activeSessionId) {
-      return { report: { valid: false, cancelled: true } };
+      return { report: { valid: false, cancelled: true, targetPlayer } };
     }
     const d = deltas[i];
     if (d.type !== 'move' || d.player !== targetPlayer) continue;
 
     totalTargetMoves++;
     const stateBefore = timeline[i];
-    const bestRes = searchBestMove(stateBefore, {
-      maxDepth: cfg.maxDepth,
-      timeBudgetMs: cfg.timeBudgetMs,
+    const evalRes = evaluateAllMoves(stateBefore, targetPlayer, {
+      maxDepth: cfg.maxDepth || 4,
+      timeBudgetMs: Math.max(240, cfg.timeBudgetMs || 240),
       sessionId
     });
-    const stateAfter = timeline[i + 1];
-    let playedEval = 0;
-    if (stateAfter.status === 'won' && stateAfter.winner === targetPlayer) {
-      playedEval = MATE_SCORE - stateAfter.ply;
-    } else if (stateAfter.status !== 'draw') {
-      const oppRes = searchBestMove(stateAfter, {
-        maxDepth: Math.max(1, cfg.maxDepth - 1),
-        timeBudgetMs: Math.floor(cfg.timeBudgetMs * 0.7),
-        sessionId
-      });
-      playedEval = -oppRes.score;
+
+    if (abortRequested || sessionId !== activeSessionId) {
+      return { report: { valid: false, cancelled: true, targetPlayer } };
     }
 
-    const bestEval = bestRes.score;
-    const loss = bestEval - playedEval;
+    const playedCell = d.placedCell;
+    let bestCell = evalRes.bestCell;
+    const bestEval = evalRes.bestEval;
+    const playedEval = evalRes.scores.has(playedCell) ? evalRes.scores.get(playedCell) : bestEval;
+    const loss = Math.max(0, bestEval - playedEval);
+
     let tag = 'good';
-    if (bestEval > MATE_SCORE - 200 && playedEval < MATE_SCORE - 200) {
+    let reason = '';
+
+    // 同格或同分一律判好手，絕不出現「與正解相同卻判失誤」
+    if (playedCell === bestCell || playedEval >= bestEval) {
+      bestCell = playedCell;
+      tag = 'good';
+      goodMoves++;
+    } else if (evalRes.immediateWins.length > 0 && !evalRes.immediateWins.includes(playedCell)) {
+      bestCell = evalRes.immediateWins[0];
       tag = 'missed_win';
+      reason = '錯過一步絕殺';
       missedWins++;
+    } else if (isMateWin(bestEval) && !isMateWin(playedEval)) {
+      tag = 'missed_win';
+      reason = '錯過必勝路線';
+      missedWins++;
+    } else if (!isMateLoss(bestEval) && isMateLoss(playedEval)) {
+      tag = 'blunder';
+      reason = '漏擋對手致命連線';
+      blunders++;
     } else if (loss >= 350) {
       tag = 'blunder';
+      reason = '大幅流失局面優勢';
       blunders++;
     } else if (loss >= 150) {
       tag = 'inaccuracy';
+      reason = '錯失較佳佔位或先手';
+      inaccuracies++;
     } else {
       goodMoves++;
     }
 
     analyzedMoves.push({
       ply: i + 1,
-      playedCell: d.placedCell,
-      bestCell: bestRes.bestMove,
+      playedCell,
+      bestCell,
       bestEval,
       playedEval,
-      tag
+      loss,
+      tag,
+      reason
     });
     self.postMessage({ reqId, type: 'PROGRESS', payload: { current: i + 1, total: deltas.length } });
   }
 
   const accuracy = totalTargetMoves > 0 ? Math.round((goodMoves / totalTargetMoves) * 100) : 100;
-  return { report: { valid: true, moves: analyzedMoves, blunders, missedWins, accuracy } };
+  return {
+    report: {
+      valid: true,
+      targetPlayer,
+      moves: analyzedMoves,
+      blunders,
+      missedWins,
+      inaccuracies,
+      accuracy
+    }
+  };
 }
 
 self.onmessage = (e) => {
