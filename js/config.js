@@ -84,19 +84,19 @@ const RAW_CONFIG = {
 
   CLOCKS: {
     clock_1v1: {
-      initialMs: 180_000,
-      incrementMs: 5_000,
-      capMs: 300_000,
-      warningMs: 20_000,
-      abortMs: 30_000,
+      initialMs: 30_000,
+      incrementMs: 2_000,
+      capMs: 30_000,
+      warningMs: 10_000,
+      abortMs: 20_000,
       timeoutGraceMs: 500
     },
         clock_3p: {
-      initialMs: 120_000,
-      incrementMs: 3_000,
-      capMs: 180_000,
-      warningMs: 15_000,
-      abortMs: 30_000,
+      initialMs: 20_000,
+      incrementMs: 1_000,
+      capMs: 20_000,
+      warningMs: 5_000,
+      abortMs: 15_000,
       timeoutGraceMs: 500
     }
 
