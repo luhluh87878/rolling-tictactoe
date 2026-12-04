@@ -820,16 +820,34 @@ function renderHistoryPanel(container, user) {
     });
   });
 }
+/* ---------- 歷史棋譜重播抽屜（含 AI 覆盤糾正模式） ---------- */
+function detectTargetPlayerFromRecord(record) {
+  const user = getCurrentUser();
+  const myName = user?.profile?.name || '';
+  if (Array.isArray(record.seats) && myName) {
+    const idx = record.seats.findIndex(s => s?.name === myName);
+    if (idx >= 0) return idx + 1;
+  }
+  return record.mySeat >= 0 ? record.mySeat + 1 : 1;
+}
 
-/* ---------- 歷史棋譜重播抽屜 ---------- */
 function openReplayDrawer(record) {
   closeReplayDrawer(false);
   const rep = replayHistory(record.mode, record.h || '', { recordTimeline: true });
   if (!rep.valid) { deps.onToast('該筆棋譜格式異常，無法重播'); return; }
   replayState = {
-    open: true, matchId: record.id, record, timeline: rep.timeline, deltas: rep.deltas,
-    step: 0, playing: false, playTimer: null, analyzing: false, analysisProgress: 0,
-    analysisReport: null
+    open: true,
+    matchId: record.id,
+    record,
+    timeline: rep.timeline,
+    deltas: rep.deltas,
+    step: 0,
+    playing: false,
+    playTimer: null,
+    analyzing: false,
+    analysisProgress: 0,
+    analysisReport: null,
+    targetPlayer: detectTargetPlayerFromRecord(record)
   };
   renderReplayDrawerContent();
 }
@@ -839,7 +857,8 @@ function closeReplayDrawer(rerender = true) {
   if (replayState.analyzing) deps.cancelPostAnalysis();
   replayState = {
     open: false, matchId: null, record: null, timeline: [], deltas: [], step: 0,
-    playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisReport: null
+    playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisReport: null,
+    targetPlayer: 1
   };
   if (rerender) {
     const drawer = mountEl?.querySelector('#replay-drawer');
@@ -855,18 +874,86 @@ function renderReplayDrawerContent() {
   const maxStep = Math.max(0, replayState.timeline.length - 1);
   const curState = replayState.timeline[replayState.step];
   const doomedCell = curState.status === 'playing' ? getDoomedCell(curState, curState.turn) : -1;
+
+  // 若已完成分析，找出目前步數對應的單手診斷（以及建議的最佳落點）
+  const report = replayState.analysisReport;
+  const moveAnalysis = report?.moves?.find(m => m.ply === replayState.step) || null;
+  const prevStepAnalysis = replayState.step > 0
+    ? report?.moves?.find(m => m.ply === replayState.step)
+    : null;
+  const suggestCell = moveAnalysis && moveAnalysis.tag !== 'good' ? moveAnalysis.bestCell : -1;
+
   const cellsHtml = Array.from({ length: 25 }, (_, i) => {
     const owner = curState.board[i];
-    const cls = ['replay-cell', owner ? `p${owner}` : '', i === doomedCell ? 'doomed' : ''].filter(Boolean).join(' ');
+    const isBestHint = i === suggestCell;
+    const cls = [
+      'replay-cell',
+      owner ? `p${owner}` : '',
+      i === doomedCell ? 'doomed' : '',
+      isBestHint ? 'tutorial-highlight' : ''
+    ].filter(Boolean).join(' ');
     const svg = owner ? `<svg viewBox="0 0 60 60">${resolvePieceSVG('piece_default', owner - 1)}</svg>` : '';
-    return `<div class="${cls}">${svg}</div>`;
+    return `<div class="${cls}" style="position:relative;">${svg}${isBestHint ? '<span style="position:absolute;bottom:2px;right:4px;font-size:9px;font-weight:800;color:var(--accent);">解</span>' : ''}</div>`;
   }).join('');
+
+  const tagLabelMap = {
+    missed_win: { text: '錯過必勝絕殺', color: 'var(--danger)' },
+    blunder: { text: '嚴重失誤', color: 'var(--danger)' },
+    inaccuracy: { text: '緩手（非最佳）', color: 'var(--p3-color)' },
+    good: { text: '最佳／好手', color: '#4ade80' }
+  };
+
+  let analysisPanelHtml = '';
+  if (replayState.analyzing) {
+    analysisPanelHtml = `
+      <div style="padding:10px;border-radius:10px;background:var(--bg-cell);font-size:12px;text-align:center;">
+        <div style="margin-bottom:6px;color:var(--accent);font-weight:700;">AI 覆盤糾正計算中… (${replayState.analysisProgress}%)</div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${replayState.analysisProgress}%"></div></div>
+      </div>
+    `;
+  } else if (report && report.valid) {
+    const keyMistakes = report.moves.filter(m => m.tag !== 'good');
+    const stepNote = prevStepAnalysis
+      ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border-subtle);color:${tagLabelMap[prevStepAnalysis.tag]?.color || 'var(--text-primary)'};">
+          第 ${prevStepAnalysis.ply} 手評價：<strong>${tagLabelMap[prevStepAnalysis.tag]?.text || '好手'}</strong>
+          ${prevStepAnalysis.tag !== 'good' ? `（建議改下第 <strong>${prevStepAnalysis.bestCell + 1}</strong> 格，棋盤已標「解」）` : ''}
+        </div>`
+      : '';
+
+    const jumpBtnsHtml = keyMistakes.length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          ${keyMistakes.map(m => `
+            <button type="button" class="btn-xs btn-secondary" data-jump-ply="${m.ply}" style="border-color:${tagLabelMap[m.tag]?.color};">
+              第${m.ply}手 · ${m.tag === 'missed_win' ? '漏殺' : m.tag === 'blunder' ? '失誤' : '緩手'}
+            </button>
+          `).join('')}
+        </div>`
+      : `<div style="margin-top:6px;color:#4ade80;">本局無明顯失誤，發揮非常穩定！</div>`;
+
+    analysisPanelHtml = `
+      <div style="padding:10px 12px;border-radius:10px;background:var(--bg-cell);font-size:12px;line-height:1.5;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span>精準度：<strong style="color:var(--accent);font-size:14px;">${report.accuracy}%</strong></span>
+          <span>失誤 <strong>${report.blunders}</strong> 次 · 漏殺 <strong>${report.missedWins}</strong> 次</span>
+        </div>
+        ${stepNote}
+        ${jumpBtnsHtml}
+      </div>
+    `;
+  } else {
+    analysisPanelHtml = `
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn-secondary btn-sm" id="btn-run-analysis" style="flex:1;">🔍 啟動 AI 覆盤糾正</button>
+        <button type="button" class="btn-ghost btn-sm" id="btn-toggle-seat">視角：玩家${replayState.targetPlayer}</button>
+      </div>
+    `;
+  }
 
   drawer.innerHTML = `
     <div class="drawer-backdrop" id="replay-backdrop"></div>
     <div class="drawer-sheet">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h4>棋譜重播（第 ${replayState.step} / ${maxStep} 步）</h4>
+        <h4>棋譜重播與糾正（第 ${replayState.step} / ${maxStep} 手）</h4>
         <button class="btn-ghost btn-sm" id="btn-close-replay">關閉</button>
       </div>
       <div class="replay-mini-grid">${cellsHtml}</div>
@@ -876,12 +963,17 @@ function renderReplayDrawerContent() {
         <button class="btn-primary btn-sm" id="rep-play">${replayState.playing ? '暫停' : '播放'}</button>
         <button class="btn-ghost btn-sm" id="rep-next">下一步</button>
       </div>
+      ${analysisPanelHtml}
     </div>
   `;
 
   drawer.querySelector('#replay-backdrop').onclick = () => closeReplayDrawer(true);
   drawer.querySelector('#btn-close-replay').onclick = () => closeReplayDrawer(true);
-  const setStep = (n) => { replayState.step = Math.max(0, Math.min(maxStep, n)); renderReplayDrawerContent(); };
+
+  const setStep = (n) => {
+    replayState.step = Math.max(0, Math.min(maxStep, n));
+    renderReplayDrawerContent();
+  };
   drawer.querySelector('#replay-slider').oninput = (e) => { stopReplayAuto(); setStep(Number(e.target.value)); };
   drawer.querySelector('#rep-prev').onclick = () => { stopReplayAuto(); setStep(replayState.step - 1); };
   drawer.querySelector('#rep-next').onclick = () => { stopReplayAuto(); setStep(replayState.step + 1); };
@@ -898,6 +990,53 @@ function renderReplayDrawerContent() {
       renderReplayDrawerContent();
     }
   };
+
+  drawer.querySelector('#btn-toggle-seat')?.addEventListener('click', () => {
+    const maxP = replayState.record?.mode === 'ffa_3p' ? 3 : 2;
+    replayState.targetPlayer = (replayState.targetPlayer % maxP) + 1;
+    renderReplayDrawerContent();
+  });
+
+  drawer.querySelector('#btn-run-analysis')?.addEventListener('click', async () => {
+    if (!deps.requestPostAnalysis || replayState.analyzing) return;
+    stopReplayAuto();
+    replayState.analyzing = true;
+    replayState.analysisProgress = 0;
+    renderReplayDrawerContent();
+    try {
+      const res = await deps.requestPostAnalysis({
+        modeId: replayState.record.mode,
+        h: replayState.record.h || '',
+        targetPlayer: replayState.targetPlayer,
+        onProgress: ({ current, total }) => {
+          if (!replayState.analyzing) return;
+          replayState.analysisProgress = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 100;
+          renderReplayDrawerContent();
+        }
+      });
+      if (replayState.open) {
+        replayState.analyzing = false;
+        replayState.analysisReport = res || null;
+        // 若有抓到失誤，自動跳轉到第一個失誤手數方便檢視
+        const firstMistake = res?.moves?.find(m => m.tag !== 'good');
+        if (firstMistake) replayState.step = firstMistake.ply;
+        renderReplayDrawerContent();
+      }
+    } catch (_) {
+      if (replayState.open) {
+        replayState.analyzing = false;
+        deps.onToast('覆盤分析逾時或已取消');
+        renderReplayDrawerContent();
+      }
+    }
+  });
+
+  drawer.querySelectorAll('[data-jump-ply]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopReplayAuto();
+      setStep(Number(btn.dataset.jumpPly));
+    });
+  });
 }
 
 function stopReplayAuto() {
