@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與確定性每日殘局生成 Worker (js/worker.js)
- * 版本：v3.2.6（3~7 步必勝精確迫殺求解器、動態星級 3步=1★~7步=5★、剔除2步以下題目）
+ * 版本：v3.3.0（權重星級 1★~5★、回傳 setupMoves 供共享快取、獨立出題不中斷、3~7 步精確迫殺求解）
  */
 
 import { CONFIG } from './config.js';
@@ -61,6 +61,16 @@ function createMulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+// 依權重決定今日目標星級：1★(35%) > 2★(28%) > 3★(20%) > 4★(12%) > 5★(5%)
+function pickWeightedTargetStars(dateKey) {
+  const roll = hashString32(`rolling_ttt_star_weight_${dateKey}`) % 100;
+  if (roll < 35) return 1;
+  if (roll < 63) return 2;
+  if (roll < 83) return 3;
+  if (roll < 95) return 4;
+  return 5;
 }
 
 function encodeStateKey(state, rootPlayer) {
@@ -324,7 +334,6 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
   if (legal.length === 0) return 0;
 
   if (state.turn === 1) {
-    // 玩家 1（進攻方）：優先檢查一步絕殺
     const win1 = getWinningMoves(state, 1).filter(c => legal.includes(c));
     if (win1.length > 0) {
       const val = MATE_SCORE - (state.ply + 1);
@@ -336,7 +345,6 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
       return 0;
     }
 
-    // 篩選能製造叫聽威脅的迫殺手（深度 <= 5 時亦納入中心戰術手）
     const forcingMoves = [];
     const quietMoves = [];
     for (const c of orderMoves(legal, -1)) {
@@ -364,7 +372,6 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
     memo.set(memoKey, finalVal);
     return finalVal;
   } else {
-    // 玩家 2（守關 AI 防守方）
     const win2 = getWinningMoves(state, 2).filter(c => legal.includes(c));
     if (win2.length > 0) {
       const val = -MATE_SCORE + (state.ply + 1);
@@ -374,13 +381,11 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
 
     const p1Threats = getWinningMoves(state, 1);
     if (p1Threats.length >= 2) {
-      // 雙邊聽牌無法單手全擋，玩家 1 下一手必勝
       const val = MATE_SCORE - (state.ply + 2);
       memo.set(memoKey, val);
       return val;
     }
 
-    // 若玩家 1 正在叫聽，防守方唯一合法抵抗只有封堵該威脅格
     const defenseCells = p1Threats.length === 1
       ? p1Threats.filter(c => legal.includes(c))
       : orderMoves(legal, -1);
@@ -436,41 +441,27 @@ function solvePuzzleExact(state, maxPlies = 13) {
   return { bestMove: -1, mateInPlies: null, winningFirstMoves: 0 };
 }
 
-/* ---------- 精選多星級輪轉殘局保底庫（3步=1★ ~ 7步=5★） ---------- */
+/* ---------- 精選輪轉殘局保底庫（嚴格 >= 3 步必勝） ---------- */
 const VERIFIED_FIFO_BANK = [
-  // 3 步必勝（5 手 -> 1 星）：雙重輪轉解封
   {
-    title: '雙重輪轉解封',
-    setupMoves: [0, 21, 10, 1, 12, 18, 16, 9]
+    title: '過期解封雙殺',
+    setupMoves: [20, 5, 12, 0, 6, 2, 7, 24]
   },
-  // 3 步必勝（5 手 -> 1 星）：三線連鎖迫殺
   {
-    title: '三線連鎖迫殺',
-    setupMoves: [24, 15, 6, 3, 12, 2, 16, 4]
+    title: '輪轉時間差',
+    setupMoves: [4, 21, 12, 20, 16, 22, 17, 0]
   },
-  // 4 步必勝（7 手 -> 2 星）：四重過期連環
   {
-    title: '四重過期連環',
-    setupMoves: [24, 13, 0, 21, 10, 1, 12, 18]
+    title: '四步連環迫殺',
+    setupMoves: [24, 15, 20, 5, 12, 0, 6, 2, 7, 19]
   },
-  // 5 步必勝（9 手 -> 3 星）：五步時空置換
   {
-    title: '五步時空置換',
-    setupMoves: [24, 13, 0, 21, 10, 1, 12, 18, 16, 2]
-  },
-  // 6 步必勝（11 手 -> 4 星）：六步深算封鎖
-  {
-    title: '六步深算封鎖',
-    setupMoves: [4, 2, 24, 13, 0, 21, 10, 1, 12, 18]
-  },
-  // 7 步必勝（13 手 -> 5 星）：七步極限輪轉
-  {
-    title: '七步極限輪轉',
-    setupMoves: [20, 3, 4, 2, 24, 13, 0, 21, 10, 1, 12, 18]
+    title: '五步時空輪轉',
+    setupMoves: [2, 10, 24, 15, 20, 5, 12, 0, 6, 2, 7, 19]
   }
 ];
 
-function buildPuzzleObject(dateKey, title, state, solveRes) {
+function buildPuzzleObject(dateKey, title, state, solveRes, setupMoves) {
   const plies = Math.max(5, solveRes.mateInPlies || 5);
   const stepsToWin = Math.ceil(plies / 2); // 3..7 步
   const stars = Math.max(1, Math.min(5, stepsToWin - 2)); // 3步=1★, 4步=2★, 5步=3★, 6步=4★, 7步=5★
@@ -482,15 +473,16 @@ function buildPuzzleObject(dateKey, title, state, solveRes) {
     stepsToWin,
     plies,
     bestFirstMove: solveRes.bestMove,
+    setupMoves: Array.isArray(setupMoves) ? setupMoves.slice() : [],
     state
   };
 }
 
-function generateDeterministicDailyPuzzle(dateKey, sessionId) {
+function generateDeterministicDailyPuzzle(dateKey) {
   const safeKey = String(dateKey || '2026-01-01');
-  const seed = hashString32(`rolling_ttt_daily_v326_${safeKey}`);
+  const targetStars = pickWeightedTargetStars(safeKey);
+  const seed = hashString32(`rolling_ttt_cloud_${safeKey}`);
   const rng = createMulberry32(seed);
-  const targetStars = (seed % 5) + 1; // 1..5 星輪替
 
   const titlesByStars = {
     1: ['三步輪轉殺', '雙重解封', '過期時間差'],
@@ -502,19 +494,17 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
 
   let bestAnyValid = null;
 
-  // 1. 確定性搜尋當日專屬 3~7 步（5~13 手）必勝殘局，嚴格排除 < 3 步
-  for (let attempt = 0; attempt < 260; attempt++) {
-    if (abortRequested || sessionId !== activeSessionId) break;
-
+  // 1. 獨立執行確定性搜尋（不受單機對戰 NEW_SESSION 中斷），嚴格排除 < 3 步
+  for (let attempt = 0; attempt < 280; attempt++) {
     let st = createInitialState('classic_1v1');
-    const setupPlies = 8 + Math.floor(rng() * 5) * 2; // 8, 10, 12, 14, 16 手
+    const setupMoves = [];
+    const setupPlies = 8 + Math.floor(rng() * 5) * 2; // 8..16 半手
     let ok = true;
 
     for (let p = 0; p < setupPlies; p++) {
       const legal = getLegalMoves(st);
       if (legal.length === 0) { ok = false; break; }
 
-      // 偏好中心與戰術連線格，提高形成連鎖迫殺的機率
       const weighted = [];
       for (const cell of legal) {
         const rank = MOVE_RANK_MAP[cell];
@@ -528,13 +518,13 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
         break;
       }
       st = moveRes.state;
+      setupMoves.push(chosen);
     }
 
     if (!ok || st.status !== 'playing' || st.turn !== 1) continue;
     if (hasImmediateThreat(st, 1) || hasImmediateThreat(st, 2)) continue;
 
     const solveRes = solvePuzzleExact(st, 13);
-    // 嚴格禁止 2 步必勝以下（plies < 5 代表 1 步或 2 步必勝，直接剔除）
     if (!solveRes.mateInPlies || solveRes.mateInPlies < 5 || solveRes.mateInPlies > 13) continue;
     if (solveRes.winningFirstMoves > 2) continue;
 
@@ -542,19 +532,19 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     const stars = Math.max(1, Math.min(5, stepsToWin - 2));
     const pool = titlesByStars[stars] || ['輪轉殘局'];
     const title = pool[seed % pool.length];
-    const candidate = buildPuzzleObject(safeKey, title, st, solveRes);
+    const candidate = buildPuzzleObject(safeKey, title, st, solveRes, setupMoves);
 
     if (stars === targetStars) {
       return candidate;
     }
-    if (!bestAnyValid || candidate.stepsToWin > bestAnyValid.stepsToWin) {
+    if (!bestAnyValid || Math.abs(candidate.stars - targetStars) < Math.abs(bestAnyValid.stars - targetStars)) {
       bestAnyValid = candidate;
     }
   }
 
   if (bestAnyValid) return bestAnyValid;
 
-  // 2. 保底題庫同樣經過求解器即時精算，確保必勝步數與星級 100% 吻合
+  // 2. 保底題庫即時精算驗證
   const verifiedBank = [];
   for (const item of VERIFIED_FIFO_BANK) {
     let st = createInitialState('classic_1v1');
@@ -567,7 +557,7 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     if (!valid || st.turn !== 1) continue;
     const solveRes = solvePuzzleExact(st, 13);
     if (solveRes.mateInPlies && solveRes.mateInPlies >= 5) {
-      verifiedBank.push(buildPuzzleObject(safeKey, item.title, st, solveRes));
+      verifiedBank.push(buildPuzzleObject(safeKey, item.title, st, solveRes, item.setupMoves));
     }
   }
 
@@ -577,13 +567,14 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
   }
 
   // 3. 絕對保底（3 步必勝 = 1 星）
+  const fbMoves = [20, 5, 12, 0, 6, 2, 7, 24];
   let fb = createInitialState('classic_1v1');
-  for (const m of [0, 21, 10, 1, 12, 18, 16, 9]) fb = applyMove(fb, m).state;
+  for (const m of fbMoves) fb = applyMove(fb, m).state;
   const fbSolve = solvePuzzleExact(fb, 13);
-  return buildPuzzleObject(safeKey, '雙重輪轉解封', fb, {
-    bestMove: fbSolve.bestMove >= 0 ? fbSolve.bestMove : 11,
+  return buildPuzzleObject(safeKey, '過期解封雙殺', fb, {
+    bestMove: fbSolve.bestMove >= 0 ? fbSolve.bestMove : 17,
     mateInPlies: Math.max(5, fbSolve.mateInPlies || 5)
-  });
+  }, fbMoves);
 }
 
 /* ---------- 取得行動順位對手清單 ---------- */
@@ -797,7 +788,7 @@ self.onmessage = (e) => {
     const sessionId = payload.sessionId || activeSessionId;
 
     if (type === 'GENERATE_DAILY_PUZZLE') {
-      const puzzle = generateDeterministicDailyPuzzle(payload.dateKey, sessionId);
+      const puzzle = generateDeterministicDailyPuzzle(payload.dateKey);
       self.postMessage({ reqId, type: 'RESULT', payload: { puzzle } });
     } else if (type === 'AI_MOVE') {
       self.postMessage({ reqId, type: 'RESULT', payload: handleAiMove({ ...payload, sessionId }) });
