@@ -1,6 +1,6 @@
 /**
- * 部件五：非阻塞式極小化極大 AI 與確定性每日殘局生成 Worker (js/worker.js)
- * 版本：v3.1.0（置換表視角隔離、修正三人局 maxPieces、位元遮罩威脅偵測、強化 1~5 星每日殘局）
+ * 部件五：非阻塞式極小化極大 / MaxN AI 與確定性每日殘局生成 Worker (js/worker.js)
+ * 版本：v3.2.1（修復三人混戰 AI 聯手問題：導入三方獨立利益評估與順位優先封堵）
  */
 
 import { CONFIG } from './config.js';
@@ -63,7 +63,6 @@ function createMulberry32(seed) {
   };
 }
 
-/* ---------- 視角隔離狀態雜湊鍵（含 rootPlayer 與 aliveMask，防 TT 污染） ---------- */
 function encodeStateKey(state, rootPlayer) {
   const aliveArr = Array.isArray(state?.alive) ? state.alive : [];
   let aliveMask = 0;
@@ -95,10 +94,10 @@ function ttSet(key, depth, score, flag, bestMove) {
   transpositionTable.set(key, { depth, score, flag, bestMove });
 }
 
-/* ---------- 盤面靜態評估（正確讀取各模式 maxPieces 並計算棋子壽命權重） ---------- */
-function evaluateBoard(state, rootPlayer) {
+/* ---------- 盤面靜態評估（對任意指定視角 player 獨立評估） ---------- */
+function evaluateForPlayer(state, targetPlayer) {
   if (state.status === 'won') {
-    return state.winner === rootPlayer ? MATE_SCORE - state.ply : -MATE_SCORE + state.ply;
+    return state.winner === targetPlayer ? MATE_SCORE - state.ply : -MATE_SCORE + state.ply;
   }
   if (state.status === 'draw') return 0;
 
@@ -109,7 +108,8 @@ function evaluateBoard(state, rootPlayer) {
 
   for (let p = 1; p < aliveArr.length; p++) {
     if (!aliveArr[p]) continue;
-    const sign = p === rootPlayer ? 1 : -1;
+    const isSelf = p === targetPlayer;
+    const sign = isSelf ? 1 : -1;
     const q = Array.isArray(queuesArr[p]) ? queuesArr[p] : [];
 
     for (let idx = 0; idx < q.length; idx++) {
@@ -121,7 +121,9 @@ function evaluateBoard(state, rootPlayer) {
 
     const winMoves = getWinningMoves(state, p);
     if (winMoves.length > 0) {
-      const threatVal = p === state.turn ? 460 : (winMoves.length >= 2 ? 360 : 210);
+      // 若對手下一手就要行動且有必殺點，給予極高負分迫使當前行動者阻擋
+      const isNextToAct = p === state.turn;
+      const threatVal = isNextToAct ? 680 : (winMoves.length >= 2 ? 420 : 260);
       score += sign * threatVal;
     }
   }
@@ -136,12 +138,12 @@ function orderMoves(moves, ttBestMove) {
   });
 }
 
-/* ---------- Alpha-Beta 極小化極大搜尋 ---------- */
+/* ---------- 雙人 Alpha-Beta 搜尋 ---------- */
 function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
   if (ctx.nodeBudget > 0 && ctx.nodes >= ctx.nodeBudget) {
     ctx.stopped = true;
-    return evaluateBoard(state, rootPlayer);
+    return evaluateForPlayer(state, rootPlayer);
   }
   if ((ctx.nodes & 255) === 0) {
     if (abortRequested || ctx.sessionId !== activeSessionId) {
@@ -150,12 +152,12 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
     }
     if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
       ctx.stopped = true;
-      return evaluateBoard(state, rootPlayer);
+      return evaluateForPlayer(state, rootPlayer);
     }
   }
 
   if (state.status !== 'playing' || depth <= 0) {
-    return evaluateBoard(state, rootPlayer);
+    return evaluateForPlayer(state, rootPlayer);
   }
 
   const key = encodeStateKey(state, rootPlayer);
@@ -197,7 +199,47 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
     const flag = bestScore <= origAlpha ? TT_UPPER : bestScore >= origBeta ? TT_LOWER : TT_EXACT;
     ttSet(key, depth, bestScore, flag, bestMove);
   }
-  return Number.isFinite(bestScore) ? bestScore : evaluateBoard(state, rootPlayer);
+  return Number.isFinite(bestScore) ? bestScore : evaluateForPlayer(state, rootPlayer);
+}
+
+/* ---------- 三人混戰 MaxN 獨立利益搜尋（每個玩家皆為自身利益最大化） ---------- */
+function maxn3p(state, depth, ctx) {
+  ctx.nodes++;
+  if ((ctx.nodes & 255) === 0) {
+    if (abortRequested || ctx.sessionId !== activeSessionId) {
+      ctx.stopped = true;
+      return [0, 0, 0, 0];
+    }
+    if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
+      ctx.stopped = true;
+      return [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
+    }
+  }
+
+  if (state.status !== 'playing' || depth <= 0) {
+    return [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
+  }
+
+  const legal = getLegalMoves(state);
+  if (legal.length === 0) return [0, 0, 0, 0];
+
+  const actor = state.turn;
+  const ordered = orderMoves(legal, -1);
+  let bestVec = null;
+
+  for (const cell of ordered) {
+    const res = applyMove(state, cell);
+    if (!res.valid) continue;
+    const vec = maxn3p(res.state, depth - 1, ctx);
+    if (ctx.stopped) break;
+
+    if (!bestVec || vec[actor] > bestVec[actor]) {
+      bestVec = vec;
+    }
+    if (bestVec[actor] > MATE_SCORE - 200) break;
+  }
+
+  return bestVec || [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
 }
 
 function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 0, sessionId = activeSessionId } = {}) {
@@ -212,12 +254,14 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 
   const rootPlayer = state.turn;
   const deadline = timeBudgetMs > 0 ? performance.now() + timeBudgetMs : 0;
   const ctx = { nodes: 0, nodeBudget, deadline, sessionId, stopped: false };
+  const is3p = state.modeId === 'ffa_3p';
 
   let bestMove = legal[0];
   let bestScore = -Infinity;
   let reachedDepth = 0;
+  const capDepth = is3p ? Math.min(maxDepth, 5) : maxDepth;
 
-  for (let d = 1; d <= maxDepth; d++) {
+  for (let d = 1; d <= capDepth; d++) {
     let iterBestMove = bestMove;
     let iterBestScore = -Infinity;
     const ordered = orderMoves(legal, bestMove);
@@ -225,7 +269,13 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 
     for (const cell of ordered) {
       const res = applyMove(state, cell);
       if (!res.valid) continue;
-      const sc = alphabeta(res.state, d - 1, -Infinity, Infinity, rootPlayer, ctx);
+      let sc = 0;
+      if (is3p) {
+        const vec = maxn3p(res.state, d - 1, ctx);
+        sc = vec[rootPlayer];
+      } else {
+        sc = alphabeta(res.state, d - 1, -Infinity, Infinity, rootPlayer, ctx);
+      }
       if (ctx.stopped) break;
       if (sc > iterBestScore) {
         iterBestScore = sc;
@@ -248,7 +298,7 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 
   return { bestMove, score: bestScore, mateInPlies, reachedDepth };
 }
 
-/* ---------- 確定性每日殘局生成器（台灣時間日期種子 ＋ 固定節點預算） ---------- */
+/* ---------- 確定性每日殘局生成器 ---------- */
 function generateDeterministicDailyPuzzle(dateKey, sessionId) {
   const safeKey = String(dateKey || '2026-01-01');
   const seed = hashString32(`rolling_ttt_daily_v31_${safeKey}`);
@@ -283,12 +333,10 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
     if (!validSetup || st.status !== 'playing' || st.turn !== 1) continue;
     if (hasImmediateThreat(st, 1)) continue;
 
-    // 固定節點預算（不使用時鐘），確保全服任何設備算出完全相同的盤面
     const rootEval = searchBestMove(st, { maxDepth: 11, timeBudgetMs: 0, nodeBudget: 24000, sessionId });
     const plies = rootEval.mateInPlies;
     if (!plies || plies < 3 || plies > 11 || plies % 2 === 0) continue;
 
-    // 抽樣檢查干擾項，確保不是隨便亂下都能贏
     const legal = getLegalMoves(st);
     let winningMovesCount = 0;
     const sampleStep = legal.length > 10 ? 2 : 1;
@@ -308,8 +356,8 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
 
     if (sampledCount > 0 && winningMovesCount / sampledCount > 0.35) continue;
 
-    const playerStepsToWin = Math.ceil(plies / 2); // 2 ~ 6 步
-    const stars = Math.max(1, Math.min(5, playerStepsToWin - 1)); // 1 ~ 5 星
+    const playerStepsToWin = Math.ceil(plies / 2);
+    const stars = Math.max(1, Math.min(5, playerStepsToWin - 1));
     const titlesByStars = {
       1: ['兩步絕殺', '雙邊聽牌', '活三迫殺'],
       2: ['三步連環', '輪轉時間差', '過期陷阱'],
@@ -348,7 +396,19 @@ function generateDeterministicDailyPuzzle(dateKey, sessionId) {
   };
 }
 
-/* ---------- AI 落子計算（位元遮罩威脅偵測 ＋ 自然難度分級） ---------- */
+/* ---------- 取得行動順位對手清單（下一位行動者最優先） ---------- */
+function getOpponentsInTurnOrder(state, myPlayer) {
+  const aliveArr = Array.isArray(state.alive) ? state.alive : [];
+  const totalPlayers = aliveArr.length - 1;
+  const order = [];
+  for (let offset = 1; offset < totalPlayers; offset++) {
+    const p = ((myPlayer - 1 + offset) % totalPlayers) + 1;
+    if (aliveArr[p]) order.push(p);
+  }
+  return order;
+}
+
+/* ---------- AI 落子計算（順位優先封堵 ＋ 獨立利益 MaxN 搜尋） ---------- */
 function handleAiMove(payload) {
   const { state, profileKey = 'lv2', sessionId } = payload;
   const fallbackProfiles = {
@@ -364,33 +424,29 @@ function handleAiMove(payload) {
 
   const myPlayer = state.turn;
 
-  // 1. 優先執行一步必殺
+  // 1. 自己能直接連線獲勝，立刻執行
   const myWinMoves = getWinningMoves(state, myPlayer);
   if (myWinMoves.length > 0) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
 
-  // 2. 依難度失誤率模擬人類破綻（置於強制封堵之前，讓入門/初階 AI 表現更自然）
+  // 2. 依難度失誤率模擬破綻
   const seed = (state.ply * 1315423911 + legal.length * 2654435761) >>> 0;
   const rand = ((seed ^ (seed >>> 16)) % 1000) / 1000;
   if (profile.blunderRate > 0 && rand < profile.blunderRate) {
     return { bestMove: legal[seed % legal.length], evalScore: 0, mateInPlies: null };
   }
 
-  // 3. 封堵所有活著對手的一步殺威脅（雙人與三人模式皆適用）
-  const dangerCells = new Set();
-  const aliveArr = Array.isArray(state.alive) ? state.alive : [];
-  for (let p = 1; p < aliveArr.length; p++) {
-    if (p === myPlayer || !aliveArr[p]) continue;
-    for (const c of getWinningMoves(state, p)) {
-      if (legal.includes(c)) dangerCells.add(c);
+  // 3. 按行動順位檢查對手威脅（優先封堵下一位就要行動的對手，避免兩個 AI 互放）
+  const orderedOpps = getOpponentsInTurnOrder(state, myPlayer);
+  for (const opp of orderedOpps) {
+    const oppWins = getWinningMoves(state, opp).filter(c => legal.includes(c));
+    if (oppWins.length > 0) {
+      return { bestMove: oppWins[0], evalScore: 0, mateInPlies: null };
     }
   }
-  if (dangerCells.size === 1) {
-    return { bestMove: [...dangerCells][0], evalScore: 0, mateInPlies: null };
-  }
 
-  // 4. 執行迭代深化 Alpha-Beta 搜尋
+  // 4. 執行搜尋（雙人 Alpha-Beta / 三人 MaxN）
   const searchRes = searchBestMove(state, {
     maxDepth: profile.maxDepth,
     timeBudgetMs: profile.timeBudgetMs,
@@ -399,7 +455,7 @@ function handleAiMove(payload) {
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
 
-/* ---------- 每日殘局單步驗證（支援所有合法必勝分支） ---------- */
+/* ---------- 每日殘局單步驗證 ---------- */
 function handlePuzzleStep(payload) {
   const { puzzleState, moveCell, maxRemainPlies = 11, sessionId } = payload;
   const afterPlayer = applyMove(puzzleState, moveCell);
@@ -436,7 +492,6 @@ function handlePuzzleStep(payload) {
   };
 }
 
-/* ---------- 每日殘局即時提示（針對當下盤面計算最佳步） ---------- */
 function handlePuzzleHint(payload) {
   const { puzzleState, maxRemainPlies = 11, sessionId } = payload;
   const res = searchBestMove(puzzleState, {
@@ -519,7 +574,6 @@ function handleAnalyzeGame(reqId, payload) {
   return { report: { valid: true, moves: analyzedMoves, blunders, missedWins, accuracy } };
 }
 
-/* ---------- Worker 訊息分派中心 ---------- */
 self.onmessage = (e) => {
   const { reqId, type, payload = {} } = e.data || {};
   try {
