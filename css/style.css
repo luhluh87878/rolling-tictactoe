@@ -1212,5 +1212,300 @@ input[type="range"] {
   width: min(100%, 420px, calc(100dvh - 305px));
   max-width: min(420px, calc(100dvh - 305px));
 }
+/* ==========================================================================
+   v3.4.2 覆盤糾正抽屜：零抖動固定高度、三色玩家分頁、中央分析遮罩、新落子與正解視覺標記
+   ========================================================================== */
+.replay-sheet-stable {
+  gap: 8px;
+}
+
+.replay-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.replay-seat-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.replay-seat-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 6px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-cell);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.replay-tab-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.replay-seat-tab.p1 .replay-tab-icon { color: var(--p1-color); }
+.replay-seat-tab.p2 .replay-tab-icon { color: var(--p2-color); }
+.replay-seat-tab.p3 .replay-tab-icon { color: var(--p3-color); }
+
+.replay-seat-tab.p1.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--p1-color);
+  color: var(--p1-color);
+}
+.replay-seat-tab.p2.active {
+  background: rgba(251, 113, 133, 0.18);
+  border-color: var(--p2-color);
+  color: var(--p2-color);
+}
+.replay-seat-tab.p3.active {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: var(--p3-color);
+  color: var(--p3-color);
+}
+
+.replay-board-stage {
+  position: relative;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.replay-loading-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: rgba(9, 14, 26, 0.82);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  z-index: 5;
+  padding: 16px;
+  text-align: center;
+}
+
+.replay-loading-overlay.hidden {
+  display: none;
+}
+
+.replay-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--accent);
+  animation: replaySpin 0.8s linear infinite;
+}
+
+@keyframes replaySpin {
+  to { transform: rotate(360deg); }
+}
+
+.replay-loading-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.replay-loading-pct {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-loading-track {
+  width: 78%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.replay-loading-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.12s ease-out;
+}
+
+.replay-legend-strip {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.replay-legend-strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.legend-dot.dot-new { background: var(--p1-color); }
+.legend-dot.dot-err { background: var(--danger); }
+.legend-dot.dot-best { background: #4ade80; }
+
+/* 棋盤格視覺化標記：新落子 / 失誤 / 正解殘影 */
+.replay-cell {
+  position: relative;
+}
+
+.replay-cell-new {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.replay-cell-blunder {
+  box-shadow: inset 0 0 0 2.5px var(--danger);
+  background: rgba(239, 68, 68, 0.18) !important;
+}
+
+.replay-cell-inacc {
+  box-shadow: inset 0 0 0 2.5px var(--p3-color);
+  background: rgba(251, 191, 36, 0.16) !important;
+}
+
+.replay-cell-best {
+  box-shadow: inset 0 0 0 2.5px #4ade80, 0 0 10px rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.16) !important;
+}
+
+.replay-ghost-piece {
+  opacity: 0.42;
+}
+.replay-ghost-piece.p1 { color: var(--p1-color); }
+.replay-ghost-piece.p2 { color: var(--p2-color); }
+.replay-ghost-piece.p3 { color: var(--p3-color); }
+
+.replay-cell-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  color: #0b1220;
+  pointer-events: none;
+}
+
+.replay-cell-badge.badge-new.p1 { background: var(--p1-color); }
+.replay-cell-badge.badge-new.p2 { background: var(--p2-color); }
+.replay-cell-badge.badge-new.p3 { background: var(--p3-color); }
+.replay-cell-badge.badge-err { background: var(--danger); color: #fff; }
+.replay-cell-badge.badge-inacc { background: var(--p3-color); color: #0b1220; }
+.replay-cell-badge.badge-best { background: #4ade80; color: #052e16; }
+
+/* 底部評比區：固定高度防止抽屜抖動 */
+.replay-analysis-panel {
+  min-height: 122px;
+}
+
+.replay-panel-card {
+  min-height: 122px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-cell);
+  border: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.replay-panel-card.is-themed {
+  background: var(--rp-bg);
+  border-color: var(--rp-border);
+}
+
+.replay-panel-center {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.replay-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.replay-player-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.replay-step-comment {
+  min-height: 36px;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.replay-comment-sub {
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+.replay-jump-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
+  min-height: 28px;
+  align-items: center;
+  padding-bottom: 2px;
+}
+
+.replay-jump-pill {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--pill-color);
+  border: 1px solid var(--pill-color);
+  cursor: pointer;
+}
+
+.replay-jump-pill.active {
+  background: var(--pill-color);
+  color: #0b1220;
+}
+
+.replay-perfect-note {
+  font-size: 12px;
+  color: #4ade80;
+  font-weight: 600;
+}
+
 
 
