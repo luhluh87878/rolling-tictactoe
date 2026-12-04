@@ -1,10 +1,9 @@
 /**
- * Service Worker：離線快取與版本清理 (sw.js)
- * 版本：v3.0.0（網路優先策略、ignoreSearch 離線相容、自動清除舊版快取）
+ * 5×5 輪轉井字棋 Service Worker (sw.js)
+ * 版本：v3.2.0（納入全 60 款圖鑑模組離線快取、自動清除舊快取）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.1.0';
-
+const CACHE_NAME = 'rolling-ttt-pwa-v3.2.0';
 
 const CORE_ASSETS = [
   './',
@@ -16,61 +15,51 @@ const CORE_ASSETS = [
   './js/account.js',
   './js/network.js',
   './js/cosmetics.js',
+  './js/catalog_env.js',
+  './js/catalog_pieces.js',
+  './js/catalog_vfx.js',
   './js/audio.js',
   './js/hub.js',
-  './js/worker.js',
-  './js/app.js'
+  './js/app.js',
+  './js/worker.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) =>
-        Promise.allSettled(
-          CORE_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'reload' })))
-        )
-      )
+      .then((cache) => cache.addAll(CORE_ASSETS))
       .then(() => self.skipWaiting())
+      .catch(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) =>
-        Promise.all(
-          keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-        )
-      )
+      .then((keys) => Promise.all(
+        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
-  // 外部連線（Firebase Auth / Realtime DB / CDN）直接放行，不攔截快取
-  if (url.origin !== location.origin) return;
+  const url = new URL(req.url);
+  // 僅快取同源靜態資源，Firebase 與外部 API 一律直連網路
+  if (url.origin !== self.location.origin) return;
 
-  // 網路優先（Network First）：有網路時抓取最新版並更新快取；斷網時自動讀取本機快取（忽略 ?v= 參數）
   event.respondWith(
-    fetch(event.request)
-      .then((networkRes) => {
-        if (networkRes && networkRes.status === 200) {
-          const copy = networkRes.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
         }
-        return networkRes;
+        return res;
       })
-      .catch(() =>
-        caches.match(event.request, { ignoreSearch: true }).then((cachedRes) => {
-          if (cachedRes) return cachedRes;
-          if (event.request.mode === 'navigate') {
-            return caches.match('./index.html', { ignoreSearch: true });
-          }
-          return Response.error();
-        })
-      )
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });
