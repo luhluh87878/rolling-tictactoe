@@ -1303,10 +1303,15 @@ function openRuleCornerModal() {
         </div>
       </div>
       <div class="legend-row" data-demo="winbeam">
-        <div class="legend-demo" id="demo-win-box" style="width:48px;height:48px;min-width:48px;flex-shrink:0;position:relative;padding:0;">
-          <div data-cell="0" style="position:absolute;left:22%;top:22%;width:4px;height:4px;"></div>
-          <div data-cell="1" style="position:absolute;left:78%;top:78%;width:4px;height:4px;"></div>
-          <svg id="demo-win-svg" class="winline-layer"></svg>
+        <div class="legend-demo" style="width:48px;height:48px;min-width:48px;flex-shrink:0;padding:0;display:flex;align-items:center;justify-content:center;">
+          <svg viewBox="0 0 48 48" style="width:48px;height:48px;display:block;">
+            <g stroke="var(--p1-color)" stroke-width="2" stroke-linecap="round" opacity="0.45">
+              <path d="M10 10L16 16M16 10L10 16"/>
+              <path d="M21 21L27 27M27 21L21 27"/>
+              <path d="M32 32L38 38M38 32L32 38"/>
+            </g>
+            <line id="demo-simple-line" x1="10" y1="10" x2="38" y2="38" stroke="var(--p1-color)" stroke-width="3.5" stroke-linecap="round" />
+          </svg>
         </div>
         <div class="legend-text">
           <strong>勝利連線（點擊示範）</strong>
@@ -1317,9 +1322,24 @@ function openRuleCornerModal() {
   `;
 
   openModal(html);
-  const winBox = document.getElementById('demo-win-box');
-  const winSvg = document.getElementById('demo-win-svg');
-  requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
+
+  const playSimpleWinLineDemo = () => {
+    const line = document.getElementById('demo-simple-line');
+    if (!line) return;
+    line.style.strokeDasharray = '44';
+    line.style.strokeDashoffset = '0';
+    if (typeof line.animate === 'function') {
+      line.animate(
+        [
+          { strokeDashoffset: 44, opacity: 0.3 },
+          { strokeDashoffset: 0, opacity: 1 }
+        ],
+        { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+      );
+    }
+  };
+
+  requestAnimationFrame(playSimpleWinLineDemo);
 
   document.getElementById('btn-close-modal').onclick = closeModal;
   document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
@@ -1329,10 +1349,9 @@ function openRuleCornerModal() {
         const box = document.getElementById('demo-vanish-box');
         const svg = document.getElementById('demo-vanish-svg');
         playSfx('vanish');
-        playVanishEffect(box, svg, 'vanish_star_burst', { keepPieceAfter: true });
+        playVanishEffect(box, svg, 'vanish_default', { keepPieceAfter: true });
       } else if (kind === 'winbeam') {
-        clearWinLine(winSvg);
-        requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
+        playSimpleWinLineDemo();
         playSfx('win');
       } else {
         playSfx('ui_click');
@@ -1340,6 +1359,7 @@ function openRuleCornerModal() {
     });
   });
 }
+
 
 function openModal(html) {
   const root = document.getElementById('modal-root');
