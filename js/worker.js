@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與確定性每日殘局生成 Worker (js/worker.js)
- * 版本：v3.3.0（權重星級 1★~5★、回傳 setupMoves 供共享快取、獨立出題不中斷、3~7 步精確迫殺求解）
+ * 版本：v3.3.1（移除步數灌水、戰術鄰接聚類出題、統一 6 層靜默手搜尋門檻）
  */
 
 import { CONFIG } from './config.js';
@@ -63,7 +63,6 @@ function createMulberry32(seed) {
   };
 }
 
-// 依權重決定今日目標星級：1★(35%) > 2★(28%) > 3★(20%) > 4★(12%) > 5★(5%)
 function pickWeightedTargetStars(dateKey) {
   const roll = hashString32(`rolling_ttt_star_weight_${dateKey}`) % 100;
   if (roll < 35) return 1;
@@ -317,7 +316,7 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 
 }
 
 /* ==========================================================================
- * 精確殘局迫殺求解器（支援 3~7 步 / 5~13 手深度必勝驗證）
+ * 精確殘局迫殺求解器（統一 remainPlies <= 6 門檻，與雲端腳本完全同構）
  * ========================================================================== */
 
 function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
@@ -353,13 +352,13 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
       const threats = getWinningMoves(res.state, 1);
       if (threats.length > 0) {
         forcingMoves.push({ cell: c, nextState: res.state, threatCount: threats.length });
-      } else if (remainPlies <= 5) {
+      } else if (remainPlies <= 6) {
         quietMoves.push({ cell: c, nextState: res.state });
       }
     }
 
     forcingMoves.sort((a, b) => b.threatCount - a.threatCount);
-    const candidates = remainPlies <= 5 ? [...forcingMoves, ...quietMoves] : forcingMoves;
+    const candidates = remainPlies <= 6 ? [...forcingMoves, ...quietMoves] : forcingMoves;
 
     let best = -Infinity;
     for (const item of candidates) {
@@ -441,29 +440,30 @@ function solvePuzzleExact(state, maxPlies = 13) {
   return { bestMove: -1, mateInPlies: null, winningFirstMoves: 0 };
 }
 
-/* ---------- 精選輪轉殘局保底庫（嚴格 >= 3 步必勝） ---------- */
-const VERIFIED_FIFO_BANK = [
-  {
-    title: '過期解封雙殺',
-    setupMoves: [20, 5, 12, 0, 6, 2, 7, 24]
-  },
-  {
-    title: '輪轉時間差',
-    setupMoves: [4, 21, 12, 20, 16, 22, 17, 0]
-  },
-  {
-    title: '四步連環迫殺',
-    setupMoves: [24, 15, 20, 5, 12, 0, 6, 2, 7, 19]
-  },
-  {
-    title: '五步時空輪轉',
-    setupMoves: [2, 10, 24, 15, 20, 5, 12, 0, 6, 2, 7, 19]
+function pickTacticalSetupMove(state, legal, rng) {
+  const weighted = [];
+  for (const cell of legal) {
+    const r = Math.floor(cell / 5);
+    const c = cell % 5;
+    let w = MOVE_RANK_MAP[cell] < 9 ? 4 : 1;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5 && state.board[nr * 5 + nc] !== 0) {
+          w += 3;
+        }
+      }
+    }
+    for (let k = 0; k < w; k++) weighted.push(cell);
   }
-];
+  return weighted[Math.floor(rng() * weighted.length)];
+}
 
 function buildPuzzleObject(dateKey, title, state, solveRes, setupMoves) {
-  const plies = Math.max(5, solveRes.mateInPlies || 5);
-  const stepsToWin = Math.ceil(plies / 2); // 3..7 步
+  const plies = solveRes.mateInPlies;
+  const stepsToWin = Math.ceil(plies / 2); // 3..7 步（絕無灌水）
   const stars = Math.max(1, Math.min(5, stepsToWin - 2)); // 3步=1★, 4步=2★, 5步=3★, 6步=4★, 7步=5★
   return {
     id: `daily_${dateKey}`,
@@ -481,7 +481,7 @@ function buildPuzzleObject(dateKey, title, state, solveRes, setupMoves) {
 function generateDeterministicDailyPuzzle(dateKey) {
   const safeKey = String(dateKey || '2026-01-01');
   const targetStars = pickWeightedTargetStars(safeKey);
-  const seed = hashString32(`rolling_ttt_cloud_${safeKey}`);
+  const seed = hashString32(`rolling_ttt_cloud_v331_${safeKey}`);
   const rng = createMulberry32(seed);
 
   const titlesByStars = {
@@ -494,24 +494,17 @@ function generateDeterministicDailyPuzzle(dateKey) {
 
   let bestAnyValid = null;
 
-  // 1. 獨立執行確定性搜尋（不受單機對戰 NEW_SESSION 中斷），嚴格排除 < 3 步
-  for (let attempt = 0; attempt < 280; attempt++) {
+  // 戰術聚類出題搜尋，嚴格要求實測 mateInPlies >= 5（至少 3 步必勝）
+  for (let attempt = 0; attempt < 900; attempt++) {
     let st = createInitialState('classic_1v1');
     const setupMoves = [];
-    const setupPlies = 8 + Math.floor(rng() * 5) * 2; // 8..16 半手
+    const setupPlies = 8 + Math.floor(rng() * 6) * 2; // 8..18 半手
     let ok = true;
 
     for (let p = 0; p < setupPlies; p++) {
       const legal = getLegalMoves(st);
       if (legal.length === 0) { ok = false; break; }
-
-      const weighted = [];
-      for (const cell of legal) {
-        const rank = MOVE_RANK_MAP[cell];
-        const w = rank < 9 ? 5 : rank < 13 ? 3 : 1;
-        for (let k = 0; k < w; k++) weighted.push(cell);
-      }
-      const chosen = weighted[Math.floor(rng() * weighted.length)];
+      const chosen = pickTacticalSetupMove(st, legal, rng);
       const moveRes = applyMove(st, chosen);
       if (!moveRes.valid || moveRes.state.status !== 'playing') {
         ok = false;
@@ -542,39 +535,7 @@ function generateDeterministicDailyPuzzle(dateKey) {
     }
   }
 
-  if (bestAnyValid) return bestAnyValid;
-
-  // 2. 保底題庫即時精算驗證
-  const verifiedBank = [];
-  for (const item of VERIFIED_FIFO_BANK) {
-    let st = createInitialState('classic_1v1');
-    let valid = true;
-    for (const m of item.setupMoves) {
-      const r = applyMove(st, m);
-      if (!r.valid || r.state.status !== 'playing') { valid = false; break; }
-      st = r.state;
-    }
-    if (!valid || st.turn !== 1) continue;
-    const solveRes = solvePuzzleExact(st, 13);
-    if (solveRes.mateInPlies && solveRes.mateInPlies >= 5) {
-      verifiedBank.push(buildPuzzleObject(safeKey, item.title, st, solveRes, item.setupMoves));
-    }
-  }
-
-  if (verifiedBank.length > 0) {
-    const matched = verifiedBank.find(p => p.stars === targetStars);
-    return matched || verifiedBank[seed % verifiedBank.length];
-  }
-
-  // 3. 絕對保底（3 步必勝 = 1 星）
-  const fbMoves = [20, 5, 12, 0, 6, 2, 7, 24];
-  let fb = createInitialState('classic_1v1');
-  for (const m of fbMoves) fb = applyMove(fb, m).state;
-  const fbSolve = solvePuzzleExact(fb, 13);
-  return buildPuzzleObject(safeKey, '過期解封雙殺', fb, {
-    bestMove: fbSolve.bestMove >= 0 ? fbSolve.bestMove : 17,
-    mateInPlies: Math.max(5, fbSolve.mateInPlies || 5)
-  }, fbMoves);
+  return bestAnyValid;
 }
 
 /* ---------- 取得行動順位對手清單 ---------- */
