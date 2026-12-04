@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.2.5（新增解謎主執行緒精準求解備援、修正殘局點擊與提示高亮零延遲回應）
+ * 版本：v3.2.6（解謎全星級顯示 1~4 落子順序、3~7 步精確迫殺求解、3步=1★~7步=5★）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -118,39 +118,116 @@ function computeFallbackAiMove(state) {
   return legal[0];
 }
 
-/* ---------- 主執行緒精準殘局求解器（確保點擊與提示 100% 即時回應且必勝） ---------- */
+/* ---------- 主執行緒精確殘局迫殺求解器（與 Worker 完全同構） ---------- */
 const PUZZLE_MATE = 100000;
+const PUZZLE_CENTER_ORDER = [
+  12, 6, 7, 8, 11, 13, 16, 17, 18,
+  2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23,
+  0, 4, 20, 24
+];
+const PUZZLE_RANK_MAP = (() => {
+  const m = new Uint8Array(25);
+  for (let i = 0; i < PUZZLE_CENTER_ORDER.length; i++) m[PUZZLE_CENTER_ORDER[i]] = i;
+  return m;
+})();
 
-function puzzleMinimax(state, depth, alpha, beta) {
+function orderPuzzleMoves(moves) {
+  return moves.slice().sort((a, b) => PUZZLE_RANK_MAP[a] - PUZZLE_RANK_MAP[b]);
+}
+
+function encodePuzzleKey(state) {
+  return `${state.turn}|${state.queues[1].join(',')}|${state.queues[2].join(',')}`;
+}
+
+function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
   if (state.status === 'won') {
     return state.winner === 1 ? PUZZLE_MATE - state.ply : -PUZZLE_MATE + state.ply;
   }
-  if (state.status === 'draw' || depth <= 0) return 0;
+  if (state.status === 'draw' || remainPlies <= 0) return 0;
+
+  const memoKey = `${remainPlies}|${encodePuzzleKey(state)}`;
+  const cached = memo.get(memoKey);
+  if (cached !== undefined) return cached;
 
   const legal = getLegalMoves(state);
   if (!legal.length) return 0;
 
-  const winNow = getWinningMoves(state, state.turn).filter(c => legal.includes(c));
-  const ordered = winNow.length
-    ? [...winNow, ...legal.filter(c => !winNow.includes(c))]
-    : legal;
+  if (state.turn === 1) {
+    const win1 = getWinningMoves(state, 1).filter(c => legal.includes(c));
+    if (win1.length > 0) {
+      const val = PUZZLE_MATE - (state.ply + 1);
+      memo.set(memoKey, val);
+      return val;
+    }
+    if (remainPlies === 1) {
+      memo.set(memoKey, 0);
+      return 0;
+    }
 
-  const isMax = state.turn === 1;
-  let best = isMax ? -Infinity : Infinity;
-  for (const cell of ordered) {
-    const res = applyMove(state, cell);
-    if (!res.valid) continue;
-    const sc = puzzleMinimax(res.state, depth - 1, alpha, beta);
-    if (isMax) {
+    const forcingMoves = [];
+    const quietMoves = [];
+    for (const c of orderPuzzleMoves(legal)) {
+      const res = applyMove(state, c);
+      if (!res.valid) continue;
+      const threats = getWinningMoves(res.state, 1);
+      if (threats.length > 0) {
+        forcingMoves.push({ nextState: res.state, threatCount: threats.length });
+      } else if (remainPlies <= 5) {
+        quietMoves.push({ nextState: res.state });
+      }
+    }
+
+    forcingMoves.sort((a, b) => b.threatCount - a.threatCount);
+    const candidates = remainPlies <= 5 ? [...forcingMoves, ...quietMoves] : forcingMoves;
+
+    let best = -Infinity;
+    for (const item of candidates) {
+      const sc = puzzleMinimaxExact(item.nextState, remainPlies - 1, alpha, beta, memo);
       if (sc > best) best = sc;
       if (best > alpha) alpha = best;
-    } else {
-      if (sc < best) best = sc;
-      if (best < beta) beta = best;
+      if (alpha >= beta) break;
     }
-    if (alpha >= beta) break;
+    const finalVal = Number.isFinite(best) ? best : 0;
+    memo.set(memoKey, finalVal);
+    return finalVal;
+  } else {
+    const win2 = getWinningMoves(state, 2).filter(c => legal.includes(c));
+    if (win2.length > 0) {
+      const val = -PUZZLE_MATE + (state.ply + 1);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    const p1Threats = getWinningMoves(state, 1);
+    if (p1Threats.length >= 2) {
+      const val = PUZZLE_MATE - (state.ply + 2);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    const defenseCells = p1Threats.length === 1
+      ? p1Threats.filter(c => legal.includes(c))
+      : orderPuzzleMoves(legal);
+
+    if (defenseCells.length === 0) {
+      const val = PUZZLE_MATE - (state.ply + 2);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    let worst = Infinity;
+    for (const c of defenseCells) {
+      const res = applyMove(state, c);
+      if (!res.valid) continue;
+      const sc = puzzleMinimaxExact(res.state, remainPlies - 1, alpha, beta, memo);
+      if (sc < worst) worst = sc;
+      if (worst < beta) beta = worst;
+      if (alpha >= beta) break;
+    }
+    const finalVal = Number.isFinite(worst) ? worst : 0;
+    memo.set(memoKey, finalVal);
+    return finalVal;
   }
-  return Number.isFinite(best) ? best : 0;
 }
 
 function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
@@ -166,14 +243,28 @@ function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
   const legalOpp = getLegalMoves(afterPlayer.state);
   if (!legalOpp.length) return { validMove: true, blunder: true, solved: false, replyMove: -1 };
 
-  const searchDepth = Math.max(1, maxRemainPlies - 1);
-  let worstScoreForPlayer = Infinity;
-  let bestOppMove = legalOpp[0];
+  const oppWin = getWinningMoves(afterPlayer.state, 2).filter(c => legalOpp.includes(c));
+  if (oppWin.length > 0) {
+    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
+  }
 
-  for (const oppCell of legalOpp) {
+  const p1Threats = getWinningMoves(afterPlayer.state, 1);
+  const defenseCells = p1Threats.length === 1
+    ? p1Threats.filter(c => legalOpp.includes(c))
+    : orderPuzzleMoves(legalOpp);
+
+  if (defenseCells.length === 0) {
+    return { validMove: true, blunder: false, solved: false, replyMove: legalOpp[0] };
+  }
+
+  const memo = new Map();
+  let worstScoreForPlayer = Infinity;
+  let bestOppMove = defenseCells[0];
+
+  for (const oppCell of defenseCells) {
     const afterOpp = applyMove(afterPlayer.state, oppCell);
     if (!afterOpp.valid) continue;
-    const sc = puzzleMinimax(afterOpp.state, searchDepth - 1, -Infinity, Infinity);
+    const sc = puzzleMinimaxExact(afterOpp.state, Math.max(0, maxRemainPlies - 2), -Infinity, Infinity, memo);
     if (sc < worstScoreForPlayer) {
       worstScoreForPlayer = sc;
       bestOppMove = oppCell;
@@ -191,12 +282,13 @@ function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
 function findPuzzleHintLocal(puzzleState, maxRemainPlies) {
   const legal = getLegalMoves(puzzleState);
   if (!legal.length) return -1;
+  const memo = new Map();
   let bestCell = -1;
   let bestScore = -Infinity;
-  for (const cell of legal) {
+  for (const cell of orderPuzzleMoves(legal)) {
     const res = applyMove(puzzleState, cell);
     if (!res.valid) continue;
-    const sc = puzzleMinimax(res.state, Math.max(0, maxRemainPlies - 1), -Infinity, Infinity);
+    const sc = puzzleMinimaxExact(res.state, Math.max(0, maxRemainPlies - 1), -Infinity, Infinity, memo);
     if (sc > bestScore) {
       bestScore = sc;
       bestCell = cell;
@@ -207,17 +299,18 @@ function findPuzzleHintLocal(puzzleState, maxRemainPlies) {
 
 function buildFallbackDailyPuzzle(dateKey) {
   let st = createInitialState('classic_1v1');
-  for (const m of [0, 4, 1, 9, 11, 20, 12, 24]) {
+  for (const m of [0, 21, 10, 1, 12, 18, 16, 9]) {
     st = applyMove(st, m).state;
   }
+  const bestFirstMove = findPuzzleHintLocal(st, 5);
   return {
     id: `daily_${dateKey}_fb`,
     dateKey,
-    title: '雙邊聽牌',
+    title: '雙重輪轉解封',
     stars: 1,
-    stepsToWin: 2,
-    plies: 3,
-    bestFirstMove: 13,
+    stepsToWin: 3,
+    plies: 5,
+    bestFirstMove: bestFirstMove >= 0 ? bestFirstMove : 11,
     state: st
   };
 }
@@ -532,7 +625,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.2.5', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.2.6', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -606,9 +699,14 @@ async function ensureDailyPuzzleLoaded() {
   if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) return cachedDailyPuzzle;
   if (generatingDailyPromise) return generatingDailyPromise;
 
-  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 3500)
+  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 4500)
     .then((res) => {
-      cachedDailyPuzzle = res?.puzzle || buildFallbackDailyPuzzle(dateKey);
+      const p = res?.puzzle;
+      if (p && p.stepsToWin >= 3) {
+        cachedDailyPuzzle = p;
+      } else {
+        cachedDailyPuzzle = buildFallbackDailyPuzzle(dateKey);
+      }
       return cachedDailyPuzzle;
     })
     .catch(() => {
@@ -911,7 +1009,7 @@ function renderArenaControls() {
           const res = await sendWorkerRequest('PUZZLE_HINT', {
             puzzleState: session.state,
             maxRemainPlies: session.remainPlies
-          }, null, 1200);
+          }, null, 1500);
           hintCell = res?.hintCell ?? -1;
         } catch (_) {
           hintCell = findPuzzleHintLocal(session.state, session.remainPlies);
@@ -926,7 +1024,7 @@ function renderArenaControls() {
           BoardPool.sync(session.state, session.appearances, {
             interactable: true,
             hintCell: session.hintCell,
-            showOrder: session.puzzle.stars <= 2
+            showOrder: true
           });
         }
       } finally {
@@ -1072,7 +1170,6 @@ async function startDailyPuzzleSession() {
   try {
     const puzzle = await ensureDailyPuzzleLoaded();
     const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
-    const showOrder = puzzle.stars <= 2;
 
     session = {
       type: 'daily_puzzle',
@@ -1098,16 +1195,13 @@ async function startDailyPuzzleSession() {
     enterArenaUI(`每日殘局 · ${renderStarsText(puzzle.stars)}`);
 
     const hintBar = document.getElementById('arena-hint-bar');
-    const orderNote = showOrder
-      ? '棋子右上角 1~4 為落子順序（1 號下一手會消失）。'
-      : '高星級挑戰已隱藏序號（僅保留最舊虛線框），請自行推算輪轉順序！';
-    hintBar.textContent = `【${puzzle.title}｜${puzzle.stepsToWin} 步必勝】${orderNote}`;
+    hintBar.textContent = `【${puzzle.title}｜${puzzle.stepsToWin} 步必勝】棋子右上角 1~4 為落子順序（1 號虛線框下一手會消失）。`;
     hintBar.classList.remove('hidden');
 
     renderSeatPlaques();
     renderArenaControls();
     updateArenaStatusText();
-    BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder, forceRedraw: true });
+    BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true, forceRedraw: true });
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -1188,7 +1282,6 @@ async function onBoardCellClick(cell) {
 
   if (session.type === 'daily_puzzle') {
     inputLocked = true;
-    const showOrder = session.puzzle.stars <= 2;
     try {
       let res = null;
       try {
@@ -1196,7 +1289,7 @@ async function onBoardCellClick(cell) {
           puzzleState: session.state,
           moveCell: cell,
           maxRemainPlies: session.remainPlies
-        }, null, 1500);
+        }, null, 1800);
       } catch (_) {
         res = evaluatePuzzleStepLocal(session.state, cell, session.remainPlies);
       }
@@ -1208,7 +1301,7 @@ async function onBoardCellClick(cell) {
         BoardPool.sync(session.state, session.appearances, {
           interactable: true,
           hintCell: session.hintCell,
-          showOrder
+          showOrder: true
         });
         return;
       }
@@ -1225,7 +1318,7 @@ async function onBoardCellClick(cell) {
         const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow());
         const trophies = await collectAndAutoClaimNewTrophies();
 
-        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder });
+        BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder: true });
         updateArenaStatusText();
 
         await new Promise(r => setTimeout(r, 850));
@@ -1256,7 +1349,7 @@ async function onBoardCellClick(cell) {
 
       renderSeatPlaques();
       updateArenaStatusText();
-      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder });
+      BoardPool.sync(session.state, session.appearances, { interactable: true, showOrder: true });
     } finally {
       inputLocked = false;
     }
@@ -1479,7 +1572,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.2.5').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.2.6').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
