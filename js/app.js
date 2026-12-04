@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.2.6（解謎全星級顯示 1~4 落子順序、3~7 步精確迫殺求解、3步=1★~7步=5★）
+ * 版本：v3.3.0（三層每日殘局共享快取：雲端 JSON -> Firebase 共享鎖 -> 背景補算；全星級顯示 1~4 序號）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -72,6 +72,9 @@ let workerHealthy = false;
 let workerReqSeq = 0;
 let workerSessionId = `sess_${Date.now()}`;
 const pendingWorkerReqs = new Map();
+
+let resolveAuthReady = null;
+const authReadyPromise = new Promise((resolve) => { resolveAuthReady = resolve; });
 
 let cachedDailyPuzzle = null;
 let generatingDailyPromise = null;
@@ -298,19 +301,45 @@ function findPuzzleHintLocal(puzzleState, maxRemainPlies) {
 }
 
 function buildFallbackDailyPuzzle(dateKey) {
+  const setupMoves = [20, 5, 12, 0, 6, 2, 7, 24];
   let st = createInitialState('classic_1v1');
-  for (const m of [0, 21, 10, 1, 12, 18, 16, 9]) {
+  for (const m of setupMoves) {
     st = applyMove(st, m).state;
   }
   const bestFirstMove = findPuzzleHintLocal(st, 5);
   return {
     id: `daily_${dateKey}_fb`,
     dateKey,
-    title: '雙重輪轉解封',
+    title: '過期解封雙殺',
     stars: 1,
     stepsToWin: 3,
     plies: 5,
-    bestFirstMove: bestFirstMove >= 0 ? bestFirstMove : 11,
+    bestFirstMove: bestFirstMove >= 0 ? bestFirstMove : 17,
+    setupMoves,
+    state: st
+  };
+}
+
+function hydratePuzzleFromMoves(raw, dateKey) {
+  if (!raw || !Array.isArray(raw.setupMoves) || raw.setupMoves.length === 0) return null;
+  let st = createInitialState('classic_1v1');
+  for (const m of raw.setupMoves) {
+    const res = applyMove(st, Number(m));
+    if (!res.valid || res.state.status !== 'playing') return null;
+    st = res.state;
+  }
+  const plies = Math.max(5, Number(raw.plies) || 5);
+  const stepsToWin = Math.ceil(plies / 2);
+  const stars = Math.max(1, Math.min(5, stepsToWin - 2));
+  return {
+    id: `daily_${dateKey}`,
+    dateKey,
+    title: String(raw.title || '每日輪轉殘局'),
+    stars,
+    stepsToWin,
+    plies,
+    bestFirstMove: Number(raw.bestFirstMove ?? -1),
+    setupMoves: raw.setupMoves.map(Number),
     state: st
   };
 }
@@ -625,7 +654,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.2.6', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.3.0', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -694,26 +723,80 @@ function cancelWorkerAll() {
   pendingWorkerReqs.clear();
 }
 
+/* ---------- 三層每日殘局讀取（雲端 JSON -> Firebase 共享 -> 背景補算並鎖定） ---------- */
 async function ensureDailyPuzzleLoaded() {
   const dateKey = getTaiwanDateKey(getServerNow());
   if (cachedDailyPuzzle && cachedDailyPuzzle.dateKey === dateKey) return cachedDailyPuzzle;
   if (generatingDailyPromise) return generatingDailyPromise;
 
-  generatingDailyPromise = sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 4500)
-    .then((res) => {
-      const p = res?.puzzle;
-      if (p && p.stepsToWin >= 3) {
-        cachedDailyPuzzle = p;
-      } else {
-        cachedDailyPuzzle = buildFallbackDailyPuzzle(dateKey);
+  generatingDailyPromise = (async () => {
+    // 1. 優先讀取 GitHub Actions 凌晨產生的靜態題目檔（0 算力、秒開）
+    try {
+      const resp = await fetch(`./daily_puzzle.json?d=${dateKey}`, { cache: 'no-store' });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json?.dateKey === dateKey) {
+          const hydrated = hydratePuzzleFromMoves(json, dateKey);
+          if (hydrated) {
+            cachedDailyPuzzle = hydrated;
+            return cachedDailyPuzzle;
+          }
+        }
       }
-      return cachedDailyPuzzle;
-    })
-    .catch(() => {
-      cachedDailyPuzzle = buildFallbackDailyPuzzle(dateKey);
-      return cachedDailyPuzzle;
-    })
-    .finally(() => { generatingDailyPromise = null; });
+    } catch (_) {}
+
+    // 2. 等待 Firebase 登入就緒後，讀取全體玩家共享快取
+    const fb = await authReadyPromise;
+    const db = fb?.db || null;
+    if (db) {
+      try {
+        const snap = await db.ref(`daily_puzzles/${dateKey}`).once('value');
+        if (snap.exists()) {
+          const hydrated = hydratePuzzleFromMoves(snap.val(), dateKey);
+          if (hydrated) {
+            cachedDailyPuzzle = hydrated;
+            return cachedDailyPuzzle;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. 跨日空檔補位：由第一位進入的玩家算出並原子鎖定寫入 Firebase 共享給所有人
+    let generated = null;
+    try {
+      const res = await sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 4500);
+      if (res?.puzzle && res.puzzle.stepsToWin >= 3) generated = res.puzzle;
+    } catch (_) {}
+    if (!generated) generated = buildFallbackDailyPuzzle(dateKey);
+
+    if (db && Array.isArray(generated.setupMoves) && generated.setupMoves.length > 0) {
+      try {
+        const tx = await db.ref(`daily_puzzles/${dateKey}`).transaction((cur) => {
+          if (cur !== null) return undefined;
+          return {
+            dateKey,
+            title: generated.title,
+            stars: generated.stars,
+            stepsToWin: generated.stepsToWin,
+            plies: generated.plies,
+            bestFirstMove: generated.bestFirstMove,
+            setupMoves: generated.setupMoves
+          };
+        });
+        const shared = tx.snapshot?.val();
+        const hydratedShared = hydratePuzzleFromMoves(shared, dateKey);
+        if (hydratedShared) {
+          cachedDailyPuzzle = hydratedShared;
+          return cachedDailyPuzzle;
+        }
+      } catch (_) {}
+    }
+
+    cachedDailyPuzzle = generated;
+    return cachedDailyPuzzle;
+  })().finally(() => {
+    generatingDailyPromise = null;
+  });
 
   return generatingDailyPromise;
 }
@@ -1399,8 +1482,8 @@ function openRuleCornerModal() {
       <button type="button" class="btn-ghost btn-xs" id="btn-close-modal">關閉</button>
     </div>
     <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
-      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝（初始 3 分鐘，每步 +5 秒）。</li>
-      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆獲勝（初始 2 分鐘，每步 +3 秒）；超時者棋子清空淘汰，剩下兩人繼續打。</li>
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆棋子</strong>，連成 4 顆獲勝（初始 30 秒，每步 +2 秒）。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆棋子</strong>，誰先連成 3 顆獲勝（初始 20 秒，每步 +1 秒）；超時者棋子清空淘汰，剩下兩人繼續打。</li>
       <li><strong>輪轉消失規則</strong>：場上棋子滿了之後，再下新一顆時「最舊的那顆」會先消失，而且當回合不能立刻重下剛消失的那一格。</li>
     </ul>
     <h4 style="font-size:13px;">畫面提示圖例（點擊可重播動畫）</h4>
@@ -1522,7 +1605,7 @@ async function renderDailyPuzzleLobbyCard() {
   const dateKey = getTaiwanDateKey(getServerNow());
   document.getElementById('puzzle-date-tag').textContent = dateKey;
   const box = document.getElementById('puzzle-card-meta');
-  box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">引擎正在演算並驗證今日殘局…</div>`;
+  box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">正在載入今日殘局…</div>`;
 
   const p = await ensureDailyPuzzleLoaded();
   const user = getCurrentUser();
@@ -1572,7 +1655,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.2.6').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.3.0').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1682,12 +1765,15 @@ async function bootstrap() {
   };
 
   initWorker();
+
+  // 先嘗試從靜態 daily_puzzle.json 秒讀，若無則等待 Firebase 登入後讀共享快取
   ensureDailyPuzzleLoaded().then(() => {
     if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
   }).catch(() => {});
 
   const fb = await lazyInitFirebase();
   await initAccount(fb);
+  resolveAuthReady(fb);
 
   subscribeAccount((user) => {
     if (!user) return;
