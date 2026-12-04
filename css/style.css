@@ -1193,4 +1193,24 @@ input[type="range"] {
   border-radius: 10px;
   overflow: visible;
 }
+/* ==========================================================================
+   v3.2.5 解謎與教學模式手機螢幕高度自適應（防止頂部標題與離開鈕被裁切）
+   ========================================================================== */
+.game-arena {
+  min-height: 0;
+  gap: 6px;
+}
+
+.arena-hint-bar {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.game-arena:has(.arena-hint-bar:not(.hidden)) .board-wrapper {
+  width: min(100%, 420px, calc(100dvh - 305px));
+  max-width: min(420px, calc(100dvh - 305px));
+}
+
 
