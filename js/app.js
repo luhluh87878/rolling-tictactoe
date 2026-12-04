@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.3.0（三層每日殘局共享快取：雲端 JSON -> Firebase 共享鎖 -> 背景補算；全星級顯示 1~4 序號）
+ * 版本：v3.3.1（修正步數實測校準、統一 6 層靜默手搜尋門檻、優先同步雲端 daily_puzzle.json）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -121,7 +121,7 @@ function computeFallbackAiMove(state) {
   return legal[0];
 }
 
-/* ---------- 主執行緒精確殘局迫殺求解器（與 Worker 完全同構） ---------- */
+/* ---------- 主執行緒精確殘局迫殺求解器（與雲端腳本及 Worker 完全同構） ---------- */
 const PUZZLE_MATE = 100000;
 const PUZZLE_CENTER_ORDER = [
   12, 6, 7, 8, 11, 13, 16, 17, 18,
@@ -175,13 +175,13 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
       const threats = getWinningMoves(res.state, 1);
       if (threats.length > 0) {
         forcingMoves.push({ nextState: res.state, threatCount: threats.length });
-      } else if (remainPlies <= 5) {
+      } else if (remainPlies <= 6) {
         quietMoves.push({ nextState: res.state });
       }
     }
 
     forcingMoves.sort((a, b) => b.threatCount - a.threatCount);
-    const candidates = remainPlies <= 5 ? [...forcingMoves, ...quietMoves] : forcingMoves;
+    const candidates = remainPlies <= 6 ? [...forcingMoves, ...quietMoves] : forcingMoves;
 
     let best = -Infinity;
     for (const item of candidates) {
@@ -231,6 +231,28 @@ function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
     memo.set(memoKey, finalVal);
     return finalVal;
   }
+}
+
+function solvePuzzleExactLocal(state, maxPlies = 13) {
+  const legal = getLegalMoves(state);
+  if (!legal.length) return { bestMove: -1, mateInPlies: null };
+  const memo = new Map();
+  let bestCell = -1;
+  let bestScore = -Infinity;
+  for (const cell of orderPuzzleMoves(legal)) {
+    const res = applyMove(state, cell);
+    if (!res.valid) continue;
+    const sc = puzzleMinimaxExact(res.state, maxPlies - 1, -Infinity, Infinity, memo);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestCell = cell;
+    }
+  }
+  if (bestScore > PUZZLE_MATE - 200) {
+    const winPly = PUZZLE_MATE - bestScore;
+    return { bestMove: bestCell, mateInPlies: Math.max(1, winPly - state.ply) };
+  }
+  return { bestMove: -1, mateInPlies: null };
 }
 
 function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
@@ -283,41 +305,8 @@ function evaluatePuzzleStepLocal(puzzleState, moveCell, maxRemainPlies) {
 }
 
 function findPuzzleHintLocal(puzzleState, maxRemainPlies) {
-  const legal = getLegalMoves(puzzleState);
-  if (!legal.length) return -1;
-  const memo = new Map();
-  let bestCell = -1;
-  let bestScore = -Infinity;
-  for (const cell of orderPuzzleMoves(legal)) {
-    const res = applyMove(puzzleState, cell);
-    if (!res.valid) continue;
-    const sc = puzzleMinimaxExact(res.state, Math.max(0, maxRemainPlies - 1), -Infinity, Infinity, memo);
-    if (sc > bestScore) {
-      bestScore = sc;
-      bestCell = cell;
-    }
-  }
-  return bestScore > PUZZLE_MATE - 200 ? bestCell : computeFallbackAiMove(puzzleState);
-}
-
-function buildFallbackDailyPuzzle(dateKey) {
-  const setupMoves = [20, 5, 12, 0, 6, 2, 7, 24];
-  let st = createInitialState('classic_1v1');
-  for (const m of setupMoves) {
-    st = applyMove(st, m).state;
-  }
-  const bestFirstMove = findPuzzleHintLocal(st, 5);
-  return {
-    id: `daily_${dateKey}_fb`,
-    dateKey,
-    title: '過期解封雙殺',
-    stars: 1,
-    stepsToWin: 3,
-    plies: 5,
-    bestFirstMove: bestFirstMove >= 0 ? bestFirstMove : 17,
-    setupMoves,
-    state: st
-  };
+  const res = solvePuzzleExactLocal(puzzleState, Math.max(1, maxRemainPlies));
+  return res.bestMove >= 0 ? res.bestMove : computeFallbackAiMove(puzzleState);
 }
 
 function hydratePuzzleFromMoves(raw, dateKey) {
@@ -328,7 +317,11 @@ function hydratePuzzleFromMoves(raw, dateKey) {
     if (!res.valid || res.state.status !== 'playing') return null;
     st = res.state;
   }
-  const plies = Math.max(5, Number(raw.plies) || 5);
+  // 以求解器現場實測真實最短必勝半手數，徹底杜絕灌水步數
+  const exact = solvePuzzleExactLocal(st, 13);
+  if (!exact.mateInPlies || exact.mateInPlies < 5) return null;
+
+  const plies = exact.mateInPlies;
   const stepsToWin = Math.ceil(plies / 2);
   const stars = Math.max(1, Math.min(5, stepsToWin - 2));
   return {
@@ -338,7 +331,7 @@ function hydratePuzzleFromMoves(raw, dateKey) {
     stars,
     stepsToWin,
     plies,
-    bestFirstMove: Number(raw.bestFirstMove ?? -1),
+    bestFirstMove: exact.bestMove,
     setupMoves: raw.setupMoves.map(Number),
     state: st
   };
@@ -654,7 +647,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.3.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.3.1', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -730,9 +723,9 @@ async function ensureDailyPuzzleLoaded() {
   if (generatingDailyPromise) return generatingDailyPromise;
 
   generatingDailyPromise = (async () => {
-    // 1. 優先讀取 GitHub Actions 凌晨產生的靜態題目檔（0 算力、秒開）
+    // 1. 優先讀取 GitHub Actions 凌晨產生的靜態題目檔
     try {
-      const resp = await fetch(`./daily_puzzle.json?d=${dateKey}`, { cache: 'no-store' });
+      const resp = await fetch(`./daily_puzzle.json?t=${Date.now()}`, { cache: 'no-store' });
       if (resp.ok) {
         const json = await resp.json();
         if (json?.dateKey === dateKey) {
@@ -745,7 +738,7 @@ async function ensureDailyPuzzleLoaded() {
       }
     } catch (_) {}
 
-    // 2. 等待 Firebase 登入就緒後，讀取全體玩家共享快取
+    // 2. 等待 Firebase 登入就緒後，讀取全體玩家共享快取（若為舊版灌水題則自動忽略並重算）
     const fb = await authReadyPromise;
     const db = fb?.db || null;
     if (db) {
@@ -761,34 +754,32 @@ async function ensureDailyPuzzleLoaded() {
       } catch (_) {}
     }
 
-    // 3. 跨日空檔補位：由第一位進入的玩家算出並原子鎖定寫入 Firebase 共享給所有人
+    // 3. 跨日空檔補位：由第一位進入的玩家算出真實 >= 3 步殘局並寫入共享
     let generated = null;
     try {
-      const res = await sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 4500);
-      if (res?.puzzle && res.puzzle.stepsToWin >= 3) generated = res.puzzle;
+      const res = await sendWorkerRequest('GENERATE_DAILY_PUZZLE', { dateKey }, null, 6000);
+      if (res?.puzzle && res.puzzle.plies >= 5) {
+        generated = hydratePuzzleFromMoves(res.puzzle, dateKey) || res.puzzle;
+      }
     } catch (_) {}
-    if (!generated) generated = buildFallbackDailyPuzzle(dateKey);
 
-    if (db && Array.isArray(generated.setupMoves) && generated.setupMoves.length > 0) {
+    if (generated && db && Array.isArray(generated.setupMoves) && generated.setupMoves.length > 0) {
       try {
-        const tx = await db.ref(`daily_puzzles/${dateKey}`).transaction((cur) => {
-          if (cur !== null) return undefined;
-          return {
-            dateKey,
-            title: generated.title,
-            stars: generated.stars,
-            stepsToWin: generated.stepsToWin,
-            plies: generated.plies,
-            bestFirstMove: generated.bestFirstMove,
-            setupMoves: generated.setupMoves
-          };
-        });
-        const shared = tx.snapshot?.val();
-        const hydratedShared = hydratePuzzleFromMoves(shared, dateKey);
-        if (hydratedShared) {
-          cachedDailyPuzzle = hydratedShared;
+        const snap = await db.ref(`daily_puzzles/${dateKey}`).once('value');
+        const existingValid = snap.exists() ? hydratePuzzleFromMoves(snap.val(), dateKey) : null;
+        if (existingValid) {
+          cachedDailyPuzzle = existingValid;
           return cachedDailyPuzzle;
         }
+        await db.ref(`daily_puzzles/${dateKey}`).set({
+          dateKey,
+          title: generated.title,
+          stars: generated.stars,
+          stepsToWin: generated.stepsToWin,
+          plies: generated.plies,
+          bestFirstMove: generated.bestFirstMove,
+          setupMoves: generated.setupMoves
+        });
       } catch (_) {}
     }
 
@@ -1252,6 +1243,10 @@ async function startDailyPuzzleSession() {
 
   try {
     const puzzle = await ensureDailyPuzzleLoaded();
+    if (!puzzle) {
+      showToast('今日題目正在雲端演算中，請稍候再試');
+      return;
+    }
     const eq = getCurrentUser()?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
 
     session = {
@@ -1608,6 +1603,10 @@ async function renderDailyPuzzleLobbyCard() {
   box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">正在載入今日殘局…</div>`;
 
   const p = await ensureDailyPuzzleLoaded();
+  if (!p) {
+    box.innerHTML = `<div style="font-size:13px;color:var(--text-muted);margin:8px 0;">今日殘局演算中，請稍候點擊重新整理。</div>`;
+    return;
+  }
   const user = getCurrentUser();
   const solved = Boolean(user?.daily?.[dateKey]?.puzzleSolved);
   const streak = user?.stats?.dailyPuzzle?.currentStreak || 0;
@@ -1655,7 +1654,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.3.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.3.1').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
@@ -1766,7 +1765,6 @@ async function bootstrap() {
 
   initWorker();
 
-  // 先嘗試從靜態 daily_puzzle.json 秒讀，若無則等待 Firebase 登入後讀共享快取
   ensureDailyPuzzleLoaded().then(() => {
     if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
   }).catch(() => {});
