@@ -882,6 +882,7 @@ function renderArenaControls() {
         if (hintCell >= 0) {
           session.hintCell = hintCell;
           session.usedHint = true;
+          inputLocked = false;
           playSfx('ui_click');
           showToast('已用高亮框標出當下必勝的最佳落點！');
           BoardPool.sync(session.state, session.appearances, {
@@ -1162,6 +1163,7 @@ async function onBoardCellClick(cell) {
       }
 
       if (!res || !res.validMove || res.blunder) {
+        inputLocked = false;
         playSfx('blunder');
         session.attempts += 1;
         showToast('這步無法在剩餘手數內必勝，再想想看（或點下方查看提示）！');
