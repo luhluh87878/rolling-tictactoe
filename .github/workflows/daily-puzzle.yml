@@ -1,0 +1,37 @@
+name: Generate Daily FIFO Puzzle
+
+on:
+  schedule:
+    - cron: '0 16 * * *' # 每天台灣時間 00:00 (UTC+8) 自動執行
+  workflow_dispatch:     # 允許在 GitHub 網頁手動一鍵觸發測試
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run puzzle generator
+        run: |
+          echo '{"type":"module"}' > package.json
+          node scripts/generate-daily.mjs
+          rm -f package.json
+
+      - name: Commit and push daily_puzzle.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add daily_puzzle.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update daily puzzle $(date -u +'%Y-%m-%d')"
+            git push
+          fi
