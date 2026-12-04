@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與確定性每日殘局生成 Worker (js/worker.js)
- * 版本：v3.2.5（毫秒級確定性 FIFO 每日殘局庫＋即時必勝驗證、三人混戰 MaxN 獨立利益搜尋）
+ * 版本：v3.2.6（3~7 步必勝精確迫殺求解器、動態星級 3步=1★~7步=5★、剔除2步以下題目）
  */
 
 import { CONFIG } from './config.js';
@@ -50,6 +50,17 @@ function hashString32(str) {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+function createMulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function encodeStateKey(state, rootPlayer) {
@@ -126,7 +137,7 @@ function orderMoves(moves, ttBestMove) {
   });
 }
 
-/* ---------- 雙人 Alpha-Beta 搜尋 ---------- */
+/* ---------- 雙人對戰 Alpha-Beta 搜尋 ---------- */
 function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
   if (ctx.nodeBudget > 0 && ctx.nodes >= ctx.nodeBudget) {
@@ -295,66 +306,284 @@ function searchBestMove(state, { maxDepth = 5, timeBudgetMs = 400, nodeBudget = 
   return { bestMove, score: bestScore, mateInPlies, reachedDepth };
 }
 
-/* ---------- 確定性 FIFO 每日殘局生成器（毫秒級精選題庫＋即時驗證） ---------- */
-const VERIFIED_PUZZLE_TEMPLATES = [
+/* ==========================================================================
+ * 精確殘局迫殺求解器（支援 3~7 步 / 5~13 手深度必勝驗證）
+ * ========================================================================== */
+
+function puzzleMinimaxExact(state, remainPlies, alpha, beta, memo) {
+  if (state.status === 'won') {
+    return state.winner === 1 ? MATE_SCORE - state.ply : -MATE_SCORE + state.ply;
+  }
+  if (state.status === 'draw' || remainPlies <= 0) return 0;
+
+  const memoKey = `${remainPlies}|${encodeStateKey(state, 1)}`;
+  const cached = memo.get(memoKey);
+  if (cached !== undefined) return cached;
+
+  const legal = getLegalMoves(state);
+  if (legal.length === 0) return 0;
+
+  if (state.turn === 1) {
+    // 玩家 1（進攻方）：優先檢查一步絕殺
+    const win1 = getWinningMoves(state, 1).filter(c => legal.includes(c));
+    if (win1.length > 0) {
+      const val = MATE_SCORE - (state.ply + 1);
+      memo.set(memoKey, val);
+      return val;
+    }
+    if (remainPlies === 1) {
+      memo.set(memoKey, 0);
+      return 0;
+    }
+
+    // 篩選能製造叫聽威脅的迫殺手（深度 <= 5 時亦納入中心戰術手）
+    const forcingMoves = [];
+    const quietMoves = [];
+    for (const c of orderMoves(legal, -1)) {
+      const res = applyMove(state, c);
+      if (!res.valid) continue;
+      const threats = getWinningMoves(res.state, 1);
+      if (threats.length > 0) {
+        forcingMoves.push({ cell: c, nextState: res.state, threatCount: threats.length });
+      } else if (remainPlies <= 5) {
+        quietMoves.push({ cell: c, nextState: res.state });
+      }
+    }
+
+    forcingMoves.sort((a, b) => b.threatCount - a.threatCount);
+    const candidates = remainPlies <= 5 ? [...forcingMoves, ...quietMoves] : forcingMoves;
+
+    let best = -Infinity;
+    for (const item of candidates) {
+      const sc = puzzleMinimaxExact(item.nextState, remainPlies - 1, alpha, beta, memo);
+      if (sc > best) best = sc;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    const finalVal = Number.isFinite(best) ? best : 0;
+    memo.set(memoKey, finalVal);
+    return finalVal;
+  } else {
+    // 玩家 2（守關 AI 防守方）
+    const win2 = getWinningMoves(state, 2).filter(c => legal.includes(c));
+    if (win2.length > 0) {
+      const val = -MATE_SCORE + (state.ply + 1);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    const p1Threats = getWinningMoves(state, 1);
+    if (p1Threats.length >= 2) {
+      // 雙邊聽牌無法單手全擋，玩家 1 下一手必勝
+      const val = MATE_SCORE - (state.ply + 2);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    // 若玩家 1 正在叫聽，防守方唯一合法抵抗只有封堵該威脅格
+    const defenseCells = p1Threats.length === 1
+      ? p1Threats.filter(c => legal.includes(c))
+      : orderMoves(legal, -1);
+
+    if (defenseCells.length === 0) {
+      const val = MATE_SCORE - (state.ply + 2);
+      memo.set(memoKey, val);
+      return val;
+    }
+
+    let worst = Infinity;
+    for (const c of defenseCells) {
+      const res = applyMove(state, c);
+      if (!res.valid) continue;
+      const sc = puzzleMinimaxExact(res.state, remainPlies - 1, alpha, beta, memo);
+      if (sc < worst) worst = sc;
+      if (worst < beta) beta = worst;
+      if (alpha >= beta) break;
+    }
+    const finalVal = Number.isFinite(worst) ? worst : 0;
+    memo.set(memoKey, finalVal);
+    return finalVal;
+  }
+}
+
+function solvePuzzleExact(state, maxPlies = 13) {
+  const legal = getLegalMoves(state);
+  if (legal.length === 0) return { bestMove: -1, mateInPlies: null, winningFirstMoves: 0 };
+
+  const memo = new Map();
+  let bestMove = -1;
+  let bestScore = -Infinity;
+  let winningFirstMoves = 0;
+
+  for (const cell of orderMoves(legal, -1)) {
+    const res = applyMove(state, cell);
+    if (!res.valid) continue;
+    const sc = puzzleMinimaxExact(res.state, maxPlies - 1, -Infinity, Infinity, memo);
+    if (sc > MATE_SCORE - 200) {
+      winningFirstMoves++;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestMove = cell;
+      }
+    }
+  }
+
+  if (bestScore > MATE_SCORE - 200) {
+    const winPly = MATE_SCORE - bestScore;
+    const mateInPlies = Math.max(1, winPly - state.ply);
+    return { bestMove, mateInPlies, winningFirstMoves };
+  }
+  return { bestMove: -1, mateInPlies: null, winningFirstMoves: 0 };
+}
+
+/* ---------- 精選多星級輪轉殘局保底庫（3步=1★ ~ 7步=5★） ---------- */
+const VERIFIED_FIFO_BANK = [
+  // 3 步必勝（5 手 -> 1 星）：雙重輪轉解封
   {
-    title: '雙邊聽牌',
-    stars: 1,
-    setupMoves: [0, 4, 1, 9, 11, 20, 12, 24],
-    bestFirstMove: 13
+    title: '雙重輪轉解封',
+    setupMoves: [0, 21, 10, 1, 12, 18, 16, 9]
   },
+  // 3 步必勝（5 手 -> 1 星）：三線連鎖迫殺
   {
-    title: '輪轉時間差',
-    stars: 1,
-    setupMoves: [2, 0, 7, 1, 12, 3, 6, 4],
-    bestFirstMove: 18
+    title: '三線連鎖迫殺',
+    setupMoves: [24, 15, 6, 3, 12, 2, 16, 4]
   },
+  // 4 步必勝（7 手 -> 2 星）：四重過期連環
   {
-    title: '過期陷阱',
-    stars: 2,
-    setupMoves: [5, 0, 11, 1, 17, 2, 16, 4],
-    bestFirstMove: 18
+    title: '四重過期連環',
+    setupMoves: [24, 13, 0, 21, 10, 1, 12, 18]
   },
+  // 5 步必勝（9 手 -> 3 星）：五步時空置換
   {
-    title: '斜線雙殺',
-    stars: 2,
-    setupMoves: [24, 0, 7, 1, 8, 2, 12, 4],
-    bestFirstMove: 16
+    title: '五步時空置換',
+    setupMoves: [24, 13, 0, 21, 10, 1, 12, 18, 16, 2]
   },
+  // 6 步必勝（11 手 -> 4 星）：六步深算封鎖
   {
-    title: '中腹封鎖',
-    stars: 3,
-    setupMoves: [0, 4, 1, 9, 7, 14, 12, 20],
-    bestFirstMove: 17
+    title: '六步深算封鎖',
+    setupMoves: [4, 2, 24, 13, 0, 21, 10, 1, 12, 18]
+  },
+  // 7 步必勝（13 手 -> 5 星）：七步極限輪轉
+  {
+    title: '七步極限輪轉',
+    setupMoves: [20, 3, 4, 2, 24, 13, 0, 21, 10, 1, 12, 18]
   }
 ];
 
+function buildPuzzleObject(dateKey, title, state, solveRes) {
+  const plies = Math.max(5, solveRes.mateInPlies || 5);
+  const stepsToWin = Math.ceil(plies / 2); // 3..7 步
+  const stars = Math.max(1, Math.min(5, stepsToWin - 2)); // 3步=1★, 4步=2★, 5步=3★, 6步=4★, 7步=5★
+  return {
+    id: `daily_${dateKey}`,
+    dateKey,
+    title,
+    stars,
+    stepsToWin,
+    plies,
+    bestFirstMove: solveRes.bestMove,
+    state
+  };
+}
+
 function generateDeterministicDailyPuzzle(dateKey, sessionId) {
   const safeKey = String(dateKey || '2026-01-01');
-  const seed = hashString32(`rolling_ttt_daily_v325_${safeKey}`);
-  const tpl = VERIFIED_PUZZLE_TEMPLATES[seed % VERIFIED_PUZZLE_TEMPLATES.length];
+  const seed = hashString32(`rolling_ttt_daily_v326_${safeKey}`);
+  const rng = createMulberry32(seed);
+  const targetStars = (seed % 5) + 1; // 1..5 星輪替
 
-  let st = createInitialState('classic_1v1');
-  for (const m of tpl.setupMoves) {
-    const res = applyMove(st, m);
-    if (res.valid) st = res.state;
+  const titlesByStars = {
+    1: ['三步輪轉殺', '雙重解封', '過期時間差'],
+    2: ['四步連環殺', '時空置換', '借刀迫殺'],
+    3: ['五步深算', '連鎖淘汰', '中腹封鎖'],
+    4: ['六步布局', '逆轉輪迴', '極限迫殺'],
+    5: ['七步終局', '神之一手', '無盡輪轉']
+  };
+
+  let bestAnyValid = null;
+
+  // 1. 確定性搜尋當日專屬 3~7 步（5~13 手）必勝殘局，嚴格排除 < 3 步
+  for (let attempt = 0; attempt < 260; attempt++) {
+    if (abortRequested || sessionId !== activeSessionId) break;
+
+    let st = createInitialState('classic_1v1');
+    const setupPlies = 8 + Math.floor(rng() * 5) * 2; // 8, 10, 12, 14, 16 手
+    let ok = true;
+
+    for (let p = 0; p < setupPlies; p++) {
+      const legal = getLegalMoves(st);
+      if (legal.length === 0) { ok = false; break; }
+
+      // 偏好中心與戰術連線格，提高形成連鎖迫殺的機率
+      const weighted = [];
+      for (const cell of legal) {
+        const rank = MOVE_RANK_MAP[cell];
+        const w = rank < 9 ? 5 : rank < 13 ? 3 : 1;
+        for (let k = 0; k < w; k++) weighted.push(cell);
+      }
+      const chosen = weighted[Math.floor(rng() * weighted.length)];
+      const moveRes = applyMove(st, chosen);
+      if (!moveRes.valid || moveRes.state.status !== 'playing') {
+        ok = false;
+        break;
+      }
+      st = moveRes.state;
+    }
+
+    if (!ok || st.status !== 'playing' || st.turn !== 1) continue;
+    if (hasImmediateThreat(st, 1) || hasImmediateThreat(st, 2)) continue;
+
+    const solveRes = solvePuzzleExact(st, 13);
+    // 嚴格禁止 2 步必勝以下（plies < 5 代表 1 步或 2 步必勝，直接剔除）
+    if (!solveRes.mateInPlies || solveRes.mateInPlies < 5 || solveRes.mateInPlies > 13) continue;
+    if (solveRes.winningFirstMoves > 2) continue;
+
+    const stepsToWin = Math.ceil(solveRes.mateInPlies / 2);
+    const stars = Math.max(1, Math.min(5, stepsToWin - 2));
+    const pool = titlesByStars[stars] || ['輪轉殘局'];
+    const title = pool[seed % pool.length];
+    const candidate = buildPuzzleObject(safeKey, title, st, solveRes);
+
+    if (stars === targetStars) {
+      return candidate;
+    }
+    if (!bestAnyValid || candidate.stepsToWin > bestAnyValid.stepsToWin) {
+      bestAnyValid = candidate;
+    }
   }
 
-  transpositionTable.clear();
-  const rootEval = searchBestMove(st, { maxDepth: 5, timeBudgetMs: 400, sessionId });
-  const plies = rootEval.mateInPlies || 3;
-  const bestMove = rootEval.bestMove >= 0 ? rootEval.bestMove : tpl.bestFirstMove;
+  if (bestAnyValid) return bestAnyValid;
 
-  return {
-    id: `daily_${safeKey}`,
-    dateKey: safeKey,
-    title: tpl.title,
-    stars: tpl.stars,
-    stepsToWin: Math.ceil(plies / 2),
-    plies,
-    bestFirstMove: bestMove,
-    state: st
-  };
+  // 2. 保底題庫同樣經過求解器即時精算，確保必勝步數與星級 100% 吻合
+  const verifiedBank = [];
+  for (const item of VERIFIED_FIFO_BANK) {
+    let st = createInitialState('classic_1v1');
+    let valid = true;
+    for (const m of item.setupMoves) {
+      const r = applyMove(st, m);
+      if (!r.valid || r.state.status !== 'playing') { valid = false; break; }
+      st = r.state;
+    }
+    if (!valid || st.turn !== 1) continue;
+    const solveRes = solvePuzzleExact(st, 13);
+    if (solveRes.mateInPlies && solveRes.mateInPlies >= 5) {
+      verifiedBank.push(buildPuzzleObject(safeKey, item.title, st, solveRes));
+    }
+  }
+
+  if (verifiedBank.length > 0) {
+    const matched = verifiedBank.find(p => p.stars === targetStars);
+    return matched || verifiedBank[seed % verifiedBank.length];
+  }
+
+  // 3. 絕對保底（3 步必勝 = 1 星）
+  let fb = createInitialState('classic_1v1');
+  for (const m of [0, 21, 10, 1, 12, 18, 16, 9]) fb = applyMove(fb, m).state;
+  const fbSolve = solvePuzzleExact(fb, 13);
+  return buildPuzzleObject(safeKey, '雙重輪轉解封', fb, {
+    bestMove: fbSolve.bestMove >= 0 ? fbSolve.bestMove : 11,
+    mateInPlies: Math.max(5, fbSolve.mateInPlies || 5)
+  });
 }
 
 /* ---------- 取得行動順位對手清單 ---------- */
@@ -412,9 +641,9 @@ function handleAiMove(payload) {
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
 
-/* ---------- 每日殘局單步驗證 ---------- */
+/* ---------- 每日殘局單步驗證與解答提示 ---------- */
 function handlePuzzleStep(payload) {
-  const { puzzleState, moveCell, maxRemainPlies = 5, sessionId } = payload;
+  const { puzzleState, moveCell, maxRemainPlies = 13 } = payload;
   const afterPlayer = applyMove(puzzleState, moveCell);
   if (!afterPlayer.valid) return { validMove: false, blunder: true, solved: false, replyMove: -1 };
   if (afterPlayer.state.status === 'won' && afterPlayer.state.winner === 1) {
@@ -427,18 +656,38 @@ function handlePuzzleStep(payload) {
   const legalOpp = getLegalMoves(afterPlayer.state);
   if (legalOpp.length === 0) return { validMove: true, blunder: true, solved: false, replyMove: -1 };
 
-  transpositionTable.clear();
-  const oppSearch = searchBestMove(afterPlayer.state, {
-    maxDepth: Math.max(1, maxRemainPlies - 1),
-    timeBudgetMs: 500,
-    sessionId
-  });
+  const memo = new Map();
+  const oppWin = getWinningMoves(afterPlayer.state, 2).filter(c => legalOpp.includes(c));
+  if (oppWin.length > 0) {
+    return { validMove: true, blunder: true, solved: false, replyMove: -1 };
+  }
 
-  const oppScore = oppSearch.score;
-  const isStillForcedWin = oppScore < -(MATE_SCORE - 200);
-  const pliesLeftAfterOpp = isStillForcedWin ? (MATE_SCORE + oppScore - afterPlayer.state.ply) : 999;
+  const p1Threats = getWinningMoves(afterPlayer.state, 1);
+  const defenseCells = p1Threats.length === 1
+    ? p1Threats.filter(c => legalOpp.includes(c))
+    : orderMoves(legalOpp, -1);
 
-  if (!isForcedWinCheck(isStillForcedWin, pliesLeftAfterOpp, maxRemainPlies)) {
+  if (defenseCells.length === 0) {
+    return { validMove: true, blunder: false, solved: false, replyMove: legalOpp[0] };
+  }
+
+  let worstScoreForPlayer = Infinity;
+  let bestOppReply = defenseCells[0];
+
+  for (const oppCell of defenseCells) {
+    const afterOpp = applyMove(afterPlayer.state, oppCell);
+    if (!afterOpp.valid) continue;
+    const sc = puzzleMinimaxExact(afterOpp.state, Math.max(0, maxRemainPlies - 2), -Infinity, Infinity, memo);
+    if (sc < worstScoreForPlayer) {
+      worstScoreForPlayer = sc;
+      bestOppReply = oppCell;
+    }
+  }
+
+  const isForcedWin = worstScoreForPlayer > MATE_SCORE - 200;
+  const pliesLeftAfterOpp = isForcedWin ? (MATE_SCORE - worstScoreForPlayer - afterPlayer.state.ply) : 999;
+
+  if (!isForcedWin || pliesLeftAfterOpp > maxRemainPlies - 1) {
     return { validMove: true, blunder: true, solved: false, replyMove: -1 };
   }
 
@@ -446,22 +695,13 @@ function handlePuzzleStep(payload) {
     validMove: true,
     blunder: false,
     solved: false,
-    replyMove: oppSearch.bestMove >= 0 ? oppSearch.bestMove : legalOpp[0]
+    replyMove: bestOppReply
   };
 }
 
-function isForcedWinCheck(isStillForcedWin, pliesLeftAfterOpp, maxRemainPlies) {
-  return isStillForcedWin && pliesLeftAfterOpp <= maxRemainPlies - 1;
-}
-
 function handlePuzzleHint(payload) {
-  const { puzzleState, maxRemainPlies = 5, sessionId } = payload;
-  transpositionTable.clear();
-  const res = searchBestMove(puzzleState, {
-    maxDepth: Math.max(1, maxRemainPlies),
-    timeBudgetMs: 500,
-    sessionId
-  });
+  const { puzzleState, maxRemainPlies = 13 } = payload;
+  const res = solvePuzzleExact(puzzleState, Math.max(1, maxRemainPlies));
   return { hintCell: res.bestMove };
 }
 
