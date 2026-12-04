@@ -1319,31 +1319,6 @@ function openRuleCornerModal() {
   openModal(html);
   const winBox = document.getElementById('demo-win-box');
   const winSvg = document.getElementById('demo-win-svg');
-  requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_default', winBox));
-
-  document.getElementById('btn-close-modal').onclick = closeModal;
-  document.querySelectorAll('#rule-legend-list [data-demo]').forEach((row) => {
-    row.addEventListener('click', () => {
-      const kind = row.dataset.demo;
-      if (kind === 'vanish') {
-        const box = document.getElementById('demo-vanish-box');
-        const svg = document.getElementById('demo-vanish-svg');
-        playSfx('vanish');
-        playVanishEffect(box, svg, 'vanish_default', { keepPieceAfter: true });
-      } else if (kind === 'winbeam') {
-        clearWinLine(winSvg);
-        requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_default', winBox));
-        playSfx('win');
-      } else {
-        playSfx('ui_click');
-      }
-    });
-  });
-}
-
-  openModal(html);
-  const winBox = document.getElementById('demo-win-box');
-  const winSvg = document.getElementById('demo-win-svg');
   requestAnimationFrame(() => renderWinLine(winSvg, [0, 1], 1, 'line_thunder_rift', winBox));
 
   document.getElementById('btn-close-modal').onclick = closeModal;
