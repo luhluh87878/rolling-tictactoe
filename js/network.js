@@ -1,6 +1,6 @@
 /**
  * 部件五：即時對戰網路與雙軌配對層 (js/network.js)
- * 版本：v3.2.2（修復排位配對「先通知後建房」競態導致找不到房間的致命 Bug、修復 Transaction 首次 null 中止）
+ * 版本：v3.2.3（新增排位房間主動回溯重連、輪詢拉人雙保險、逾時流局自動退房）
  */
 
 import { CONFIG } from './config.js';
@@ -18,7 +18,7 @@ import {
   recordAbortPenalty
 } from './account.js';
 
-const SESSION_KEY_RANKED = 'fifo5x5_active_ranked_room';
+const STORAGE_KEY_RANKED = 'fifo5x5_active_ranked_room';
 
 let fbDb = null;
 let ServerValue = null;
@@ -97,15 +97,17 @@ export function initNetwork(firebaseServices, eventCallbacks = {}) {
     isConnected = connected;
     callbacks.onConnectionChange(connected);
 
-    if (wasDisconnected && activeRoom.ref) {
-      forceResyncActiveRoom();
+    if (wasDisconnected) {
+      if (activeRoom.ref) forceResyncActiveRoom();
+      else tryResumeRankedRoom();
     }
   });
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && activeRoom.ref && isConnected) {
-        forceResyncActiveRoom();
+      if (document.visibilityState === 'visible' && isConnected) {
+        if (activeRoom.ref) forceResyncActiveRoom();
+        else if (!queueState.active) tryResumeRankedRoom();
       }
     });
   }
@@ -124,7 +126,7 @@ async function forceResyncActiveRoom() {
 }
 
 /* ==========================================================================
- * 二、 排位臨時匹配（先建房再鎖定通知，徹底消除找不到房間競態）
+ * 二、 排位臨時匹配（先建房再鎖定通知 ＋ 主動回溯尋找）
  * ========================================================================== */
 
 function generateRoomId(modeId) {
@@ -152,6 +154,12 @@ export async function joinQueue(modeId) {
 
   if (!fbDb || !isConnected || !uid || !user || !modeCfg) {
     return { ok: false, reason: 'offline_or_unready' };
+  }
+
+  // 若已有系統為自己建立好且尚未結束的排位房，直接拉進棋盤
+  const resumed = await tryResumeRankedRoom();
+  if (resumed) {
+    return { ok: true, resumed: true };
   }
 
   const cooldownUntil = user.penalty?.cooldownUntil || 0;
@@ -203,8 +211,7 @@ export async function joinQueue(modeId) {
     }
   });
 
-  // 立即執行第一次掃描，之後按間隔持續掃描
-  setTimeout(() => scanAndClaimMatch(modeId, myScore), 350);
+  setTimeout(() => scanAndClaimMatch(modeId, myScore), 300);
   queueState.scanTimer = setInterval(() => {
     scanAndClaimMatch(modeId, myScore);
   }, CONFIG.MATCHMAKING.scanIntervalMs);
@@ -277,8 +284,23 @@ async function scanAndClaimMatch(modeId, myScore) {
   if (!poolSnap.exists() || !queueState.active) return;
 
   const pool = poolSnap.val();
-  const candidates = [];
 
+  // 雙保險 1：若自己已被對手撮合，直接進房
+  const selfNode = pool[uid];
+  if (selfNode && selfNode.status === 'matched' && selfNode.roomId) {
+    const targetRoomId = selfNode.roomId;
+    await leaveQueue();
+    await enterRankedRoom(targetRoomId, modeId);
+    return;
+  }
+
+  // 雙保險 2：若房間已建好但佇列通知遺漏，直接回溯拉進房
+  if (await tryResumeRankedRoom()) {
+    await leaveQueue();
+    return;
+  }
+
+  const candidates = [];
   for (const [candUid, data] of Object.entries(pool)) {
     if (!data) continue;
     const isAvailable =
@@ -288,8 +310,7 @@ async function scanAndClaimMatch(modeId, myScore) {
     if (!isAvailable) continue;
     if (Math.abs((data.score ?? 1000) - myScore) > currentRange) continue;
 
-    // 過濾近期重複對手（超過 6 秒後自動放寬，方便朋友或同區玩家對練）
-    if (candUid !== uid && elapsedMs < 6_000 && recentOpponents.includes(candUid)) {
+    if (candUid !== uid && elapsedMs < 5_000 && recentOpponents.includes(candUid)) {
       continue;
     }
 
@@ -314,7 +335,7 @@ async function scanAndClaimMatch(modeId, myScore) {
   const roomId = generateRoomId(modeId);
 
   try {
-    // 關鍵修正 1：先在 Firebase 建立完整排位房間，確保對手收到通知時房間已 100% 存在
+    // 先在 Firebase 建立完整排位房間，確保對手收到通知時房間已存在
     const shuffled = [...group].sort(() => Math.random() - 0.5);
     const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
     const seats = {};
@@ -348,7 +369,6 @@ async function scanAndClaimMatch(modeId, myScore) {
       }
     });
 
-    // 關鍵修正 2：再鎖定並通知所有參與者（正確處理 Transaction 首次 cur === null 重試）
     const leaseUntil = getServerNow() + mmCfg.lockLeaseMs;
     const lockedUids = [];
 
@@ -357,7 +377,7 @@ async function scanAndClaimMatch(modeId, myScore) {
       let abortedByBusy = false;
 
       const tx = await mRef.transaction((cur) => {
-        if (cur === null) return null; // 讓 Firebase SDK 向伺服器同步最新節點後重試
+        if (cur === null) return null;
         const canLock =
           cur.status === 'waiting' ||
           (cur.status === 'matched' && cur.lockExpiresAt > 0 && cur.lockExpiresAt < getServerNow());
@@ -394,13 +414,15 @@ async function scanAndClaimMatch(modeId, myScore) {
 }
 
 export async function enterRankedRoom(roomId, modeId) {
+  if (activeRoom.type === 'ranked' && activeRoom.id === roomId && activeRoom.ref) {
+    return;
+  }
   detachRoomListeners();
   if (!fbDb) return;
 
   const uid = getCurrentUid();
   const roomRef = fbDb.ref(`rooms_ranked/${roomId}`);
 
-  // 最多重試 2 次讀取，防止極端網路延遲
   let snap = await roomRef.once('value');
   if (!snap.exists()) {
     await new Promise(r => setTimeout(r, 250));
@@ -408,11 +430,16 @@ export async function enterRankedRoom(roomId, modeId) {
   }
   if (!snap.exists()) {
     clearRankedSession();
-    callbacks.onRoomError('找不到該排位房間');
     return;
   }
 
   const data = snap.val();
+  const st = data.meta?.status;
+  if (st === 'aborted' || st === 'finished') {
+    clearRankedSession();
+    return;
+  }
+
   const seatsArr = Object.values(data.seats || {});
   const mySeat = seatsArr.findIndex(s => s && s.uid === uid);
 
@@ -878,7 +905,7 @@ export async function respondDraw(accept) {
 }
 
 /* ==========================================================================
- * 六、 房間監聽、雙向防弊攔截、斷線重連與結算銜接
+ * 六、 房間監聽、雙向防弊攔截、主動回溯重連與結算銜接
  * ========================================================================== */
 
 function attachRoomListeners() {
@@ -905,6 +932,13 @@ async function handleRoomSnapshot(roomData) {
   if (roomData.meta?.status === 'playing' && activeRoom.readyTimer) {
     clearTimeout(activeRoom.readyTimer);
     activeRoom.readyTimer = null;
+  }
+
+  if (roomData.meta?.status === 'aborted') {
+    clearRankedSession();
+    callbacks.onRoomError('對手連線逾時，本局已自動取消（不計分）');
+    detachRoomListeners();
+    return;
   }
 
   callbacks.onRoomStateChange({
@@ -941,8 +975,6 @@ async function handleRoomSnapshot(roomData) {
     });
 
     callbacks.onMatchSettled(report);
-  } else if (roomData.meta?.status === 'aborted') {
-    clearRankedSession();
   }
 }
 
@@ -965,31 +997,69 @@ export function detachRoomListeners() {
 
 function saveRankedSession(roomId, modeId) {
   try {
-    sessionStorage.setItem(SESSION_KEY_RANKED, JSON.stringify({ roomId, modeId }));
+    localStorage.setItem(STORAGE_KEY_RANKED, JSON.stringify({ roomId, modeId }));
   } catch (_) {}
 }
 
 function clearRankedSession() {
   try {
-    sessionStorage.removeItem(SESSION_KEY_RANKED);
+    localStorage.removeItem(STORAGE_KEY_RANKED);
   } catch (_) {}
 }
 
+/**
+ * 網頁重新整理、重開 App 或重新點選配對時，主動檢查並拉回進行中／等待入座的排位房
+ */
 export async function tryResumeRankedRoom() {
-  if (!fbDb || !isConnected) return false;
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY_RANKED);
-    if (!raw) return false;
-    const { roomId, modeId } = JSON.parse(raw);
-    if (!roomId) return false;
+  if (!fbDb || !isConnected || activeRoom.ref) return false;
+  const uid = getCurrentUid();
+  if (!uid) return false;
 
-    const snap = await fbDb.ref(`rooms_ranked/${roomId}/meta/status`).once('value');
-    const st = snap.val();
-    if (st === 'playing' || st === 'waiting_ready') {
-      await enterRankedRoom(roomId, modeId);
-      return true;
+  try {
+    // 1. 優先檢查本機保存的房號
+    const raw = localStorage.getItem(STORAGE_KEY_RANKED);
+    if (raw) {
+      const { roomId, modeId } = JSON.parse(raw);
+      if (roomId) {
+        const snap = await fbDb.ref(`rooms_ranked/${roomId}/meta/status`).once('value');
+        const st = snap.val();
+        if (st === 'playing' || st === 'waiting_ready') {
+          await enterRankedRoom(roomId, modeId);
+          return true;
+        }
+      }
+      clearRankedSession();
     }
-    clearRankedSession();
+
+    // 2. 主動回溯最近 10 間排位房，若自己被排入座位且房間仍在等待或對戰中，直接拉進棋盤
+    const recentSnap = await fbDb
+      .ref('rooms_ranked')
+      .orderByChild('meta/createdAt')
+      .limitToLast(10)
+      .once('value');
+
+    if (recentSnap.exists()) {
+      const rooms = [];
+      recentSnap.forEach((child) => {
+        rooms.push({ id: child.key, ...child.val() });
+      });
+      rooms.sort((a, b) => (b.meta?.createdAt || 0) - (a.meta?.createdAt || 0));
+
+      const now = getServerNow();
+      for (const r of rooms) {
+        const st = r.meta?.status;
+        if (st !== 'waiting_ready' && st !== 'playing') continue;
+        // 忽略超過 20 分鐘的殭屍房
+        if (r.meta?.createdAt && now - r.meta.createdAt > 20 * 60 * 1000) continue;
+
+        const seatsArr = Object.values(r.seats || {});
+        const mySeatObj = seatsArr.find(s => s && s.uid === uid && !s.eliminated);
+        if (mySeatObj) {
+          await enterRankedRoom(r.id, r.meta.mode);
+          return true;
+        }
+      }
+    }
   } catch (_) {
     clearRankedSession();
   }
