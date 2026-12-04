@@ -1,0 +1,21 @@
+{
+  "id": "daily_2026-12-04",
+  "dateKey": "2026-12-04",
+  "targetStars": 3,
+  "title": "輪轉時間差",
+  "stars": 1,
+  "stepsToWin": 3,
+  "plies": 5,
+  "bestFirstMove": 18,
+  "setupMoves": [
+    4,
+    21,
+    12,
+    20,
+    16,
+    22,
+    17,
+    0
+  ],
+  "generatedAt": "2026-12-04T04:30:21.387Z"
+}
