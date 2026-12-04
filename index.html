@@ -5,19 +5,20 @@
   <meta name="google" content="notranslate" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>5×5 輪轉井字棋</title>
-
   <!-- PWA 獨立視窗與主畫面設定 -->
-  <link rel="manifest" href="./manifest.json?v=3.1.0" />
+  <link rel="manifest" href="./manifest.json?v=3.2.0" />
   <meta name="theme-color" content="#0c1018" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="輪轉井字棋" />
-
-  <!-- 全域樣式表 (v3.0.0) -->
-  <link rel="stylesheet" href="./css/style.css?v=3.1.0" />
+  <!-- 全域樣式表 (v3.2.0) -->
+  <link rel="stylesheet" href="./css/style.css?v=3.2.0" />
 </head>
 <body translate="no" class="notranslate">
+  <!-- 主題專屬全螢幕光影背景層 -->
+  <div id="theme-bg-fx"></div>
+
   <div id="app-shell">
     <!-- 頂部精簡狀態列 (52px) -->
     <header class="top-bar">
@@ -36,7 +37,7 @@
       </div>
     </header>
 
-    <!-- 全域腳本錯誤捕捉提示條（僅在發生未預期錯誤時顯示） -->
+    <!-- 全域腳本錯誤捕捉提示條 -->
     <div class="fatal-error-bar hidden" id="fatal-error-bar" role="alert">
       <span id="fatal-error-text"></span>
       <button type="button" class="fatal-error-close" id="btn-close-fatal" aria-label="關閉錯誤提示">✕</button>
@@ -92,15 +93,12 @@
             <span class="arena-status-text" id="arena-status-text">輪到你行動</span>
             <button type="button" class="btn-ghost btn-xs" id="btn-arena-exit">離開</button>
           </div>
-
           <div class="plaques-bar" id="plaques-top"></div>
           <div class="arena-hint-bar hidden" id="arena-hint-bar"></div>
-
-          <div class="board-wrapper">
+          <div class="board-wrapper" id="board-wrapper">
             <div class="board-grid" id="board-grid"></div>
-            <svg class="winline-layer" id="winline-layer" viewBox="0 0 500 500" preserveAspectRatio="none"></svg>
+            <svg class="winline-layer" id="winline-layer"></svg>
           </div>
-
           <div class="plaques-bar" id="plaques-bottom"></div>
           <div class="arena-controls" id="arena-controls"></div>
         </div>
@@ -157,7 +155,7 @@
     <div class="modal-card" id="modal-card"></div>
   </div>
 
-  <!-- 輕量級全域錯誤捕捉器（確保模組載入或非同步異常即時可見） -->
+  <!-- 輕量級全域錯誤捕捉器（含檔名與行號） -->
   <script>
     (function () {
       var bar = document.getElementById('fatal-error-bar');
@@ -172,12 +170,11 @@
         bar.classList.remove('hidden');
       }
       window.addEventListener('error', function (e) {
-  if (e && e.message) {
-    var src = e.filename ? (' [' + e.filename.split('/').pop() + ':' + e.lineno + ']') : '';
-    showFatal('系統錯誤', e.message + src);
-  }
-});
-
+        if (e && e.message) {
+          var src = e.filename ? (' [' + e.filename.split('/').pop() + ':' + e.lineno + ']') : '';
+          showFatal('系統錯誤', e.message + src);
+        }
+      });
       window.addEventListener('unhandledrejection', function (e) {
         var reason = e && e.reason;
         var msg = (reason && reason.message) ? reason.message : String(reason || '');
@@ -186,7 +183,7 @@
     })();
   </script>
 
-  <!-- 主應用程式進入點 (v3.0.0) -->
-  <script type="module" src="./js/app.js?v=3.1.0"></script>
+  <!-- 主應用程式進入點 (v3.2.0) -->
+  <script type="module" src="./js/app.js?v=3.2.0"></script>
 </body>
 </html>
