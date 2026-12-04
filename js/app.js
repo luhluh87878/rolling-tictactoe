@@ -436,7 +436,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.4.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.4.1', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -1445,7 +1445,7 @@ async function lazyInitFirebase() {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.4.0').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=3.4.1').catch(() => {});
   }
 
   let deferredInstallPrompt = null;
