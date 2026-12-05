@@ -1,6 +1,6 @@
 /* ==========================================================================
  * 5×5 輪轉井字棋 全域樣式表 (css/style.css)
- * 版本：v3.6.0（清理舊版死碼樣式、統一重播抽屜單屏高度與底部導覽列隱藏規則）
+ * 版本：v3.7.0（新增大師覆盤雙路線對照卡、逐步推演模式邊框與返回實戰狀態條）
  * ========================================================================== */
 
 :root {
@@ -485,7 +485,7 @@ input[type="range"] {
 
 .plaque-clock.clock-warn { color: #fff; background: var(--danger); }
 
-/* 三人局橫排銘牌自適應雙行布局（防止窄螢幕裁切名稱與倒數時間） */
+/* 三人局橫排銘牌自適應雙行布局 */
 .plaques-bar > .seat-plaque:first-child:nth-last-child(3),
 .plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque {
   flex-wrap: wrap;
@@ -611,7 +611,6 @@ input[type="range"] {
   pointer-events: none;
 }
 
-/* 預設棋子消失微縮特效（其餘 10 款由 catalog_vfx.js 動態注入） */
 .vfx-default { animation: vfxDefault 0.34s ease-in forwards !important; }
 @keyframes vfxDefault {
   to { transform: scale(0.45); opacity: 0; }
@@ -690,7 +689,7 @@ input[type="range"] {
 }
 
 /* ==========================================================================
- * Hub 中心樣式（完整對齊 hub.js：排行 / 商店 / 檔案 / 任務 / 獎盃 / 重播抽屜）
+ * Hub 中心樣式（排行 / 商店 / 檔案 / 任務 / 獎盃 / 重播抽屜）
  * ========================================================================== */
 
 #view-hub {
@@ -1205,7 +1204,7 @@ input[type="range"] {
 }
 
 /* ==========================================================================
- * 歷史棋譜覆盤糾正抽屜（統一層級、自動隱藏底部導覽列、單屏完整顯示跳轉標籤）
+ * 歷史棋譜覆盤糾正抽屜（大師深度、無分數白話診斷、雙路線逐步單格推演）
  * ========================================================================== */
 
 body:has(#replay-drawer.open) #bottom-nav {
@@ -1242,11 +1241,11 @@ body:has(#replay-drawer.open) #main-stage {
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   border-radius: 18px 18px 0 0;
-  padding: 14px 14px calc(22px + var(--safe-bottom));
+  padding: 12px 14px calc(20px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 94dvh;
+  gap: 7px;
+  max-height: 95dvh;
   overflow-y: auto;
 }
 
@@ -1267,7 +1266,7 @@ body:has(#replay-drawer.open) #main-stage {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 7px 6px;
+  padding: 6px 6px;
   border-radius: 10px;
   border: 1.5px solid var(--border-subtle);
   background: var(--bg-cell);
@@ -1306,6 +1305,30 @@ body:has(#replay-drawer.open) #main-stage {
   color: var(--p3-color);
 }
 
+/* 推演模式頂部狀態條 */
+.replay-branch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.replay-branch-banner.banner-best {
+  background: rgba(74, 222, 128, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #4ade80;
+}
+
+.replay-branch-banner.banner-played {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .replay-board-stage {
   position: relative;
   width: fit-content;
@@ -1313,7 +1336,7 @@ body:has(#replay-drawer.open) #main-stage {
 }
 
 .replay-mini-grid {
-  width: min(58vw, 224px);
+  width: min(52vw, 200px);
   aspect-ratio: 1 / 1;
   margin: 0 auto;
   display: grid;
@@ -1323,7 +1346,18 @@ body:has(#replay-drawer.open) #main-stage {
   background: var(--bg-app);
   padding: 6px;
   border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1.5px solid var(--border-subtle);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.replay-mini-grid.is-branch-best {
+  border-color: #4ade80;
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.25);
+}
+
+.replay-mini-grid.is-branch-played {
+  border-color: var(--danger);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.25);
 }
 
 .replay-cell {
@@ -1340,6 +1374,11 @@ body:has(#replay-drawer.open) #main-stage {
 .replay-cell.p2 { color: var(--p2-color); }
 .replay-cell.p3 { color: var(--p3-color); }
 .replay-cell.doomed { border: 1.5px dashed currentColor; opacity: 0.72; }
+
+.replay-cell-win {
+  box-shadow: inset 0 0 0 2px #facc15, 0 0 8px rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.16) !important;
+}
 
 .replay-loading-overlay {
   position: absolute;
@@ -1464,7 +1503,7 @@ body:has(#replay-drawer.open) #main-stage {
   height: 15px;
   padding: 0 3px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   line-height: 15px;
   text-align: center;
@@ -1479,10 +1518,10 @@ body:has(#replay-drawer.open) #main-stage {
 .replay-cell-badge.badge-inacc { background: var(--p3-color); color: #0b1220; }
 .replay-cell-badge.badge-best { background: #4ade80; color: #052e16; }
 
-.replay-analysis-panel { min-height: 118px; }
+.replay-analysis-panel { min-height: 112px; }
 
 .replay-panel-card {
-  min-height: 118px;
+  min-height: 112px;
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--bg-cell);
@@ -1490,7 +1529,7 @@ body:has(#replay-drawer.open) #main-stage {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
+  gap: 7px;
 }
 
 .replay-panel-card.is-themed {
@@ -1521,7 +1560,7 @@ body:has(#replay-drawer.open) #main-stage {
 }
 
 .replay-step-comment {
-  min-height: 36px;
+  min-height: 34px;
   font-size: 12px;
   line-height: 1.45;
   display: flex;
@@ -1537,10 +1576,9 @@ body:has(#replay-drawer.open) #main-stage {
 .replay-jump-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  min-height: 28px;
+  gap: 5px;
+  min-height: 26px;
   align-items: center;
-  margin-top: 4px;
 }
 
 .replay-jump-pill {
@@ -1564,4 +1602,113 @@ body:has(#replay-drawer.open) #main-stage {
   font-size: 12px;
   color: #4ade80;
   font-weight: 600;
+}
+
+/* 雙路線推演對照卡 */
+.pv-routes-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pv-route-box {
+  background: rgba(11, 18, 32, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pv-route-box.route-best.is-active {
+  border-color: #4ade80;
+  box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.45);
+}
+
+.pv-route-box.route-played.is-active {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45);
+}
+
+.pv-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pv-route-title {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pv-route-box.route-best .pv-route-title { color: #4ade80; }
+.pv-route-box.route-played .pv-route-title { color: #fca5a5; }
+
+.pv-steps-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.pv-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--bg-cell);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.pv-step-chip.is-self {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.pv-step-chip.is-opp {
+  color: var(--text-muted);
+}
+
+.pv-step-chip.active {
+  background: var(--accent);
+  color: #08101c;
+  border-color: var(--accent);
+}
+
+.pv-ev-tag {
+  font-size: 9.5px;
+  opacity: 0.88;
+}
+
+.pv-arrow {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pv-outcome-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pv-outcome-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.pv-outcome-badge.out-best {
+  background: rgba(74, 222, 128, 0.14);
+  color: #4ade80;
+}
+
+.pv-outcome-badge.out-played {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
 }
