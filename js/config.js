@@ -1,6 +1,6 @@
 /**
  * 部件一：中央參數註冊表 (js/config.js)
- * 版本：v3.6.0（統一版號、排位 AI 補位完賽發 20 幣、清理過時定價與舊題庫欄位）
+ * 版本：v3.7.0（Lv1~Lv5 五級難度、大師同級覆盤深度、排位動態補位與勝率校準區間）
  */
 
 export function deepFreeze(obj) {
@@ -17,7 +17,7 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '3.6.0',
+    version: '3.7.0',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
@@ -256,12 +256,22 @@ const RAW_CONFIG = {
     }
   },
   AI_PROFILES: {
-    lv1: { id: 'lv1', label: '入門', maxDepth: 1, timeBudgetMs: 120, blunderRate: 0.75, thinkDelayMs: [280, 520] },
-    lv2: { id: 'lv2', label: '初階', maxDepth: 2, timeBudgetMs: 220, blunderRate: 0.35, thinkDelayMs: [350, 700] },
-    lv3: { id: 'lv3', label: '進階', maxDepth: 5, timeBudgetMs: 550, blunderRate: 0.12, thinkDelayMs: [450, 950] },
-    lv4: { id: 'lv4', label: '大師', maxDepth: 9, timeBudgetMs: 1200, blunderRate: 0.0, thinkDelayMs: [550, 1200] },
-    precompute: { maxDepth: 8, timeBudgetMs: 900 },
-    analysis: { maxDepth: 7, timeBudgetMs: 450 }
+    lv1: { id: 'lv1', label: '入門 (Lv1)', maxDepth: 1, maxDepth3p: 1, timeBudgetMs: 120, blunderRate: 0.65, mustBlockImmediate: false, thinkDelayMs: [280, 480] },
+    lv2: { id: 'lv2', label: '初階 (Lv2)', maxDepth: 2, maxDepth3p: 2, timeBudgetMs: 220, blunderRate: 0.28, mustBlockImmediate: false, thinkDelayMs: [320, 560] },
+    lv3: { id: 'lv3', label: '進階 (Lv3)', maxDepth: 4, maxDepth3p: 3, timeBudgetMs: 450, blunderRate: 0.06, mustBlockImmediate: true, thinkDelayMs: [380, 680] },
+    lv4: { id: 'lv4', label: '專家 (Lv4)', maxDepth: 6, maxDepth3p: 4, timeBudgetMs: 700, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [420, 780] },
+    lv5: { id: 'lv5', label: '大師 (Lv5)', maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [480, 880] },
+    precompute: { maxDepth: 8, maxDepth3p: 4, timeBudgetMs: 900 },
+    // 賽後校正與推演裁判：與最高級電腦 Lv5 大師採用完全同級算力與深度
+    analysis: { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100 }
+  },
+  // 排位賽 AI 補位分段動態門檻（含 100 分平滑過渡帶，支援雲端 config/aiThresholds 覆寫）
+  AI_FILL_CALIBRATION: {
+    scoreBucketSize: 50,
+    lv4StartScore: 1100, // 1100 以下 100% Lv3；1100~1200 平滑過渡至 Lv4
+    lv4FullScore: 1200,
+    lv5StartScore: 1350, // 1350~1450 平滑過渡至 Lv5；1450 以上 100% Lv5
+    lv5FullScore: 1450
   },
   HUB: {
     topLimit: 50,
