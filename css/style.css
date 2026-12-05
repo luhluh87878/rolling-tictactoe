@@ -1,6 +1,6 @@
 /* ==========================================================================
  * 5×5 輪轉井字棋 全域樣式表 (css/style.css)
- * 版本：v3.7.0（新增大師覆盤雙路線對照卡、逐步推演模式邊框與返回實戰狀態條）
+ * 版本：v3.8.0（修正 PWA 獨立視窗上下滑動、隱藏頂部狀態列防遮擋關閉按鈕、置頂抽屜標題列）
  * ========================================================================== */
 
 :root {
@@ -45,7 +45,7 @@ html, body {
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
   overflow: hidden;
-  overscroll-behavior: none;
+  touch-action: pan-y;
   user-select: none;
 }
 
@@ -209,12 +209,14 @@ html, body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 主工作區與分頁 */
+/* 主工作區與分頁（支援 PWA 獨立視窗流暢垂直捲動） */
 .main-stage {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -286,6 +288,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding-bottom: 12px;
 }
 
 .lobby-card {
@@ -436,7 +439,6 @@ input[type="range"] {
   50% { box-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
 }
 
-/* 單機 AI 模式可點擊電腦銘牌切換先後手 */
 .seat-plaque.clickable-swap {
   cursor: pointer;
   border-style: dashed;
@@ -485,7 +487,6 @@ input[type="range"] {
 
 .plaque-clock.clock-warn { color: #fff; background: var(--danger); }
 
-/* 三人局橫排銘牌自適應雙行布局 */
 .plaques-bar > .seat-plaque:first-child:nth-last-child(3),
 .plaques-bar > .seat-plaque:first-child:nth-last-child(3) ~ .seat-plaque {
   flex-wrap: wrap;
@@ -706,6 +707,7 @@ input[type="range"] {
   flex-direction: column;
   gap: 10px;
   flex: 1;
+  padding-bottom: 14px;
 }
 
 .hub-tabs-bar {
@@ -1196,6 +1198,9 @@ input[type="range"] {
   max-width: 400px;
   max-height: 85dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
@@ -1204,16 +1209,18 @@ input[type="range"] {
 }
 
 /* ==========================================================================
- * 歷史棋譜覆盤糾正抽屜（大師深度、無分數白話診斷、雙路線逐步單格推演）
+ * 歷史棋譜覆盤糾正抽屜（PWA 頂部避讓、全屏滑動、置頂關閉列、雙路線推演）
  * ========================================================================== */
 
-body:has(#replay-drawer.open) #bottom-nav {
+body:has(#replay-drawer.open) #bottom-nav,
+body:has(#replay-drawer.open) .top-bar {
   display: none !important;
 }
 
-body:has(#replay-drawer.open) #view-hub,
 body:has(#replay-drawer.open) #main-stage {
+  position: relative;
   z-index: 1040;
+  overflow: visible;
 }
 
 .replay-drawer {
@@ -1223,6 +1230,7 @@ body:has(#replay-drawer.open) #main-stage {
   display: none;
   align-items: flex-end;
   justify-content: center;
+  padding-top: calc(6px + var(--safe-top));
 }
 
 .replay-drawer.open { display: flex; }
@@ -1230,7 +1238,7 @@ body:has(#replay-drawer.open) #main-stage {
 .drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(4, 7, 13, 0.78);
+  background: rgba(4, 7, 13, 0.84);
   backdrop-filter: blur(2px);
 }
 
@@ -1241,18 +1249,27 @@ body:has(#replay-drawer.open) #main-stage {
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   border-radius: 18px 18px 0 0;
-  padding: 12px 14px calc(20px + var(--safe-bottom));
+  padding: 0 14px calc(24px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  max-height: 95dvh;
+  gap: 8px;
+  max-height: calc(100dvh - var(--safe-top) - 6px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
 }
 
 .replay-header-row {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: var(--bg-surface);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  padding: 12px 0 8px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .replay-seat-bar {
@@ -1336,7 +1353,7 @@ body:has(#replay-drawer.open) #main-stage {
 }
 
 .replay-mini-grid {
-  width: min(52vw, 200px);
+  width: min(50vw, 196px);
   aspect-ratio: 1 / 1;
   margin: 0 auto;
   display: grid;
