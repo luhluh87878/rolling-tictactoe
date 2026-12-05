@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.6.0（修復 3P AI 延遲落子競態、重連後更新 Firebase 實例、收斂房間動畫競態、支援 ai_fill 完賽 20 幣）
+ * 版本：v3.6.2（修復左上角暱稱停留在「旅人」未同步、4G 網路自動重試載入 Firebase SDK）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -71,6 +71,7 @@ import {
 } from './cosmetics.js';
 import {
   unlockAudio,
+  setAudioPack,
   play as playSfx,
   getAudioSettings,
   setMuted
@@ -115,6 +116,26 @@ function renderStarsText(stars) {
 function syncMuteIcon() {
   const muteBtn = document.getElementById('btn-top-mute');
   if (muteBtn) muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊';
+}
+
+/* ---------- 同步更新頂部狀態列與主題音效 ---------- */
+function syncUserChromeUI(user) {
+  if (!user) return;
+  applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
+  setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
+
+  const topIdEl = document.getElementById('top-identity');
+  if (topIdEl) {
+    topIdEl.innerHTML = renderIdentityBadge(user.profile?.name || '旅人', user.profile?.equipped?.frame);
+  }
+  const coinsEl = document.getElementById('top-coins-val');
+  if (coinsEl) {
+    coinsEl.textContent = String(user.wallet?.coins ?? 0);
+  }
+  updateLobbyTierCard(user);
+  for (const t of popToastQueue()) {
+    showToast(String(t.text || ''));
+  }
 }
 
 /* ---------- 加密級隨機抽籤決定行動順序（1 ~ playerCount） ---------- */
@@ -1091,7 +1112,6 @@ async function triggerLocalAiTurnIfNeeded() {
     chosenMove = computeFallbackAiMove(currentSessionRef.state);
   }
 
-  // 若回合已因超時淘汰或重新開局改變，立即捨棄延遲回傳避免幫錯玩家落子
   if (
     !session ||
     session !== currentSessionRef ||
@@ -1580,7 +1600,7 @@ async function renderDailyPuzzleLobbyCard() {
   `;
 }
 
-function loadScript(src, timeoutMs = 20000) {
+function loadScriptOnce(src, timeoutMs = 12000) {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) existing.remove();
@@ -1604,16 +1624,32 @@ function loadScript(src, timeoutMs = 20000) {
   });
 }
 
+async function loadScriptWithRetry(src, retries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      await loadScriptOnce(src, 12000);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function lazyInitFirebase() {
   if (!CONFIG.FIREBASE.apiKey || CONFIG.FIREBASE.apiKey === 'YOUR_API_KEY') return null;
   try {
     const base = 'https://www.gstatic.com/firebasejs/10.12.2';
     if (!window.firebase) {
-      await loadScript(`${base}/firebase-app-compat.js`);
+      await loadScriptWithRetry(`${base}/firebase-app-compat.js`);
     }
     const subScripts = [];
-    if (!window.firebase?.auth) subScripts.push(loadScript(`${base}/firebase-auth-compat.js`));
-    if (!window.firebase?.database) subScripts.push(loadScript(`${base}/firebase-database-compat.js`));
+    if (!window.firebase?.auth) subScripts.push(loadScriptWithRetry(`${base}/firebase-auth-compat.js`));
+    if (!window.firebase?.database) subScripts.push(loadScriptWithRetry(`${base}/firebase-database-compat.js`));
     if (subScripts.length > 0) await Promise.all(subScripts);
 
     if (!window.firebase.apps.length) window.firebase.initializeApp(CONFIG.FIREBASE);
@@ -1809,7 +1845,8 @@ async function tryReconnectFirebase() {
   firebaseReconnectPromise = (async () => {
     const fb = await lazyInitFirebase();
     if (!fb) return false;
-    await initAccount(fb);
+    const u = await initAccount(fb);
+    syncUserChromeUI(u);
     bindFirebaseServices(fb, true);
     if (activeTab !== 'play' && activeTab !== 'puzzle') {
       switchTab(activeTab, true);
@@ -1947,19 +1984,12 @@ async function bootstrap() {
   }).catch(() => {});
 
   subscribeAccount((user) => {
-    if (!user) return;
-    applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
-    setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
-    document.getElementById('top-identity').innerHTML = renderIdentityBadge(user.profile?.name, user.profile?.equipped?.frame);
-    document.getElementById('top-coins-val').textContent = String(user.wallet?.coins ?? 0);
-    updateLobbyTierCard(user);
-    for (const t of popToastQueue()) {
-      showToast(String(t.text || ''));
-    }
+    syncUserChromeUI(user);
   });
 
   const fb = await lazyInitFirebase();
-  await initAccount(fb);
+  const initialUser = await initAccount(fb);
+  syncUserChromeUI(initialUser);
   resolveInitialAuth(fb);
 
   if (fb) {
