@@ -1,231 +1,623 @@
 /**
  * 全 60 款預覽沙盒 — 第 1 批：環境與聽覺圖鑑 (js/catalog_env.js)
- * 收錄：棋盤主題 (10) ＋ 名牌框 (10) ＋ 音效套件 (10) ＝ 30 款
+ * 版本：v3.5.0（8 大設計風格＋2 款融合風格、可變格線拓撲、棋盤 SVG 覆蓋層、明暗色系護欄）
  */
 
 /* ==========================================================================
- * 一、 棋盤主題（10 款）
+ * 一、 棋盤主題（10 款：涵蓋 8 大風格與 2 款融合限定風格）
  * ========================================================================== */
 export const THEME_CATALOG = [
-  {
-    id: 'theme_neon_zone',
-    slot: 'theme',
-    rarity: 'rare',
-    price: 300,
-    name: '霓虹禁區',
-    desc: '城市已經陷入永夜，而你的戰場才剛剛開始。',
-    vars: {
-      '--bg-app': '#080D1B',
-      '--bg-surface': '#151A30',
-      '--bg-cell': '#101A2A',
-      '--bg-cell-hover': '#243A58',
-      '--accent': '#00E5FF',
-      '--p1-color': '#00E5FF',
-      '--p1-glow': 'rgba(0, 229, 255, 0.6)',
-      '--p2-color': '#C77DFF',
-      '--p2-glow': 'rgba(199, 125, 255, 0.6)',
-      '--p3-color': '#FF4D8D',
-      '--p3-glow': 'rgba(255, 77, 141, 0.6)'
-    },
-    bgFx: 'radial-gradient(circle at 20% 15%, rgba(0,229,255,0.12), transparent 45%), radial-gradient(circle at 85% 85%, rgba(255,77,141,0.12), transparent 45%)'
-  },
-  {
-    id: 'theme_yomi_shrine',
-    slot: 'theme',
-    rarity: 'rare',
-    price: 300,
-    name: '黃泉神殿',
-    desc: '踏入黃泉神殿之人，只有勝者能帶著自己的名字離開。',
-    vars: {
-      '--bg-app': '#100C0B',
-      '--bg-surface': '#211714',
-      '--bg-cell': '#291B19',
-      '--bg-cell-hover': '#49302B',
-      '--accent': '#FFD166',
-      '--p1-color': '#FF5545',
-      '--p1-glow': 'rgba(255, 85, 69, 0.6)',
-      '--p2-color': '#FFD166',
-      '--p2-glow': 'rgba(255, 209, 102, 0.55)',
-      '--p3-color': '#4DD9B0',
-      '--p3-glow': 'rgba(77, 217, 176, 0.55)'
-    },
-    bgFx: 'repeating-linear-gradient(45deg, rgba(255,209,102,0.035) 0 2px, transparent 2px 18px)'
-  },
-  {
-    id: 'theme_endless_cosmos',
-    slot: 'theme',
-    rarity: 'epic',
-    price: 500,
-    name: '無盡星域',
-    desc: '這裡沒有邊界，只有等待你征服的無盡宇宙。',
-    vars: {
-      '--bg-app': '#070913',
-      '--bg-surface': '#14192C',
-      '--bg-cell': '#101426',
-      '--bg-cell-hover': '#252F52',
-      '--accent': '#56B4FF',
-      '--p1-color': '#56B4FF',
-      '--p1-glow': 'rgba(86, 180, 255, 0.6)',
-      '--p2-color': '#C084FC',
-      '--p2-glow': 'rgba(192, 132, 252, 0.6)',
-      '--p3-color': '#FFD166',
-      '--p3-glow': 'rgba(255, 209, 102, 0.6)'
-    },
-    bgFx: 'radial-gradient(1.5px 1.5px at 20% 30%, rgba(255,255,255,0.45), transparent), radial-gradient(1.5px 1.5px at 72% 24%, rgba(192,132,252,0.5), transparent), radial-gradient(2px 2px at 55% 78%, rgba(86,180,255,0.45), transparent), radial-gradient(circle at 50% 50%, rgba(86,180,255,0.1), transparent 65%)'
-  },
-  {
-    id: 'theme_iron_arena',
-    slot: 'theme',
-    rarity: 'rare',
-    price: 300,
-    name: '鋼鐵戰域',
-    desc: '這座鋼鐵競技場不相信命運，只承認最後的勝者。',
-    vars: {
-      '--bg-app': '#111416',
-      '--bg-surface': '#1D2428',
-      '--bg-cell': '#252C30',
-      '--bg-cell-hover': '#39474F',
-      '--accent': '#4CC9F0',
-      '--p1-color': '#4CC9F0',
-      '--p1-glow': 'rgba(76, 201, 240, 0.55)',
-      '--p2-color': '#FF9F43',
-      '--p2-glow': 'rgba(255, 159, 67, 0.55)',
-      '--p3-color': '#A3D977',
-      '--p3-glow': 'rgba(163, 217, 119, 0.55)'
-    },
-    bgFx: 'repeating-linear-gradient(-45deg, rgba(255,255,255,0.03) 0 6px, transparent 6px 14px)'
-  },
-  {
-    id: 'theme_everwinter',
-    slot: 'theme',
-    rarity: 'rare',
-    price: 300,
-    name: '永冬王庭',
-    desc: '在永遠不會融化的冰雪之中，只有意志能決定王座歸屬。',
-    vars: {
-      '--bg-app': '#091722',
-      '--bg-surface': '#132633',
-      '--bg-cell': '#1A3442',
-      '--bg-cell-hover': '#285267',
-      '--accent': '#70D6FF',
-      '--p1-color': '#70D6FF',
-      '--p1-glow': 'rgba(112, 214, 255, 0.6)',
-      '--p2-color': '#80EDC7',
-      '--p2-glow': 'rgba(128, 237, 199, 0.55)',
-      '--p3-color': '#C4A1FF',
-      '--p3-glow': 'rgba(196, 161, 255, 0.55)'
-    },
-    bgFx: 'linear-gradient(180deg, rgba(112,214,255,0.12) 0%, transparent 38%, rgba(128,237,199,0.06) 100%)'
-  },
-  {
-    id: 'theme_blood_moon',
-    slot: 'theme',
-    rarity: 'epic',
-    price: 500,
-    name: '血月審判',
-    desc: '血月升起的夜晚，所有棋子都將接受最終審判。',
-    vars: {
-      '--bg-app': '#13090F',
-      '--bg-surface': '#24101C',
-      '--bg-cell': '#301421',
-      '--bg-cell-hover': '#54243A',
-      '--accent': '#FF5263',
-      '--p1-color': '#FF5263',
-      '--p1-glow': 'rgba(255, 82, 99, 0.65)',
-      '--p2-color': '#C8D5E8',
-      '--p2-glow': 'rgba(200, 213, 232, 0.55)',
-      '--p3-color': '#B58AFF',
-      '--p3-glow': 'rgba(181, 138, 255, 0.6)'
-    },
-    bgFx: 'radial-gradient(circle at 86% 12%, rgba(255,40,70,0.28) 0%, rgba(180,20,50,0.1) 18%, transparent 42%)'
-  },
-  {
-    id: 'theme_emerald_realm',
-    slot: 'theme',
-    rarity: 'epic',
-    price: 500,
-    name: '森羅秘境',
-    desc: '萬物皆有秩序，而你將成為這座秘境唯一的主宰。',
-    vars: {
-      '--bg-app': '#081711',
-      '--bg-surface': '#14251D',
-      '--bg-cell': '#1B3025',
-      '--bg-cell-hover': '#31563F',
-      '--accent': '#4DDE9A',
-      '--p1-color': '#4DDE9A',
-      '--p1-glow': 'rgba(77, 222, 154, 0.6)',
-      '--p2-color': '#FF8FAB',
-      '--p2-glow': 'rgba(255, 143, 171, 0.55)',
-      '--p3-color': '#F9C74F',
-      '--p3-glow': 'rgba(249, 199, 79, 0.55)'
-    },
-    bgFx: 'radial-gradient(ellipse at 50% 0%, rgba(77,222,154,0.14), transparent 55%), radial-gradient(ellipse at 50% 100%, rgba(249,199,79,0.08), transparent 50%)'
-  },
-  {
-    id: 'theme_absolute_domain',
-    slot: 'theme',
-    rarity: 'common',
-    price: 150,
-    name: '絕對領域',
-    desc: '剝除所有多餘的干擾，讓勝負回歸最純粹的本質。',
-    vars: {
-      '--bg-app': '#080808',
-      '--bg-surface': '#171717',
-      '--bg-cell': '#202020',
-      '--bg-cell-hover': '#393939',
-      '--accent': '#F5F5F5',
-      '--p1-color': '#F5F5F5',
-      '--p1-glow': 'rgba(245, 245, 245, 0.5)',
-      '--p2-color': '#AAB4C0',
-      '--p2-glow': 'rgba(170, 180, 192, 0.5)',
-      '--p3-color': '#FFB86B',
-      '--p3-glow': 'rgba(255, 184, 107, 0.55)'
-    },
-    bgFx: 'none'
-  },
-  {
-    id: 'theme_abyssal_trench',
-    slot: 'theme',
-    rarity: 'epic',
-    price: 500,
-    name: '深海禁淵',
-    desc: '深海之下沒有光明，只有最深處的強者才能掌握方向。',
-    vars: {
-      '--bg-app': '#06141C',
-      '--bg-surface': '#10242C',
-      '--bg-cell': '#17303A',
-      '--bg-cell-hover': '#24505B',
-      '--accent': '#37E6D0',
-      '--p1-color': '#37E6D0',
-      '--p1-glow': 'rgba(55, 230, 208, 0.6)',
-      '--p2-color': '#FF956B',
-      '--p2-glow': 'rgba(255, 149, 107, 0.55)',
-      '--p3-color': '#A78BFA',
-      '--p3-glow': 'rgba(167, 139, 250, 0.6)'
-    },
-    bgFx: 'radial-gradient(circle at 25% 75%, rgba(55,230,208,0.14), transparent 45%), radial-gradient(circle at 80% 25%, rgba(167,139,250,0.1), transparent 40%)'
-  },
+  /* 1. 黑金奢華風 (Luxury Gold) */
   {
     id: 'theme_hell_forge',
     slot: 'theme',
     rarity: 'epic',
     price: 500,
-    name: '地獄熔爐',
-    desc: '在烈焰之中鍛造勝利，讓每一次落子都成為熔爐的宣判。',
+    name: '黑金王座',
+    styleTag: '黑金奢華風',
+    colorScheme: 'dark',
+    desc: '霧面曜石與香檳金雙層細線鍛造，為強者加冕的奢華殿堂。',
     vars: {
-      '--bg-app': '#120B08',
-      '--bg-surface': '#24140E',
-      '--bg-cell': '#321C13',
-      '--bg-cell-hover': '#59301A',
-      '--accent': '#FF8C42',
-      '--p1-color': '#FF8C42',
-      '--p1-glow': 'rgba(255, 140, 66, 0.65)',
-      '--p2-color': '#FF4655',
-      '--p2-glow': 'rgba(255, 70, 85, 0.65)',
-      '--p3-color': '#FFE66D',
-      '--p3-glow': 'rgba(255, 230, 109, 0.6)'
+      '--bg-app': '#08080a',
+      '--bg-surface': '#121110',
+      '--bg-cell': '#181614',
+      '--bg-cell-hover': '#262118',
+      '--accent': '#e5c158',
+      '--p1-color': '#f5d061',
+      '--p1-glow': 'rgba(245, 208, 97, 0.55)',
+      '--p2-color': '#fb7185',
+      '--p2-glow': 'rgba(251, 113, 133, 0.55)',
+      '--p3-color': '#e2e8f0',
+      '--p3-glow': 'rgba(226, 232, 240, 0.5)'
     },
-    bgFx: 'linear-gradient(135deg, rgba(255,70,85,0.12) 0%, transparent 45%, rgba(255,140,66,0.14) 100%)'
+    bgFx: 'radial-gradient(circle at 50% 0%, rgba(229,193,88,0.16), transparent 55%), repeating-linear-gradient(135deg, rgba(229,193,88,0.03) 0 1px, transparent 1px 14px)',
+    grid: { gap: '5px', radius: '4px', wrapperPad: '9px' },
+    themeCss: `
+      :root[data-theme="theme_hell_forge"] .lobby-card,
+      :root[data-theme="theme_hell_forge"] .seat-plaque {
+        border-color: rgba(229, 193, 88, 0.28);
+        box-shadow: inset 0 1px 0 rgba(254, 240, 138, 0.14);
+      }
+      :root[data-theme="theme_hell_forge"] .board-wrapper {
+        background: linear-gradient(145deg, #14120f, #090807);
+        border: 1.5px solid rgba(229, 193, 88, 0.65);
+        border-radius: 8px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85), inset 0 0 0 3px #090807, inset 0 0 0 4px rgba(229, 193, 88, 0.28);
+      }
+      :root[data-theme="theme_hell_forge"] .board-grid { gap: 5px; }
+      :root[data-theme="theme_hell_forge"] .cell {
+        border-radius: 4px;
+        background: linear-gradient(160deg, #1d1a16 0%, #110f0d 100%);
+        border: 1px solid rgba(229, 193, 88, 0.34);
+        box-shadow: inset 0 0 0 2px #0c0b09, inset 0 1px 0 rgba(254, 240, 138, 0.16);
+      }
+      :root[data-theme="theme_hell_forge"] .cell:not(:disabled):hover {
+        border-color: rgba(245, 208, 97, 0.78);
+        background: linear-gradient(160deg, #2a241b 0%, #171410 100%);
+      }
+    `,
+    boardOverlaySvg: `
+      <g stroke="#e5c158" fill="none" opacity="0.55">
+        <polygon points="50,47.6 52.4,50 50,52.4 47.6,50" stroke-width="0.6" fill="rgba(229,193,88,0.25)"/>
+        <path d="M3.5 9 V3.5 H9 M96.5 9 V3.5 H91 M3.5 91 V96.5 H9 M96.5 91 V96.5 H91" stroke-width="0.9"/>
+        <circle cx="3.5" cy="3.5" r="0.9" fill="#e5c158"/>
+        <circle cx="96.5" cy="3.5" r="0.9" fill="#e5c158"/>
+        <circle cx="3.5" cy="96.5" r="0.9" fill="#e5c158"/>
+        <circle cx="96.5" cy="96.5" r="0.9" fill="#e5c158"/>
+      </g>
+    `
+  },
+
+  /* 2. 現代極簡風 (Modern Minimalism) */
+  {
+    id: 'theme_absolute_domain',
+    slot: 'theme',
+    rarity: 'common',
+    price: 150,
+    name: '純淨極簡',
+    styleTag: '現代極簡風',
+    colorScheme: 'light',
+    desc: '捨棄一切裝飾與陰影，以純淨留白與極細建築網格專注對弈。',
+    vars: {
+      '--bg-app': '#f1f5f9',
+      '--bg-surface': '#ffffff',
+      '--bg-cell': '#ffffff',
+      '--bg-cell-hover': '#e2e8f0',
+      '--accent': '#0284c7',
+      '--p1-color': '#0284c7',
+      '--p1-glow': 'rgba(2, 132, 199, 0.25)',
+      '--p2-color': '#e11d48',
+      '--p2-glow': 'rgba(225, 29, 72, 0.25)',
+      '--p3-color': '#d97706',
+      '--p3-glow': 'rgba(217, 119, 6, 0.25)'
+    },
+    bgFx: 'none',
+    grid: { gap: '0px', radius: '0px', wrapperPad: '0px' },
+    themeCss: `
+      :root[data-theme="theme_absolute_domain"] .lobby-card,
+      :root[data-theme="theme_absolute_domain"] .seat-plaque,
+      :root[data-theme="theme_absolute_domain"] .top-bar,
+      :root[data-theme="theme_absolute_domain"] .bottom-nav {
+        box-shadow: none;
+        border-color: #cbd5e1;
+      }
+      :root[data-theme="theme_absolute_domain"] .board-wrapper {
+        padding: 0;
+        background: #ffffff;
+        border: 1.5px solid #64748b;
+        border-radius: 4px;
+        box-shadow: none;
+        overflow: hidden;
+      }
+      :root[data-theme="theme_absolute_domain"] .board-grid { gap: 0; }
+      :root[data-theme="theme_absolute_domain"] .cell {
+        border-radius: 0;
+        background: #ffffff;
+        border: 0.5px solid #cbd5e1;
+      }
+      :root[data-theme="theme_absolute_domain"] .cell:not(:disabled):hover {
+        background: #f1f5f9;
+      }
+    `,
+    boardOverlaySvg: `
+      <g stroke="#94a3b8" stroke-width="0.6" opacity="0.7">
+        <line x1="48.5" y1="50" x2="51.5" y2="50"/>
+        <line x1="50" y1="48.5" x2="50" y2="51.5"/>
+      </g>
+    `
+  },
+
+  /* 3. 玻璃擬態風 (Glassmorphism) */
+  {
+    id: 'theme_everwinter',
+    slot: 'theme',
+    rarity: 'rare',
+    price: 300,
+    name: '極光晶玻',
+    styleTag: '玻璃擬態風',
+    colorScheme: 'dark',
+    desc: '半透明毛玻璃棋格與白色高光描邊，層疊出通透的空間光影。',
+    vars: {
+      '--bg-app': '#0a101f',
+      '--bg-surface': 'rgba(22, 33, 58, 0.72)',
+      '--bg-cell': 'rgba(255, 255, 255, 0.08)',
+      '--bg-cell-hover': 'rgba(255, 255, 255, 0.16)',
+      '--accent': '#7dd3fc',
+      '--p1-color': '#7dd3fc',
+      '--p1-glow': 'rgba(125, 211, 252, 0.6)',
+      '--p2-color': '#f472b6',
+      '--p2-glow': 'rgba(244, 114, 182, 0.6)',
+      '--p3-color': '#fde047',
+      '--p3-glow': 'rgba(253, 224, 71, 0.55)'
+    },
+    bgFx: 'radial-gradient(circle at 18% 18%, rgba(56,189,248,0.28), transparent 42%), radial-gradient(circle at 82% 28%, rgba(168,85,247,0.24), transparent 44%), radial-gradient(circle at 48% 86%, rgba(244,114,182,0.22), transparent 46%)',
+    grid: { gap: '7px', radius: '12px', wrapperPad: '10px' },
+    themeCss: `
+      :root[data-theme="theme_everwinter"] .top-bar,
+      :root[data-theme="theme_everwinter"] .bottom-nav,
+      :root[data-theme="theme_everwinter"] .lobby-card,
+      :root[data-theme="theme_everwinter"] .seat-plaque {
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-color: rgba(255, 255, 255, 0.18);
+      }
+      :root[data-theme="theme_everwinter"] .board-wrapper {
+        padding: 10px;
+        background: linear-gradient(145deg, rgba(255,255,255,0.09), rgba(255,255,255,0.02));
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 18px;
+        box-shadow: 0 18px 42px rgba(2, 6, 23, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      }
+      :root[data-theme="theme_everwinter"] .board-grid { gap: 7px; }
+      :root[data-theme="theme_everwinter"] .cell {
+        border-radius: 12px;
+        background: linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 100%);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-top-color: rgba(255, 255, 255, 0.42);
+        border-left-color: rgba(255, 255, 255, 0.34);
+        box-shadow: 0 4px 12px rgba(2, 6, 23, 0.25);
+      }
+      :root[data-theme="theme_everwinter"] .cell:not(:disabled):hover {
+        background: linear-gradient(135deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.08) 100%);
+        border-color: rgba(125, 211, 252, 0.65);
+      }
+    `,
+    boardOverlaySvg: `
+      <defs>
+        <linearGradient id="glassSheenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+          <stop offset="45%" stop-color="#ffffff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <polygon points="2,2 62,2 2,62" fill="url(#glassSheenGrad)"/>
+    `
+  },
+
+  /* 4. 全息科技風 (Holographic HUD) */
+  {
+    id: 'theme_neon_zone',
+    slot: 'theme',
+    rarity: 'rare',
+    price: 300,
+    name: '全息戰術儀',
+    styleTag: '全息科技風',
+    colorScheme: 'dark',
+    desc: '透明投影雷達、L 型準星括號與 A1–E5 數據座標的操作介面。',
+    vars: {
+      '--bg-app': '#030a12',
+      '--bg-surface': '#091624',
+      '--bg-cell': 'rgba(0, 240, 255, 0.05)',
+      '--bg-cell-hover': 'rgba(0, 240, 255, 0.14)',
+      '--accent': '#00f0ff',
+      '--p1-color': '#00f0ff',
+      '--p1-glow': 'rgba(0, 240, 255, 0.65)',
+      '--p2-color': '#ff4d8d',
+      '--p2-glow': 'rgba(255, 77, 141, 0.65)',
+      '--p3-color': '#fbbf24',
+      '--p3-glow': 'rgba(251, 191, 36, 0.6)'
+    },
+    bgFx: 'radial-gradient(circle at 50% 50%, rgba(0,240,255,0.11), transparent 62%), repeating-linear-gradient(0deg, rgba(0,240,255,0.035) 0 1px, transparent 1px 4px)',
+    grid: { gap: '5px', radius: '2px', wrapperPad: '14px 10px 10px 14px' },
+    themeCss: `
+      :root[data-theme="theme_neon_zone"] .lobby-card,
+      :root[data-theme="theme_neon_zone"] .seat-plaque {
+        border-radius: 4px;
+        border-color: rgba(0, 240, 255, 0.32);
+        box-shadow: inset 0 0 14px rgba(0, 240, 255, 0.06);
+      }
+      :root[data-theme="theme_neon_zone"] .board-wrapper {
+        padding: 14px 10px 10px 14px;
+        background: rgba(4, 15, 28, 0.92);
+        border: 1.5px solid rgba(0, 240, 255, 0.55);
+        border-radius: 4px;
+        box-shadow: 0 0 24px rgba(0, 240, 255, 0.16), inset 0 0 20px rgba(0, 240, 255, 0.08);
+      }
+      :root[data-theme="theme_neon_zone"] .board-grid { gap: 5px; }
+      :root[data-theme="theme_neon_zone"] .cell {
+        border-radius: 2px;
+        border: 1px solid rgba(0, 240, 255, 0.16);
+        background-color: rgba(0, 240, 255, 0.04);
+        background-image:
+          linear-gradient(#00f0ff, #00f0ff), linear-gradient(#00f0ff, #00f0ff),
+          linear-gradient(#00f0ff, #00f0ff), linear-gradient(#00f0ff, #00f0ff),
+          linear-gradient(#00f0ff, #00f0ff), linear-gradient(#00f0ff, #00f0ff),
+          linear-gradient(#00f0ff, #00f0ff), linear-gradient(#00f0ff, #00f0ff);
+        background-size: 6px 1.2px, 1.2px 6px, 6px 1.2px, 1.2px 6px, 6px 1.2px, 1.2px 6px, 6px 1.2px, 1.2px 6px;
+        background-position: 0 0, 0 0, 100% 0, 100% 0, 0 100%, 0 100%, 100% 100%, 100% 100%;
+        background-repeat: no-repeat;
+      }
+      :root[data-theme="theme_neon_zone"] .cell:not(:disabled):hover {
+        background-color: rgba(0, 240, 255, 0.14);
+        border-color: rgba(0, 240, 255, 0.5);
+      }
+    `,
+    boardOverlaySvg: `
+      <g fill="#00f0ff" font-family="monospace" font-size="2.5" font-weight="700" opacity="0.7" text-anchor="middle">
+        <text x="12" y="2.8">A</text><text x="31" y="2.8">B</text><text x="50" y="2.8">C</text><text x="69" y="2.8">D</text><text x="88" y="2.8">E</text>
+        <text x="2.1" y="13">1</text><text x="2.1" y="32">2</text><text x="2.1" y="51">3</text><text x="2.1" y="70">4</text><text x="2.1" y="89">5</text>
+      </g>
+      <circle cx="51" cy="51" r="24" fill="none" stroke="#00f0ff" stroke-width="0.35" stroke-dasharray="2 2" opacity="0.35"/>
+      <circle cx="51" cy="51" r="39" fill="none" stroke="#00f0ff" stroke-width="0.3" stroke-dasharray="1 3" opacity="0.25"/>
+    `
+  },
+
+  /* 5. 木質桌遊風 (Wooden Boardgame) */
+  {
+    id: 'theme_emerald_realm',
+    slot: 'theme',
+    rarity: 'epic',
+    price: 500,
+    name: '檜木雅弈',
+    styleTag: '木質桌遊風',
+    colorScheme: 'light',
+    desc: '溫潤檜木紋理、雕刻凹槽棋格與星位黑點，還原實體棋盤觸感。',
+    vars: {
+      '--bg-app': '#26170c',
+      '--bg-surface': '#3b2414',
+      '--bg-cell': '#d4a66a',
+      '--bg-cell-hover': '#e2b87e',
+      '--accent': '#f59e0b',
+      '--p1-color': '#1e3a8a',
+      '--p1-glow': 'rgba(30, 58, 138, 0.35)',
+      '--p2-color': '#b91c1c',
+      '--p2-glow': 'rgba(185, 28, 28, 0.35)',
+      '--p3-color': '#065f46',
+      '--p3-glow': 'rgba(6, 95, 70, 0.35)'
+    },
+    bgFx: 'radial-gradient(circle at 50% 25%, rgba(245,158,11,0.12), transparent 60%), repeating-linear-gradient(90deg, rgba(0,0,0,0.08) 0 2px, transparent 2px 16px)',
+    grid: { gap: '2px', radius: '2px', wrapperPad: '9px' },
+    themeCss: `
+      :root[data-theme="theme_emerald_realm"] .top-bar,
+      :root[data-theme="theme_emerald_realm"] .bottom-nav,
+      :root[data-theme="theme_emerald_realm"] .lobby-card,
+      :root[data-theme="theme_emerald_realm"] .seat-plaque,
+      :root[data-theme="theme_emerald_realm"] .modal-card,
+      :root[data-theme="theme_emerald_realm"] .drawer-sheet {
+        color: #fef3c7;
+        border-color: rgba(245, 194, 122, 0.25);
+      }
+      :root[data-theme="theme_emerald_realm"] .board-wrapper {
+        background: linear-gradient(160deg, #5c381c, #3d2310);
+        border: 2px solid #8c582c;
+        border-radius: 10px;
+        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 232, 196, 0.3);
+      }
+      :root[data-theme="theme_emerald_realm"] .board-grid {
+        gap: 2px;
+        background: #523015;
+        padding: 2px;
+        border-radius: 4px;
+      }
+      :root[data-theme="theme_emerald_realm"] .cell {
+        border-radius: 2px;
+        border: 1px solid rgba(92, 53, 20, 0.45);
+        background:
+          repeating-linear-gradient(3deg, rgba(120, 68, 24, 0.08) 0 2px, transparent 2px 7px),
+          linear-gradient(180deg, #dfb47b 0%, #cc9b5c 100%);
+        box-shadow: inset 0 1px 0 rgba(255, 246, 228, 0.48), inset 0 -1px 2px rgba(72, 38, 12, 0.32);
+      }
+      :root[data-theme="theme_emerald_realm"] .cell:not(:disabled):hover {
+        background: linear-gradient(180deg, #e8c28e 0%, #d8aa6d 100%);
+      }
+      :root[data-theme="theme_emerald_realm"] .cell .piece-slot {
+        filter: drop-shadow(0 2px 1.8px rgba(45, 22, 5, 0.55));
+      }
+    `,
+    boardOverlaySvg: `
+      <g fill="#45250c" opacity="0.72">
+        <circle cx="50" cy="50" r="1.15"/>
+        <circle cx="31" cy="31" r="0.95"/>
+        <circle cx="69" cy="31" r="0.95"/>
+        <circle cx="31" cy="69" r="0.95"/>
+        <circle cx="69" cy="69" r="0.95"/>
+      </g>
+    `
+  },
+
+  /* 6. 東方禪意風 (Zen Oriental) */
+  {
+    id: 'theme_yomi_shrine',
+    slot: 'theme',
+    rarity: 'rare',
+    price: 300,
+    name: '墨韻宣紙',
+    styleTag: '東方禪意風',
+    colorScheme: 'light',
+    desc: '溫潤宣紙與濃墨縱橫線格，點綴朱砂印記與遠山留白意境。',
+    vars: {
+      '--bg-app': '#ebe4d5',
+      '--bg-surface': '#f6f2e9',
+      '--bg-cell': '#f7f3eb',
+      '--bg-cell-hover': '#e6decb',
+      '--accent': '#c83e37',
+      '--p1-color': '#1c1917',
+      '--p1-glow': 'rgba(28, 25, 23, 0.25)',
+      '--p2-color': '#c83e37',
+      '--p2-glow': 'rgba(200, 62, 55, 0.28)',
+      '--p3-color': '#b45309',
+      '--p3-glow': 'rgba(180, 83, 9, 0.25)'
+    },
+    bgFx: 'radial-gradient(ellipse at 80% 92%, rgba(41,37,36,0.09), transparent 52%), radial-gradient(ellipse at 18% 88%, rgba(41,37,36,0.07), transparent 48%), repeating-linear-gradient(45deg, rgba(120,113,108,0.03) 0 1px, transparent 1px 9px)',
+    grid: { gap: '0px', radius: '0px', wrapperPad: '7px' },
+    themeCss: `
+      :root[data-theme="theme_yomi_shrine"] .lobby-card,
+      :root[data-theme="theme_yomi_shrine"] .seat-plaque,
+      :root[data-theme="theme_yomi_shrine"] .top-bar,
+      :root[data-theme="theme_yomi_shrine"] .bottom-nav {
+        border-color: rgba(41, 37, 36, 0.22);
+        box-shadow: 0 2px 8px rgba(41, 37, 36, 0.05);
+      }
+      :root[data-theme="theme_yomi_shrine"] .board-wrapper {
+        padding: 7px;
+        background: #efe8d8;
+        border: 2px solid #292524;
+        border-radius: 3px;
+        box-shadow: 0 10px 24px rgba(41, 37, 36, 0.16), inset 0 0 0 2px #efe8d8, inset 0 0 0 3px #57534e;
+      }
+      :root[data-theme="theme_yomi_shrine"] .board-grid { gap: 0; }
+      :root[data-theme="theme_yomi_shrine"] .cell {
+        border-radius: 0;
+        background: rgba(250, 247, 240, 0.72);
+        border: 0.65px solid rgba(41, 37, 36, 0.55);
+      }
+      :root[data-theme="theme_yomi_shrine"] .cell:not(:disabled):hover {
+        background: rgba(200, 62, 55, 0.08);
+      }
+    `,
+    boardOverlaySvg: `
+      <g fill="#292524" opacity="0.75">
+        <circle cx="50" cy="50" r="1"/>
+        <circle cx="31.5" cy="31.5" r="0.8"/>
+        <circle cx="68.5" cy="31.5" r="0.8"/>
+        <circle cx="31.5" cy="68.5" r="0.8"/>
+        <circle cx="68.5" cy="68.5" r="0.8"/>
+      </g>
+      <rect x="92.8" y="92.8" width="3.4" height="3.4" fill="none" stroke="#c83e37" stroke-width="0.6" opacity="0.8"/>
+    `
+  },
+
+  /* 7. 哥德暗黑風 (Gothic Dark Fantasy) */
+  {
+    id: 'theme_blood_moon',
+    slot: 'theme',
+    rarity: 'epic',
+    price: 500,
+    name: '哥德聖堂',
+    styleTag: '哥德暗黑風',
+    colorScheme: 'dark',
+    desc: '深淵黑紅與燻銀鑄鐵尖拱，在彩繪玫瑰窗下舉行莊嚴裁決。',
+    vars: {
+      '--bg-app': '#0b060a',
+      '--bg-surface': '#190d16',
+      '--bg-cell': '#22101c',
+      '--bg-cell-hover': '#3a182e',
+      '--accent': '#f43f5e',
+      '--p1-color': '#fb7185',
+      '--p1-glow': 'rgba(251, 113, 133, 0.6)',
+      '--p2-color': '#cbd5e1',
+      '--p2-glow': 'rgba(203, 213, 225, 0.5)',
+      '--p3-color': '#c084fc',
+      '--p3-glow': 'rgba(192, 132, 252, 0.6)'
+    },
+    bgFx: 'radial-gradient(circle at 50% 18%, rgba(190,18,60,0.22), transparent 52%), radial-gradient(circle at 50% 50%, transparent 45%, rgba(0,0,0,0.65) 100%)',
+    grid: { gap: '5px', radius: '4px', wrapperPad: '9px' },
+    themeCss: `
+      :root[data-theme="theme_blood_moon"] .lobby-card,
+      :root[data-theme="theme_blood_moon"] .seat-plaque {
+        border-color: rgba(244, 63, 94, 0.3);
+        box-shadow: inset 0 0 12px rgba(136, 19, 55, 0.16);
+      }
+      :root[data-theme="theme_blood_moon"] .board-wrapper {
+        background: linear-gradient(180deg, #180b14, #0d060b);
+        border: 1.5px solid rgba(244, 63, 94, 0.55);
+        border-radius: 8px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(159, 18, 57, 0.25);
+      }
+      :root[data-theme="theme_blood_moon"] .board-grid { gap: 5px; }
+      :root[data-theme="theme_blood_moon"] .cell {
+        border-radius: 4px;
+        background: linear-gradient(180deg, #24111e 0%, #160a12 100%);
+        border: 1px solid rgba(203, 213, 225, 0.26);
+        box-shadow: inset 0 0 0 1.5px rgba(244, 63, 94, 0.14);
+      }
+      :root[data-theme="theme_blood_moon"] .cell:not(:disabled):hover {
+        border-color: rgba(251, 113, 133, 0.68);
+        background: #331528;
+      }
+    `,
+    boardOverlaySvg: `
+      <g stroke="#f43f5e" fill="none" opacity="0.48">
+        <circle cx="50" cy="50" r="19" stroke-width="0.45"/>
+        <circle cx="50" cy="50" r="13" stroke-width="0.35" stroke-dasharray="1.8 1.8"/>
+        <polygon points="50,31 66.5,59.5 33.5,59.5" stroke-width="0.35"/>
+        <polygon points="50,69 66.5,40.5 33.5,40.5" stroke-width="0.35"/>
+        <path d="M2.5 11 Q2.5 2.5 11 2.5 M97.5 11 Q97.5 2.5 89 2.5 M2.5 89 Q2.5 97.5 11 97.5 M97.5 89 Q97.5 97.5 89 97.5" stroke-width="0.9"/>
+      </g>
+    `
+  },
+
+  /* 8. 幾何藝術風 (Geometric Art) */
+  {
+    id: 'theme_iron_arena',
+    slot: 'theme',
+    rarity: 'rare',
+    price: 300,
+    name: '包浩斯構成',
+    styleTag: '幾何藝術風',
+    colorScheme: 'dark',
+    desc: '包浩斯不對稱色塊分割與結構黑線，打造高辨識現代藝術棋盤。',
+    vars: {
+      '--bg-app': '#10131a',
+      '--bg-surface': '#191e29',
+      '--bg-cell': '#1f2633',
+      '--bg-cell-hover': '#2d3748',
+      '--accent': '#f59e0b',
+      '--p1-color': '#38bdf8',
+      '--p1-glow': 'rgba(56, 189, 248, 0.55)',
+      '--p2-color': '#fb7185',
+      '--p2-glow': 'rgba(251, 113, 133, 0.55)',
+      '--p3-color': '#facc15',
+      '--p3-glow': 'rgba(250, 204, 21, 0.55)'
+    },
+    bgFx: 'linear-gradient(125deg, rgba(29,78,216,0.2) 0 26%, transparent 26% 74%, rgba(220,38,38,0.18) 74% 100%), radial-gradient(circle at 84% 16%, rgba(245,158,11,0.22) 0 14%, transparent 14.5%)',
+    grid: { gap: '0px', radius: '0px', wrapperPad: '0px' },
+    themeCss: `
+      :root[data-theme="theme_iron_arena"] .board-wrapper {
+        padding: 0;
+        background: #0b0e14;
+        border: 2.5px solid #e2e8f0;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      :root[data-theme="theme_iron_arena"] .board-grid { gap: 0; }
+      :root[data-theme="theme_iron_arena"] .cell {
+        border-radius: 0;
+        border: 1.2px solid #0b0e14;
+        background: #1e2533;
+      }
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(1),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(2),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(6) {
+        background: #1b2c4a;
+      }
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(19),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(20),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(24),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(25) {
+        background: #3b1c24;
+      }
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(5),
+      :root[data-theme="theme_iron_arena"] .cell:nth-child(21) {
+        background: #382c16;
+      }
+      :root[data-theme="theme_iron_arena"] .cell:not(:disabled):hover {
+        filter: brightness(1.24);
+      }
+    `,
+    boardOverlaySvg: `
+      <g stroke="#e2e8f0" stroke-width="0.55" opacity="0.45">
+        <line x1="40" y1="0" x2="40" y2="100"/>
+        <line x1="0" y1="60" x2="100" y2="60"/>
+      </g>
+    `
+  },
+
+  /* 9. 融合風格 A：暗黑競技 × 全息科技 */
+  {
+    id: 'theme_abyssal_trench',
+    slot: 'theme',
+    rarity: 'epic',
+    price: 500,
+    name: '暗黑全息矩陣',
+    styleTag: '暗黑競技 × 全息科技',
+    colorScheme: 'dark',
+    desc: '低眩光電競黑曜融合全息四角準星，兼顧專注度與科幻精度。',
+    vars: {
+      '--bg-app': '#070b12',
+      '--bg-surface': '#0f1622',
+      '--bg-cell': '#131c2b',
+      '--bg-cell-hover': '#1c2a40',
+      '--accent': '#38bdf8',
+      '--p1-color': '#38bdf8',
+      '--p1-glow': 'rgba(56, 189, 248, 0.6)',
+      '--p2-color': '#fb7185',
+      '--p2-glow': 'rgba(251, 113, 133, 0.6)',
+      '--p3-color': '#34d399',
+      '--p3-glow': 'rgba(52, 211, 153, 0.55)'
+    },
+    bgFx: 'radial-gradient(circle at 20% 80%, rgba(56,189,248,0.12), transparent 45%), radial-gradient(circle at 82% 18%, rgba(52,211,153,0.1), transparent 42%)',
+    grid: { gap: '5px', radius: '4px', wrapperPad: '8px' },
+    themeCss: `
+      :root[data-theme="theme_abyssal_trench"] .board-wrapper {
+        background: #0b111b;
+        border: 1px solid rgba(56, 189, 248, 0.42);
+      }
+      :root[data-theme="theme_abyssal_trench"] .board-grid { gap: 5px; }
+      :root[data-theme="theme_abyssal_trench"] .cell {
+        border-radius: 4px;
+        border: 1px solid rgba(56, 189, 248, 0.22);
+        background-color: #121a28;
+        background-image:
+          linear-gradient(#38bdf8, #38bdf8), linear-gradient(#38bdf8, #38bdf8),
+          linear-gradient(#38bdf8, #38bdf8), linear-gradient(#38bdf8, #38bdf8);
+        background-size: 5px 1px, 1px 5px, 5px 1px, 1px 5px;
+        background-position: 0 0, 0 0, 100% 100%, 100% 100%;
+        background-repeat: no-repeat;
+      }
+    `,
+    boardOverlaySvg: `
+      <polygon points="50,47.5 52.5,50 50,52.5 47.5,50" fill="none" stroke="#38bdf8" stroke-width="0.45" opacity="0.55"/>
+    `
+  },
+
+  /* 10. 融合風格 B：黑金奢華 × 哥德暗黑 */
+  {
+    id: 'theme_endless_cosmos',
+    slot: 'theme',
+    rarity: 'epic',
+    price: 500,
+    name: '黯金星穹聖殿',
+    styleTag: '黑金奢華 × 哥德暗黑',
+    colorScheme: 'dark',
+    desc: '哥德尖拱與星象儀軌道鍛造於午夜星穹，香檳金輝映每步落子。',
+    vars: {
+      '--bg-app': '#070811',
+      '--bg-surface': '#111324',
+      '--bg-cell': '#15182e',
+      '--bg-cell-hover': '#222747',
+      '--accent': '#eab308',
+      '--p1-color': '#60a5fa',
+      '--p1-glow': 'rgba(96, 165, 250, 0.6)',
+      '--p2-color': '#c084fc',
+      '--p2-glow': 'rgba(192, 132, 252, 0.6)',
+      '--p3-color': '#facc15',
+      '--p3-glow': 'rgba(250, 204, 21, 0.6)'
+    },
+    bgFx: 'radial-gradient(1.5px 1.5px at 22% 28%, rgba(254,240,138,0.55), transparent), radial-gradient(1.5px 1.5px at 76% 22%, rgba(192,132,252,0.5), transparent), radial-gradient(2px 2px at 58% 80%, rgba(96,165,250,0.45), transparent), radial-gradient(circle at 50% 50%, rgba(234,179,8,0.1), transparent 64%)',
+    grid: { gap: '5px', radius: '5px', wrapperPad: '9px' },
+    themeCss: `
+      :root[data-theme="theme_endless_cosmos"] .board-wrapper {
+        background: linear-gradient(155deg, #111326, #070812);
+        border: 1.5px solid rgba(234, 179, 8, 0.58);
+        border-radius: 10px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(192, 132, 252, 0.14);
+      }
+      :root[data-theme="theme_endless_cosmos"] .board-grid { gap: 5px; }
+      :root[data-theme="theme_endless_cosmos"] .cell {
+        border-radius: 5px;
+        border: 1px solid rgba(234, 179, 8, 0.34);
+        box-shadow: inset 0 0 0 2px rgba(7, 8, 17, 0.82), inset 0 0 8px rgba(192, 132, 252, 0.08);
+      }
+    `,
+    boardOverlaySvg: `
+      <g stroke="#eab308" fill="none" opacity="0.48">
+        <circle cx="50" cy="50" r="21" stroke-width="0.4"/>
+        <circle cx="50" cy="50" r="25" stroke-width="0.3" stroke-dasharray="1.5 2.5"/>
+        <path d="M2.5 11 Q2.5 2.5 11 2.5 M97.5 11 Q97.5 2.5 89 2.5 M2.5 89 Q2.5 97.5 11 97.5 M97.5 89 Q97.5 97.5 89 97.5" stroke-width="0.85"/>
+      </g>
+    `
   }
 ];
 
@@ -262,9 +654,10 @@ export const AUDIO_CATALOG = [
 ];
 
 /* ==========================================================================
- * 四、 名牌框 CSS 樣式注入器（確保不擠壓文字且相容窄版三人名牌）
+ * 四、 名牌框與基礎主題護欄 CSS 樣式注入器
  * ========================================================================== */
 let envStylesInjected = false;
+let themeResetObserverBound = false;
 
 export function injectEnvStyles() {
   if (envStylesInjected || typeof document === 'undefined') return;
@@ -274,6 +667,66 @@ export function injectEnvStyles() {
   const style = document.createElement('style');
   style.id = 'catalog-env-styles';
   style.textContent = `
+    /* 淺色主題全域對比護欄 */
+    :root[data-scheme="light"] {
+      --text-primary: #0f172a;
+      --text-muted: #475569;
+      --border-subtle: rgba(15, 23, 42, 0.14);
+    }
+    :root[data-scheme="light"] .btn-primary,
+    :root[data-scheme="light"] .mode-btn.active,
+    :root[data-scheme="light"] .hub-tab-btn.active {
+      color: #ffffff;
+    }
+
+    /* 棋盤格線與專屬 SVG 覆蓋層圖層順序 */
+    #board-theme-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .cell .piece-slot,
+    .cell .order-badge {
+      position: relative;
+      z-index: 3;
+    }
+    .cell.doomed {
+      border: 1.5px dashed currentColor !important;
+    }
+
+    /* 商店迷你 3x3 實景主題預覽格 */
+    .theme-mini-board {
+      width: 112px;
+      height: 112px;
+      padding: 6px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      gap: 4px;
+      position: relative;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .theme-mini-cell {
+      border-radius: 4px;
+      background: var(--bg-cell);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .theme-mini-cell svg {
+      width: 72%;
+      height: 72%;
+    }
+
+    /* 名牌框 10 款樣式 */
     .f60-badge {
       position: relative;
       display: inline-flex;
@@ -308,7 +761,6 @@ export function injectEnvStyles() {
       50%      { opacity: 1; }
     }
 
-    /* 31. 帝王冠冕 */
     .f60-emperor {
       background: linear-gradient(180deg, #1b1509, #0c0904);
       border-color: #f59e0b;
@@ -322,7 +774,6 @@ export function injectEnvStyles() {
       animation: f60Sweep 3.8s infinite ease-in-out;
     }
 
-    /* 32. 賽博終端 */
     .f60-cyber {
       border-radius: 4px;
       background: linear-gradient(135deg, #061826, #0d2538);
@@ -345,7 +796,6 @@ export function injectEnvStyles() {
       animation: f60Sweep 3.2s infinite linear;
     }
 
-    /* 33. 禁忌法典 */
     .f60-grimoire {
       border-radius: 8px;
       background: linear-gradient(135deg, #1d0c2e, #0f071a);
@@ -355,7 +805,6 @@ export function injectEnvStyles() {
     }
     .f60-grimoire::before { content: "✦"; color: #facc15; font-size: 11px; animation: f60Pulse 2s infinite; }
 
-    /* 34. 血色軍令 */
     .f60-blood {
       border-radius: 6px;
       background: linear-gradient(90deg, #2b090e 0%, #140709 65%, #2b090e 100%);
@@ -365,7 +814,6 @@ export function injectEnvStyles() {
     }
     .f60-blood::before { content: "///"; color: #ef4444; font-size: 10px; letter-spacing: -1px; font-weight: 900; }
 
-    /* 35. 永凍聖域 */
     .f60-frost {
       background: linear-gradient(135deg, rgba(186, 230, 253, 0.24), rgba(15, 36, 56, 0.92));
       border-color: #bae6fd;
@@ -379,7 +827,6 @@ export function injectEnvStyles() {
       animation: f60Sweep 4.4s infinite ease-in-out;
     }
 
-    /* 36. 翡翠核心 */
     .f60-jade {
       background: linear-gradient(135deg, #072018, #0f3829);
       border-color: #34d399;
@@ -388,7 +835,6 @@ export function injectEnvStyles() {
     }
     .f60-jade::before { content: "⬡"; color: #6ee7b7; font-size: 12px; animation: f60Pulse 2.8s infinite; }
 
-    /* 37. 星河王座 */
     .f60-star {
       background:
         radial-gradient(1.5px 1.5px at 18% 28%, #fde68a, transparent),
@@ -401,7 +847,6 @@ export function injectEnvStyles() {
     }
     .f60-star::before { content: "✧"; color: #fde047; font-size: 12px; }
 
-    /* 38. 無雙劍銘 */
     .f60-sword {
       border-radius: 3px;
       background: linear-gradient(135deg, #111318, #242830);
@@ -416,7 +861,6 @@ export function injectEnvStyles() {
       animation: f60Sweep 4.8s infinite ease-out;
     }
 
-    /* 39. 龍魂印記 */
     .f60-dragon {
       border-radius: 8px;
       background: linear-gradient(180deg, #240909, #120404);
@@ -426,7 +870,6 @@ export function injectEnvStyles() {
     }
     .f60-dragon::before { content: "🔥"; font-size: 11px; }
 
-    /* 40. 幻影觀測者 */
     .f60-phantom {
       background: linear-gradient(135deg, rgba(139, 92, 246, 0.24), rgba(14, 165, 233, 0.2), rgba(236, 72, 153, 0.22));
       border-color: rgba(216, 180, 254, 0.7);
@@ -443,6 +886,28 @@ export function injectEnvStyles() {
   document.head.appendChild(style);
 }
 
+function clearCustomThemeDecorations() {
+  if (typeof document === 'undefined') return;
+  delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.scheme;
+  const dynStyle = document.getElementById('theme-dynamic-css');
+  if (dynStyle) dynStyle.textContent = '';
+  const overlay = document.getElementById('board-theme-overlay');
+  if (overlay) overlay.innerHTML = '';
+}
+
+function ensureThemeResetWatcher() {
+  if (themeResetObserverBound || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+  themeResetObserverBound = true;
+  const obs = new MutationObserver(() => {
+    const bgApp = document.documentElement.style.getPropertyValue('--bg-app').trim().toLowerCase();
+    if (bgApp === '#0c1018' && document.documentElement.dataset.theme) {
+      clearCustomThemeDecorations();
+    }
+  });
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+}
+
 export function renderFrameBadge(name, frameId) {
   injectEnvStyles();
   const item = FRAME_CATALOG.find(f => f.id === frameId);
@@ -454,11 +919,82 @@ export function renderFrameBadge(name, frameId) {
 }
 
 export function applyThemeVars(themeId, targetEl = document.documentElement) {
-  const item = THEME_CATALOG.find(t => t.id === themeId) || THEME_CATALOG[0];
+  injectEnvStyles();
+  ensureThemeResetWatcher();
+
+  const item = THEME_CATALOG.find(t => t.id === themeId);
+  if (!item) {
+    clearCustomThemeDecorations();
+    return null;
+  }
+
   for (const [k, v] of Object.entries(item.vars)) {
     targetEl.style.setProperty(k, v);
   }
+
+  targetEl.dataset.theme = item.id;
+  targetEl.dataset.scheme = item.colorScheme || 'dark';
+
+  let dynStyle = document.getElementById('theme-dynamic-css');
+  if (!dynStyle) {
+    dynStyle = document.createElement('style');
+    dynStyle.id = 'theme-dynamic-css';
+    document.head.appendChild(dynStyle);
+  }
+  dynStyle.textContent = item.themeCss || '';
+
+  const wrapper = document.getElementById('board-wrapper');
+  if (wrapper) {
+    let overlay = document.getElementById('board-theme-overlay');
+    if (!overlay) {
+      overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      overlay.setAttribute('id', 'board-theme-overlay');
+      overlay.setAttribute('viewBox', '0 0 100 100');
+      overlay.setAttribute('preserveAspectRatio', 'none');
+      wrapper.appendChild(overlay);
+    }
+    overlay.innerHTML = item.boardOverlaySvg || '';
+  }
+
   return item;
+}
+
+/**
+ * 供商店「棋盤主題」分頁呼叫的 3x3 實景預覽棋盤 HTML
+ */
+export function renderThemePreviewBoard(themeId) {
+  injectEnvStyles();
+  const item = THEME_CATALOG.find(t => t.id === themeId);
+  const v = item?.vars || {
+    '--bg-surface': '#151c28',
+    '--bg-cell': '#1b2434',
+    '--p1-color': '#38bdf8',
+    '--p2-color': '#fb7185',
+    '--p3-color': '#fbbf24'
+  };
+  const g = item?.grid || { gap: '4px', radius: '6px' };
+  const borderCol = item?.colorScheme === 'light' ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.22)';
+  const cellBg = v['--bg-cell'] || '#1b2434';
+  const boardBg = v['--bg-surface'] || '#151c28';
+  const fx = item?.bgFx && item.bgFx !== 'none' ? item.bgFx : 'none';
+
+  const marks = {
+    0: `<svg viewBox="0 0 60 60" style="color:${v['--p1-color']}"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`,
+    4: `<svg viewBox="0 0 60 60" style="color:${v['--p2-color']}"><circle cx="30" cy="30" r="16.5" fill="none" stroke="currentColor" stroke-width="6.5"/></svg>`,
+    8: `<svg viewBox="0 0 60 60" style="color:${v['--p3-color']}"><polygon points="30,10 50,46 10,46" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg>`,
+    2: `<svg viewBox="0 0 60 60" style="color:${v['--p1-color']};opacity:0.65"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`
+  };
+
+  const cellsHtml = Array.from({ length: 9 }, (_, idx) => {
+    const doomedStyle = idx === 2 ? `border:1.5px dashed ${v['--p1-color']};` : `border:1px solid ${borderCol};`;
+    return `<div class="theme-mini-cell" style="background:${cellBg};border-radius:${g.radius};${doomedStyle}">${marks[idx] || ''}</div>`;
+  }).join('');
+
+  return `
+    <div class="theme-mini-board" style="background:${boardBg};background-image:${fx};gap:${g.gap};border-color:${borderCol};">
+      ${cellsHtml}
+    </div>
+  `;
 }
 
 /* ==========================================================================
@@ -536,7 +1072,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
   if (!ctx || vol <= 0) return;
   const s = ((Number(seatIdx) || 0) % 3 + 3) % 3;
 
-  // 51. 虛空共鳴
   if (packId === 'audio_void_resonance') {
     const pFreqs = [440, 554.37, 659.25];
     if (eventName === 'place') {
@@ -554,7 +1089,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 52. 機械軍團
   if (packId === 'audio_mech_legion') {
     const pFreqs = [300, 400, 500];
     if (eventName === 'place') {
@@ -573,7 +1107,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 53. 禁忌詠唱
   if (packId === 'audio_forbidden_chant') {
     const pairs = [[293.66, 440], [329.63, 493.88], [392, 587.33]];
     if (eventName === 'place') {
@@ -583,7 +1116,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
       tone(ctx, { type: 'sine', f0: 260, f1: 95, dur: 0.24, gain: 0.22, vol });
       tone(ctx, { type: 'sine', f0: 1320, f1: 880, dur: 0.1, gain: 0.08, delay: 0.04, vol });
     } else {
-      // A 小調琶音 + 雙層回聲模擬詠唱混響
       [440, 523.25, 659.25, 880].forEach((f, i) => {
         tone(ctx, { type: 'triangle', f0: f, dur: 0.42, gain: 0.16, delay: i * 0.09, vol });
         tone(ctx, { type: 'sine', f0: f, dur: 0.38, gain: 0.08, delay: i * 0.09 + 0.14, vol });
@@ -592,7 +1124,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 54. 修羅刀鳴
   if (packId === 'audio_shura_blade') {
     const pFreqs = [920, 1100, 1280];
     if (eventName === 'place') {
@@ -611,7 +1142,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 55. 星河迴響
   if (packId === 'audio_star_echo') {
     const pFreqs = [523.25, 659.25, 783.99];
     if (eventName === 'place') {
@@ -629,7 +1159,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 56. 資料崩潰
   if (packId === 'audio_data_crash') {
     const pFreqs = [360, 480, 620];
     if (eventName === 'place') {
@@ -651,7 +1180,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 57. 地獄熔音
   if (packId === 'audio_hell_forge') {
     const pFreqs = [140, 175, 210];
     if (eventName === 'place') {
@@ -669,7 +1197,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 58. 永凍鐘鳴
   if (packId === 'audio_frost_chime') {
     const pFreqs = [1046.5, 1318.5, 1567.98];
     if (eventName === 'place') {
@@ -687,7 +1214,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 59. 深淵低語
   if (packId === 'audio_abyss_whisper') {
     const pFreqs = [165, 196, 220];
     if (eventName === 'place') {
@@ -704,7 +1230,6 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     return;
   }
 
-  // 60. 絕對音律（預設）
   const pFreqs = [440, 554.37, 659.25];
   if (eventName === 'place') {
     tone(ctx, { type: 'sine', f0: pFreqs[s], dur: 0.09, gain: 0.2, vol });
