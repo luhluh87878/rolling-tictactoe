@@ -1,6 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.5.9（支援直接登入既有 Google、修復 v10 帳號衝突切換、iOS PWA 跳轉登入備援）
+ * 版本：v3.6.0（修復 iOS 登入點擊手勢鏈與跳轉競態、防新帳號節點缺漏、歷史棋譜補存 mySeat）
  */
 
 import {
@@ -28,6 +28,7 @@ let userData = null;
 const listeners = new Set();
 const toastQueue = [];
 
+/* 只承認目前 60 款商店正式商品，排除免費預設與舊版殘留鍵值 */
 const VALID_SHOP_ITEM_IDS = new Set(
   COSMETIC_REGISTRY.filter(item => item.unlockType === 'shop').map(item => item.id)
 );
@@ -165,13 +166,6 @@ export function createDefaultUserNode(uid, isAnon = true) {
  * 二、 帳號生命週期與無痛登入綁定
  * ========================================================================== */
 
-async function ensureFirebaseReady() {
-  if ((!fbAuth || !GoogleProviderClass) && typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
-    await window.__reconnectFirebase();
-  }
-  return Boolean(fbAuth && GoogleProviderClass);
-}
-
 function buildGoogleProvider() {
   const provider = new GoogleProviderClass();
   if (typeof provider.setCustomParameters === 'function') {
@@ -189,35 +183,78 @@ function isPopupUnsupportedError(err) {
   );
 }
 
-export function initAccount(firebaseServices = null) {
+/**
+ * 確保指定 UID 在資料庫有完整節點（防止新 Google 帳號只寫到 profile/isAnon 而缺欄位）
+ */
+async function ensureUserNodeExists(uid, isAnonymous) {
+  const ref = fbDb.ref(`users/${uid}`);
+  const snap = await ref.once('value');
+  if (!snap.exists() || !snap.child('profile/name').exists() || !snap.child('wallet').exists()) {
+    const base = createDefaultUserNode(uid, isAnonymous);
+    if (snap.exists()) {
+      const existing = snap.val() || {};
+      const merged = {
+        ...base,
+        ...existing,
+        profile: {
+          ...base.profile,
+          ...(existing.profile || {}),
+          isAnon: Boolean(isAnonymous),
+          equipped: { ...base.profile.equipped, ...(existing.profile?.equipped || {}) }
+        },
+        ratings: {
+          r_1v1: { ...base.ratings.r_1v1, ...(existing.ratings?.r_1v1 || {}) },
+          r_3p: { ...base.ratings.r_3p, ...(existing.ratings?.r_3p || {}) }
+        },
+        wallet: {
+          ...base.wallet,
+          ...(existing.wallet || {}),
+          inventory: sanitizeInventoryObject(existing.wallet?.inventory)
+        }
+      };
+      await ref.set(merged);
+      return merged;
+    }
+    await ref.set(base);
+    return base;
+  }
+
+  if (!isAnonymous && snap.child('profile/isAnon').val() !== false) {
+    await ref.child('profile/isAnon').set(false);
+  }
+  const val = snap.val();
+  if (!isAnonymous && val.profile) val.profile.isAnon = false;
+  return val;
+}
+
+export async function initAccount(firebaseServices = null) {
   if (!firebaseServices || !firebaseServices.auth || !firebaseServices.db) {
     currentUid = 'local_offline_guest';
     userData = createDefaultUserNode(currentUid, true);
     notifyStore(['*']);
-    return Promise.resolve(userData);
+    return userData;
   }
 
   fbAuth = firebaseServices.auth;
   fbDb = firebaseServices.db;
   GoogleProviderClass = firebaseServices.GoogleAuthProvider || null;
 
-  // 處理 iOS PWA 跳轉登入返回後的結果
+  // 先等待跳轉登入結果，避免與 onAuthStateChanged 的匿名登入搶跑
   if (typeof fbAuth.getRedirectResult === 'function') {
-    fbAuth.getRedirectResult()
-      .then(async (res) => {
-        if (res?.user && !res.user.isAnonymous) {
-          await fbDb.ref(`users/${res.user.uid}/profile/isAnon`).set(false);
-          toastQueue.push({ type: 'auth', text: 'Google 帳號登入成功！' });
+    try {
+      const res = await fbAuth.getRedirectResult();
+      if (res?.user && !res.user.isAnonymous) {
+        await ensureUserNodeExists(res.user.uid, false);
+        toastQueue.push({ type: 'auth', text: 'Google 帳號登入成功！' });
+      }
+    } catch (err) {
+      if (err?.code === 'auth/credential-already-in-use') {
+        const cred = err.credential || GoogleProviderClass?.credentialFromError?.(err);
+        if (cred) {
+          await fbAuth.signInWithCredential(cred).catch(() => {});
         }
-      })
-      .catch(async (err) => {
-        if (err?.code === 'auth/credential-already-in-use') {
-          const cred = err.credential || GoogleProviderClass?.credentialFromError?.(err);
-          if (cred) {
-            await fbAuth.signInWithCredential(cred).catch(() => {});
-          }
-        }
-      });
+      }
+    }
   }
 
   return new Promise((resolve) => {
@@ -248,13 +285,7 @@ export function initAccount(firebaseServices = null) {
       currentUid = fbUser.uid;
       userRef = fbDb.ref(`users/${currentUid}`);
 
-      const snap = await userRef.once('value');
-      if (!snap.exists() || !snap.child('profile').exists()) {
-        const initNode = createDefaultUserNode(currentUid, fbUser.isAnonymous);
-        await userRef.set(initNode);
-      } else if (!fbUser.isAnonymous && snap.child('profile/isAnon').val() !== false) {
-        await userRef.child('profile/isAnon').set(false);
-      }
+      await ensureUserNodeExists(currentUid, fbUser.isAnonymous);
 
       userRef.on('value', (s) => {
         if (!s.exists()) return;
@@ -284,11 +315,16 @@ export function initAccount(firebaseServices = null) {
 }
 
 /**
- * 直接登入既有的 Google 帳號（適用於換裝置或清除快取後恢復雲端紀錄）
+ * 直接登入既有的 Google 帳號（已連線時同步開啟彈窗，保留 iOS 點擊手勢鏈）
  */
 export async function signInWithGoogleDirect() {
-  const ready = await ensureFirebaseReady();
-  if (!ready) {
+  if (!fbAuth || !GoogleProviderClass) {
+    if (typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
+      const ok = await window.__reconnectFirebase();
+      if (ok && fbAuth && GoogleProviderClass) {
+        return { status: 'error', message: '雲端已重新連線，請再點一次「登入既有 Google」' };
+      }
+    }
     const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
     return { status: 'error', message: `無法連線至雲端服務，請確認網路後重試${detail}` };
   }
@@ -297,16 +333,11 @@ export async function signInWithGoogleDirect() {
   try {
     const res = await fbAuth.signInWithPopup(provider);
     const uid = res.user.uid;
-    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-    const snap = await fbDb.ref(`users/${uid}`).once('value');
-    if (snap.exists()) {
-      const fresh = snap.val();
-      if (fresh.profile) fresh.profile.isAnon = false;
-      if (fresh.wallet) fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
-      userData = fresh;
-      notifyStore(['*']);
-      await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
-    }
+    const fresh = await ensureUserNodeExists(uid, false);
+    if (fresh.wallet) fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
+    userData = fresh;
+    notifyStore(['*']);
+    await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
     return { status: 'switched', uid };
   } catch (err) {
     if (isPopupUnsupportedError(err) && typeof fbAuth.signInWithRedirect === 'function') {
@@ -318,33 +349,38 @@ export async function signInWithGoogleDirect() {
 }
 
 /**
- * 將當前匿名訪客無痛綁定至 Google 帳號；若該 Google 帳號已存在紀錄則回傳衝突提示
+ * 將當前匿名訪客無痛綁定至 Google 帳號；已連線時同步開啟彈窗
  */
 export async function linkGoogleAccount() {
-  const ready = await ensureFirebaseReady();
-  if (!ready) {
+  if (!fbAuth || !GoogleProviderClass) {
+    if (typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
+      const ok = await window.__reconnectFirebase();
+      if (ok && fbAuth && GoogleProviderClass) {
+        return { status: 'error', message: '雲端已重新連線，請再點一次「綁定新 Google」' };
+      }
+    }
     const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
     return { status: 'error', message: `無法連線至雲端服務，請確認網路後重試${detail}` };
   }
 
+  if (fbAuth.currentUser && !fbAuth.currentUser.isAnonymous) {
+    const uid = fbAuth.currentUser.uid;
+    await ensureUserNodeExists(uid, false);
+    if (userData?.profile) userData.profile.isAnon = false;
+    notifyStore(['profile']);
+    if (userData) await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+    return { status: 'linked', uid };
+  }
+
+  if (!fbAuth.currentUser) {
+    return signInWithGoogleDirect();
+  }
+
   const provider = buildGoogleProvider();
   try {
-    if (fbAuth.currentUser && !fbAuth.currentUser.isAnonymous) {
-      const uid = fbAuth.currentUser.uid;
-      await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-      if (userData?.profile) userData.profile.isAnon = false;
-      notifyStore(['profile']);
-      if (userData) await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), Date.now());
-      return { status: 'linked', uid };
-    }
-
-    if (!fbAuth.currentUser) {
-      return await signInWithGoogleDirect();
-    }
-
     const result = await fbAuth.currentUser.linkWithPopup(provider);
     const uid = result.user.uid;
-    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+    await ensureUserNodeExists(uid, false);
     if (userData?.profile) {
       userData.profile.isAnon = false;
     }
@@ -370,31 +406,26 @@ export async function linkGoogleAccount() {
  * 發生帳號衝突時，由玩家確認切換至既有的 Google 帳號
  */
 export async function switchToExistingGoogleCredential(credential) {
-  const ready = await ensureFirebaseReady();
-  if (!ready) return { status: 'error', message: '尚未連線至雲端服務' };
-
+  if (!fbAuth || !GoogleProviderClass) {
+    return { status: 'error', message: '尚未連線至雲端服務' };
+  }
   if (!credential) {
-    return await signInWithGoogleDirect();
+    return signInWithGoogleDirect();
   }
 
   try {
     const res = await fbAuth.signInWithCredential(credential);
     const uid = res.user.uid;
-    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-    const snap = await fbDb.ref(`users/${uid}`).once('value');
-    if (snap.exists()) {
-      const fresh = snap.val();
-      if (fresh.profile) fresh.profile.isAnon = false;
-      if (fresh.wallet) {
-        fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
-      }
-      userData = fresh;
-      notifyStore(['*']);
-      await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+    const fresh = await ensureUserNodeExists(uid, false);
+    if (fresh.wallet) {
+      fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
     }
+    userData = fresh;
+    notifyStore(['*']);
+    await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
     return { status: 'switched', uid };
   } catch (_) {
-    return await signInWithGoogleDirect();
+    return signInWithGoogleDirect();
   }
 }
 
@@ -808,6 +839,7 @@ export async function settleMatch(payload) {
     user.history[matchId] = {
       mode: modeId,
       h,
+      mySeat,
       result,
       delta: matchType === 'ranked' ? delta : 0,
       oppNames,
@@ -1028,7 +1060,7 @@ export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs
 
   if (fbDb && currentUid !== 'local_offline_guest') {
     await fbDb.ref(`users/${currentUid}/profile/equipped/${slot}`).set(itemId);
-    if (slot === 'frame' || slot === 'title') {
+    if (slot === 'frame') {
       await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
     }
   } else {
@@ -1133,7 +1165,6 @@ export async function syncLeaderboards(user, boardIds = [], serverNowMs = Date.n
 
   const base = {
     name: user.profile?.name || '旅人',
-    title: user.profile?.equipped?.title || 'title_none',
     frame: user.profile?.equipped?.frame || 'frame_default',
     isGoogle: true,
     updatedAt: serverNowMs
