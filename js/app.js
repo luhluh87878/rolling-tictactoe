@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.6.2（修復左上角暱稱停留在「旅人」未同步、4G 網路自動重試載入 Firebase SDK）
+ * 版本：v3.7.0（Lv1~Lv5 難度支援、動態分段補位與 50 分刻度勝率埋點、謎題提示不計均時、覆盤進度防逾時）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -97,6 +97,7 @@ let firebaseBound = false;
 let firebaseReconnectPromise = null;
 let resolveInitialAuth = null;
 const initialAuthPromise = new Promise((resolve) => { resolveInitialAuth = resolve; });
+let cloudAiThresholds = null;
 
 let cachedDailyPuzzle = null;
 let generatingDailyPromise = null;
@@ -136,6 +137,77 @@ function syncUserChromeUI(user) {
   for (const t of popToastQueue()) {
     showToast(String(t.text || ''));
   }
+}
+
+/* ---------- 排位 AI 補位：依積分平滑過渡區間與連敗保護動態挑選難度 ---------- */
+function getConsecutiveLossesForMode(user, modeId) {
+  const historyObj = user?.history;
+  if (!historyObj || typeof historyObj !== 'object') return 0;
+  const records = Object.values(historyObj)
+    .filter(r => r && r.mode === modeId)
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  let streak = 0;
+  for (const rec of records) {
+    if (rec.result === 'loss') streak += 1;
+    else break;
+  }
+  return streak;
+}
+
+function pickDynamicAiFillLevel(modeId) {
+  const user = getCurrentUser();
+  const modeCfg = CONFIG.MODES[modeId] || CONFIG.MODES.classic_1v1;
+  const score = user?.ratings?.[modeCfg.ratingKey]?.score ?? CONFIG.RATING.initialScore;
+  const cal = {
+    ...CONFIG.AI_FILL_CALIBRATION,
+    ...(cloudAiThresholds && typeof cloudAiThresholds === 'object' ? cloudAiThresholds : {})
+  };
+
+  let level = 'lv3';
+  if (score >= cal.lv5FullScore) {
+    level = 'lv5';
+  } else if (score > cal.lv5StartScore) {
+    const span = Math.max(1, cal.lv5FullScore - cal.lv5StartScore);
+    const probLv5 = (score - cal.lv5StartScore) / span;
+    level = Math.random() < probLv5 ? 'lv5' : 'lv4';
+  } else if (score >= cal.lv4FullScore) {
+    level = 'lv4';
+  } else if (score > cal.lv4StartScore) {
+    const span = Math.max(1, cal.lv4FullScore - cal.lv4StartScore);
+    const probLv4 = (score - cal.lv4StartScore) / span;
+    level = Math.random() < probLv4 ? 'lv4' : 'lv3';
+  }
+
+  // 防挫敗保護：該模式近期 2 連敗以上自動降 1 階（最低保底 Lv3 進階）
+  const loseStreak = getConsecutiveLossesForMode(user, modeId);
+  if (loseStreak >= 2) {
+    if (level === 'lv5') level = 'lv4';
+    else if (level === 'lv4') level = 'lv3';
+  }
+  return level;
+}
+
+/* ---------- 50 分刻度 AI 勝率數線匿名統計埋點 ---------- */
+function recordAiMatchTelemetry(modeId, aiProfile, isWin, isDraw) {
+  const db = activeFirebase?.db;
+  const user = getCurrentUser();
+  const modeCfg = CONFIG.MODES[modeId];
+  if (!db || !user || !modeCfg || !aiProfile) return;
+
+  const score = user.ratings?.[modeCfg.ratingKey]?.score ?? CONFIG.RATING.initialScore;
+  const bucketSize = CONFIG.AI_FILL_CALIBRATION?.scoreBucketSize || 50;
+  const scoreBucket = Math.floor(Math.max(0, score) / bucketSize) * bucketSize;
+  const ref = db.ref(`telemetry/ai_winrates/${modeId}/${aiProfile}/${scoreBucket}`);
+
+  ref.transaction((cur) => {
+    const base = cur && typeof cur === 'object' ? cur : { games: 0, wins: 0, draws: 0 };
+    return {
+      games: (base.games || 0) + 1,
+      wins: (base.wins || 0) + (isWin ? 1 : 0),
+      draws: (base.draws || 0) + (isDraw ? 1 : 0),
+      updatedAt: activeFirebase?.ServerValue?.TIMESTAMP || Date.now()
+    };
+  }).catch(() => {});
 }
 
 /* ---------- 加密級隨機抽籤決定行動順序（1 ~ playerCount） ---------- */
@@ -454,6 +526,10 @@ async function triggerLocalMatchSummary(extraReason = '') {
     const isDraw = st.status === 'draw';
     const modeLabel = CONFIG.MODES[session.modeId]?.label || '單機練習';
     const isAiFill = Boolean(session.isAiFill);
+    const aiLabel = CONFIG.AI_PROFILES?.[session.aiProfile]?.label || session.aiProfile.toUpperCase();
+
+    // 寫入 50 分刻度勝率數線匿名統計
+    recordAiMatchTelemetry(session.modeId, session.aiProfile, isWin, isDraw);
 
     let aiFillCoins = 0;
     if (isAiFill) {
@@ -476,7 +552,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
     showMatchSummaryModal({
       outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
       headline: isWin ? '勝利！擊敗 AI 對手' : isDraw ? '雙方和局' : '惜敗，再試一局！',
-      subline: `${modeLabel} · ${isAiFill ? '排位補位 AI' : `難度 ${session.aiProfile.toUpperCase()}`} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
+      subline: `${modeLabel} · ${isAiFill ? `排位補位 (${aiLabel})` : aiLabel} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: isAiFill ? '排位補位（不增減排位分）' : '單機練習（不增減排位分）',
       coinsEarned: aiFillCoins,
       extraCoinsNote: isAiFill ? '排位補位完賽獎勵' : '線上排位可賺幣',
@@ -513,7 +589,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
   }
 }
 
-/* ---------- Worker 封裝 ---------- */
+/* ---------- Worker 封裝（支援進度事件自動續期防逾時） ---------- */
 function initWorker() {
   try {
     aiWorker = new Worker(`./js/worker.js?v=${APP_VER}`, { type: 'module' });
@@ -533,7 +609,18 @@ function initWorker() {
       const { reqId, type, payload } = e.data || {};
       const entry = pendingWorkerReqs.get(reqId);
       if (!entry) return;
-      if (type === 'PROGRESS') { entry.onProgress?.(payload); return; }
+      if (type === 'PROGRESS') {
+        // 收到進度回報時自動刷新逾時保護，避免長局大師級深度分析中途被誤殺
+        if (entry.timer && entry.timeoutMs > 0) {
+          clearTimeout(entry.timer);
+          entry.timer = setTimeout(() => {
+            pendingWorkerReqs.delete(reqId);
+            entry.reject(new Error('worker_timeout'));
+          }, entry.timeoutMs);
+        }
+        entry.onProgress?.(payload);
+        return;
+      }
       clearTimeout(entry.timer);
       pendingWorkerReqs.delete(reqId);
       if (type === 'ERROR') entry.reject(new Error(payload?.message || 'Worker error'));
@@ -569,7 +656,7 @@ function sendWorkerRequest(type, payload, onProgress = null, timeoutMs = 4500) {
           reject(new Error('worker_timeout'));
         }, timeoutMs)
       : null;
-    pendingWorkerReqs.set(reqId, { resolve, reject, onProgress, timer });
+    pendingWorkerReqs.set(reqId, { resolve, reject, onProgress, timer, timeoutMs });
     aiWorker.postMessage({ reqId, type, payload: { ...payload, sessionId: workerSessionId } });
   });
 }
@@ -1010,7 +1097,7 @@ function renderArenaControls() {
           session.usedHint = true;
           inputLocked = false;
           playSfx('ui_click');
-          showToast('已用高亮框標出當下必勝的最佳落點！');
+          showToast('已用高亮框標出當下必勝的最佳落點（本題不計入平均時間）');
           BoardPool.sync(session.state, session.appearances, {
             interactable: true,
             hintCell: session.hintCell,
@@ -1050,7 +1137,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0, { i
       seats.push({
         name: modeCfg.players === 2
           ? `AI (${aiProfile.toUpperCase()})`
-          : `AI #${aiIndex}`
+          : `AI #${aiIndex} (${aiProfile.toUpperCase()})`
       });
       appearances.push(resolveSeatAppearance(i, myLoadout, { isSelf: false, cleanView }));
     }
@@ -1073,7 +1160,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0, { i
   };
 
   const isPlayerFirst = session.state.turn === mySeat + 1;
-  enterArenaUI(isAiFill ? `${modeCfg.label} · 排位補位 AI` : `${modeCfg.label} · 單機 AI`);
+  enterArenaUI(isAiFill ? `${modeCfg.label} · 排位補位 (${aiProfile.toUpperCase()})` : `${modeCfg.label} · 單機 AI`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
@@ -1096,8 +1183,10 @@ async function triggerLocalAiTurnIfNeeded() {
   const currentSessionRef = session;
   const expectedTurn = currentSessionRef.state.turn;
   const expectedPly = currentSessionRef.state.ply;
-  const aiBudget = CONFIG.AI_PROFILES?.[session.aiProfile]?.timeBudgetMs || 500;
+  const profileCfg = CONFIG.AI_PROFILES?.[session.aiProfile] || CONFIG.AI_PROFILES.lv2;
+  const aiBudget = profileCfg.timeBudgetMs || 500;
   const timeoutLimit = Math.max(1800, aiBudget + 900);
+  const thinkStartAt = performance.now();
   let chosenMove = -1;
 
   try {
@@ -1110,6 +1199,15 @@ async function triggerLocalAiTurnIfNeeded() {
     chosenMove = res?.bestMove ?? -1;
   } catch (_) {
     chosenMove = computeFallbackAiMove(currentSessionRef.state);
+  }
+
+  // 擬真思考節奏（棋鐘充裕時補足自然反應時間，避免瞬移落子）
+  const activeSeat = expectedTurn - 1;
+  const remainClock = currentSessionRef.localClocks?.[activeSeat] ?? 10000;
+  const minDelay = remainClock > 5000 ? (profileCfg.thinkDelayMs?.[0] || 280) : 80;
+  const elapsedThink = performance.now() - thinkStartAt;
+  if (elapsedThink < minDelay) {
+    await new Promise((r) => setTimeout(r, minDelay - elapsedThink));
   }
 
   if (
@@ -1147,7 +1245,7 @@ async function triggerLocalAiTurnIfNeeded() {
 
       if (session.state.turn !== session.mySeat + 1) {
         inputLocked = true;
-        setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
+        setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
       }
       return;
     }
@@ -1312,7 +1410,7 @@ async function onBoardCellClick(cell) {
 
     if (session.type === 'local_ai') {
       inputLocked = true;
-      setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+      setTimeout(() => triggerLocalAiTurnIfNeeded(), 240);
     }
     return;
   }
@@ -1353,7 +1451,7 @@ async function onBoardCellClick(cell) {
       if (res.solved || session.state.status === 'won') {
         const clearMs = Math.round(performance.now() - session.startedAt);
         const effectiveAttempts = session.usedHint ? Math.max(2, session.attempts) : session.attempts;
-        const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow());
+        const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow(), Boolean(session.usedHint));
         const trophies = await collectAndAutoClaimNewTrophies();
 
         BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder: true });
@@ -1363,10 +1461,10 @@ async function onBoardCellClick(cell) {
         showMatchSummaryModal({
           outcomeType: 'clear',
           headline: `${renderStarsText(session.puzzle.stars)} 殘局通關！`,
-          subline: `【${session.puzzle.title}】通關耗時 ${(clearMs / 1000).toFixed(1)} 秒`,
+          subline: `【${session.puzzle.title}】${session.usedHint ? '已使用提示（不計入平均時間）' : `通關耗時 ${(clearMs / 1000).toFixed(1)} 秒`}`,
           scoreLine: rec.ok ? `解謎連勝：${rec.streak} 天` : '今日已完成解謎',
           coinsEarned: rec.ok ? (rec.grantedCoins || 0) : 0,
-          extraCoinsNote: rec.ok ? (effectiveAttempts === 1 ? '無失誤首通加成' : '通關獎勵') : '今日已領取',
+          extraCoinsNote: rec.ok ? (!session.usedHint && effectiveAttempts === 1 ? '無失誤首通加成' : '通關獎勵') : '今日已領取',
           trophies,
           replayLabel: '再玩一次本題',
           onReplay: () => startDailyPuzzleSession(),
@@ -1441,7 +1539,7 @@ function openRuleCornerModal() {
       <li><strong>輪轉消失規則</strong>：每人場上的棋子有數量上限；放滿後再下新一顆時，<strong>最舊的那顆棋子會先消失</strong>，且<strong>當回合不能立刻重下剛消失的那一格</strong>。</li>
       <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆</strong>棋子，先連成 <strong>4 顆</strong>獲勝（初始 30 秒，每步加 2 秒）。</li>
       <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆</strong>棋子，先連成 <strong>3 顆</strong>獲勝（初始 20 秒，每步加 1 秒）；超時者棋子清空淘汰，剩下兩人繼續對決。</li>
-      <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 AI 練習，以及限定步數通關的每日殘局。</li>
+      <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 5 級 AI 練習，以及限定步數通關的每日殘局。</li>
     </ul>
     <h4 style="font-size:13px;margin-bottom:8px;">畫面提示圖例（點擊可重播動畫）</h4>
     <div class="legend-list" id="rule-legend-list">
@@ -1739,6 +1837,13 @@ function bindFirebaseServices(fb, isReconnect = false) {
   firebaseBound = true;
   activeFirebase = fb;
 
+  // 非阻塞讀取雲端勝率數線校準門檻（若有設定則動態覆寫初始門檻）
+  fb.db.ref('config/aiThresholds').once('value').then((snap) => {
+    if (snap.exists() && typeof snap.val() === 'object') {
+      cloudAiThresholds = snap.val();
+    }
+  }).catch(() => {});
+
   initNetwork(fb, {
     onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
     onQueueUpdate: (q) => {
@@ -1754,7 +1859,12 @@ function bindFirebaseServices(fb, isReconnect = false) {
         `);
         const aiBtn = document.getElementById('btn-accept-ai-fill');
         if (aiBtn) {
-          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3', 0, { isAiFill: true }); };
+          aiBtn.onclick = async () => {
+            await leaveQueue();
+            closeModal();
+            const chosenLv = pickDynamicAiFillLevel(q.modeId);
+            startLocalAiSession(q.modeId, chosenLv, 0, { isAiFill: true });
+          };
         }
         document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
       } else if (document.getElementById('btn-cancel-queue')) {
@@ -1765,7 +1875,12 @@ function bindFirebaseServices(fb, isReconnect = false) {
       const slot = document.getElementById('queue-ai-offer-slot');
       if (!slot) return;
       slot.innerHTML = `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰（完賽 20 幣）</button>`;
-      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3', 0, { isAiFill: true }); };
+      document.getElementById('btn-accept-ai-fill').onclick = async () => {
+        await leaveQueue();
+        closeModal();
+        const chosenLv = pickDynamicAiFillLevel(modeId);
+        startLocalAiSession(modeId, chosenLv, 0, { isAiFill: true });
+      };
     },
     onRoomStateChange: (payload) => {
       latestRoomPayload = payload;
@@ -1816,7 +1931,7 @@ function bindFirebaseServices(fb, isReconnect = false) {
   initHub(fb, {
     getServerNow,
     requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 15000).then(r => r?.report),
+      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 18000).then(r => r?.report),
     cancelPostAnalysis: cancelWorkerAll,
     getCleanView: () => cleanView,
     onCleanViewChange: (val) => {
@@ -2001,7 +2116,7 @@ async function bootstrap() {
     initHub(null, {
       getServerNow,
       requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-        sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 15000).then(r => r?.report),
+        sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 18000).then(r => r?.report),
       cancelPostAnalysis: cancelWorkerAll,
       getCleanView: () => cleanView,
       onCleanViewChange: (val) => {
