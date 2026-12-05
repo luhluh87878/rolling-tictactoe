@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.2.0（支援全 60 款稀有度標籤、疊加層消失預覽、真實像素連線舞台與 P1/P2/P3 音效試聽）
+ * 版本：v3.5.0（升級棋盤主題 3×3 實景格線預覽與風格標籤、保留全 60 款預覽與零抖動覆盤糾正）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -31,6 +31,10 @@ import {
   clearWinLine,
   renderIdentityBadge
 } from './cosmetics.js';
+import {
+  THEME_CATALOG,
+  renderThemePreviewBoard
+} from './catalog_env.js';
 import {
   play as playSfx,
   previewPack,
@@ -91,6 +95,11 @@ let replayState = {
   analysisProgress: 0,
   analysisReport: null
 };
+
+function getThemeStyleTag(themeId) {
+  if (themeId === 'theme_obsidian') return '經典競技風';
+  return THEME_CATALOG.find(t => t.id === themeId)?.styleTag || '';
+}
 
 export function initHub(firebaseServices, injectedDeps = {}) {
   fbDb = firebaseServices?.db || null;
@@ -330,6 +339,10 @@ function renderShopView() {
           const rarityHtml = item.unlockType === 'free'
             ? '<span class="rarity-tag common">預設</span>'
             : `<span class="rarity-tag ${rKey}">${RARITY_LABEL[rKey] || '普通'}</span>`;
+          const styleTag = item.slot === 'theme' ? getThemeStyleTag(item.id) : '';
+          const styleTagHtml = styleTag
+            ? `<div style="font-size:10.5px;font-weight:700;color:var(--accent);">✦ ${escapeHtml(styleTag)}</div>`
+            : '';
           const tag = isEquipped
             ? '<span class="shop-tag equipped">裝備中</span>'
             : owned
@@ -341,6 +354,7 @@ function renderShopView() {
                 <div class="shop-item-title">${escapeHtml(item.name)}</div>
                 ${rarityHtml}
               </div>
+              ${styleTagHtml}
               <div class="shop-item-desc">${escapeHtml(item.desc)}</div>
               <div>${tag}</div>
             </button>
@@ -420,19 +434,19 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
   } else if (item.slot === 'frame') {
     visualHtml = `<div class="preview-identity-box" style="margin:12px 0;text-align:center;">${renderIdentityBadge(user?.profile?.name || '旅人', item.id)}</div>`;
   } else if (item.slot === 'theme') {
-    const v = item.spec.vars;
+    const styleTag = getThemeStyleTag(item.id);
     visualHtml = `
-      <div class="preview-theme-box">
-        <div class="theme-swatches">
-          <span class="swatch" style="background:${v['--bg-app']}"></span>
-          <span class="swatch" style="background:${v['--bg-cell']}"></span>
-          <span class="swatch" style="background:${v['--p1-color']}"></span>
-          <span class="swatch" style="background:${v['--p2-color']}"></span>
-          <span class="swatch" style="background:${v['--p3-color']}"></span>
+      <div class="preview-theme-box" style="justify-content:space-between;gap:14px;">
+        ${renderThemePreviewBoard(item.id)}
+        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px;flex:1;min-width:140px;">
+          ${styleTag ? `<span style="font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.16);color:var(--accent);border:1px solid rgba(56,189,248,0.35);">✦ ${escapeHtml(styleTag)}</span>` : ''}
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.45;">
+            預覽格線分隔、棋格材質與三色棋子對比度；點擊下方可即時套用全畫面預覽。
+          </div>
+          <button class="btn-secondary btn-sm" id="btn-toggle-theme-preview">
+            ${previewingThemeId === item.id ? '還原目前主題' : '暫時套用預覽'}
+          </button>
         </div>
-        <button class="btn-secondary btn-sm" id="btn-toggle-theme-preview">
-          ${previewingThemeId === item.id ? '還原目前主題' : '暫時套用預覽'}
-        </button>
       </div>
     `;
   } else if (item.slot === 'audio') {
@@ -820,7 +834,8 @@ function renderHistoryPanel(container, user) {
     });
   });
 }
-/* ---------- 歷史棋譜重播抽屜（v3.4.2 零抖動架構、多玩家三色切換、棋盤中央遮罩、新落子與正解視覺化） ---------- */
+
+/* ---------- 歷史棋譜重播抽屜（零抖動架構、多玩家三色切換、棋盤中央遮罩、新落子與正解視覺化） ---------- */
 const REPLAY_PLAYER_THEMES = {
   1: { name: '玩家 1', color: 'var(--p1-color)', bg: 'rgba(56, 189, 248, 0.13)', border: 'rgba(56, 189, 248, 0.55)' },
   2: { name: '玩家 2', color: 'var(--p2-color)', bg: 'rgba(251, 113, 133, 0.13)', border: 'rgba(251, 113, 133, 0.55)' },
@@ -886,9 +901,6 @@ function closeReplayDrawer(rerender = true) {
   }
 }
 
-/**
- * 只在打開抽屜時建立一次外殼 DOM，切步與更新進度時絕不重建整張抽屜，徹底消除抖動
- */
 function mountReplayDrawerShell() {
   const drawer = mountEl?.querySelector('#replay-drawer');
   if (!drawer || !replayState.open) return;
@@ -1206,7 +1218,6 @@ function updateReplayDrawerUI() {
   const playBtn = drawer.querySelector('#rep-play');
   if (playBtn) playBtn.textContent = replayState.playing ? '暫停' : '播放';
 
-  // 更新頂部多玩家切換分頁狀態
   drawer.querySelectorAll('[data-seat-tab]').forEach((btn) => {
     const p = Number(btn.dataset.seatTab);
     const active = p === replayState.targetPlayer;
@@ -1219,7 +1230,6 @@ function updateReplayDrawerUI() {
     }
   });
 
-  // 取得當前手數的新落子位置與 AI 建議正解位置
   const curDelta = replayState.step > 0 ? replayState.deltas[replayState.step - 1] : null;
   const newlyPlayedCell = curDelta?.type === 'move' ? curDelta.placedCell : -1;
   const moverPlayer = curDelta?.type === 'move' ? curDelta.player : 0;
@@ -1260,7 +1270,6 @@ function updateReplayDrawerUI() {
       if (owner) {
         pieceHtml = `<svg viewBox="0 0 60 60">${resolvePieceSVG('piece_default', owner - 1)}</svg>`;
       } else if (isBest) {
-        // 在正解空格畫出半透明殘影棋子，一眼看懂應該下在哪裡
         pieceHtml = `<svg viewBox="0 0 60 60" class="replay-ghost-piece p${replayState.targetPlayer}">${resolvePieceSVG('piece_default', replayState.targetPlayer - 1)}</svg>`;
       }
 
