@@ -1,6 +1,6 @@
 /**
  * 部件五：即時對戰網路與雙軌配對層 (js/network.js)
- * 版本：v3.5.0（排位賽與好友房開局/再戰採用加密級 Fisher-Yates 抽籤決定先後手順序）
+ * 版本：v3.6.0（修復好友房洗牌後 onDisconnect 誤刪他人座位、防重複進房鎖、固定座位陣列結算）
  */
 
 import { CONFIG } from './config.js';
@@ -22,9 +22,10 @@ const STORAGE_KEY_RANKED = 'fifo5x5_active_ranked_room';
 
 let fbDb = null;
 let ServerValue = null;
-
 let serverOffsetMs = 0;
 let isConnected = false;
+let visibilityListenerBound = false;
+let enteringRoomId = null;
 
 let callbacks = {
   onConnectionChange: () => {},
@@ -49,14 +50,15 @@ let queueState = {
 const recentOpponents = [];
 
 let activeRoom = {
-  type: null,       // 'ranked' | 'custom'
-  id: null,         // roomId 或 6 碼 roomCode
+  type: null, // 'ranked' | 'custom'
+  id: null,   // roomId 或 6 碼 roomCode
   modeId: null,
   ref: null,
   snapshot: null,
-  mySeat: -1,       // 0..2，觀戰者為 -1
+  mySeat: -1, // 0..2，觀戰者為 -1
   settledLocal: false,
-  readyTimer: null
+  readyTimer: null,
+  disconnectSeatRef: null
 };
 
 /* ---------- 加密級無偏頗 Fisher-Yates 洗牌抽籤 ---------- */
@@ -74,6 +76,13 @@ function fisherYatesShuffle(list) {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+
+function cancelCustomDisconnectHook() {
+  if (!activeRoom.disconnectSeatRef) return;
+  const ref = activeRoom.disconnectSeatRef;
+  activeRoom.disconnectSeatRef = null;
+  ref.onDisconnect().cancel().catch(() => {});
 }
 
 /* ==========================================================================
@@ -94,7 +103,6 @@ export function getActiveRoom() {
 
 export function initNetwork(firebaseServices, eventCallbacks = {}) {
   callbacks = { ...callbacks, ...eventCallbacks };
-
   if (!firebaseServices || !firebaseServices.db) {
     isConnected = false;
     callbacks.onConnectionChange(false);
@@ -113,14 +121,14 @@ export function initNetwork(firebaseServices, eventCallbacks = {}) {
     const wasDisconnected = !isConnected && connected;
     isConnected = connected;
     callbacks.onConnectionChange(connected);
-
     if (wasDisconnected) {
       if (activeRoom.ref) forceResyncActiveRoom();
       else tryResumeRankedRoom();
     }
   });
 
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && !visibilityListenerBound) {
+    visibilityListenerBound = true;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && isConnected) {
         if (activeRoom.ref) forceResyncActiveRoom();
@@ -185,7 +193,6 @@ export async function joinQueue(modeId) {
   const uid = getCurrentUid();
   const user = getCurrentUser();
   const modeCfg = CONFIG.MODES[modeId];
-
   if (!fbDb || !isConnected || !uid || !user || !modeCfg) {
     return { ok: false, reason: 'offline_or_unready' };
   }
@@ -209,7 +216,6 @@ export async function joinQueue(modeId) {
 
   const myScore = user.ratings?.[modeCfg.ratingKey]?.score ?? CONFIG.RATING.initialScore;
   const qRef = fbDb.ref(`matchmaking/${modeId}/${uid}`);
-
   queueState = {
     active: true,
     modeId,
@@ -262,13 +268,13 @@ export async function joinQueue(modeId) {
     range: CONFIG.MATCHMAKING.initialRange,
     aiFillReady: false
   });
+
   return { ok: true };
 }
 
 export async function leaveQueue() {
   if (queueState.scanTimer) clearInterval(queueState.scanTimer);
   if (queueState.aiOfferTimer) clearTimeout(queueState.aiOfferTimer);
-
   const ref = queueState.ref;
   queueState = {
     active: false,
@@ -280,7 +286,6 @@ export async function leaveQueue() {
     aiOffered: false,
     claiming: false
   };
-
   if (ref) {
     ref.off();
     try {
@@ -288,19 +293,16 @@ export async function leaveQueue() {
       await ref.remove();
     } catch (_) {}
   }
-
   callbacks.onQueueUpdate({ active: false });
 }
 
 async function scanAndClaimMatch(modeId, myScore) {
   if (!queueState.active || queueState.claiming || !fbDb) return;
-
   const uid = getCurrentUid();
   const modeCfg = CONFIG.MODES[modeId];
   const mmCfg = CONFIG.MATCHMAKING;
   const now = getServerNow();
   const elapsedMs = Math.max(0, now - queueState.joinedAt);
-
   const steps = Math.floor(elapsedMs / mmCfg.expandIntervalMs);
   const currentRange = Math.min(mmCfg.maxRange, mmCfg.initialRange + steps * mmCfg.expandStep);
 
@@ -321,7 +323,6 @@ async function scanAndClaimMatch(modeId, myScore) {
   if (!poolSnap.exists() || !queueState.active || queueState.claiming) return;
 
   const pool = poolSnap.val();
-
   const selfNode = pool[uid];
   if (selfNode && selfNode.status === 'matched' && selfNode.roomId) {
     const targetRoomId = selfNode.roomId;
@@ -343,19 +344,15 @@ async function scanAndClaimMatch(modeId, myScore) {
     const isAvailable =
       data.status === 'waiting' ||
       (data.status === 'matched' && data.lockExpiresAt > 0 && data.lockExpiresAt < now);
-
     if (!isAvailable) continue;
     if (Math.abs((data.score ?? 1000) - myScore) > currentRange) continue;
-
     if (candUid !== uid && elapsedMs < 5_000 && recentOpponents.includes(candUid)) {
       continue;
     }
-
     candidates.push({ uid: candUid, ...data });
   }
 
   if (candidates.length < modeCfg.players) return;
-
   const me = candidates.find(c => c.uid === uid);
   if (!me) return;
 
@@ -373,7 +370,6 @@ async function scanAndClaimMatch(modeId, myScore) {
   const lockedUids = [];
 
   try {
-    // 步驟 1：先在 Firebase 建立完整排位房間，並用 Fisher-Yates 抽籤決定先後手座位
     const shuffled = fisherYatesShuffle(group);
     const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
     const seats = {};
@@ -407,14 +403,12 @@ async function scanAndClaimMatch(modeId, myScore) {
       }
     });
 
-    // 步驟 2：先鎖定所有「對手」，最後才鎖定「自己」
     const lockOrder = [...group.filter(m => m.uid !== uid), me];
     const leaseUntil = getServerNow() + mmCfg.lockLeaseMs;
 
     for (const member of lockOrder) {
       const mRef = fbDb.ref(`matchmaking/${modeId}/${member.uid}`);
       let abortedByBusy = false;
-
       const tx = await mRef.transaction((cur) => {
         if (cur === null) return null;
         const canLock =
@@ -434,7 +428,6 @@ async function scanAndClaimMatch(modeId, myScore) {
 
       const snapVal = tx.snapshot?.val();
       const lockedOk = tx.committed && !abortedByBusy && snapVal && snapVal.roomId === roomId;
-
       if (!lockedOk) {
         await rollbackMatch(modeId, roomId, lockedUids);
         if (member.uid === uid && snapVal?.status === 'matched' && snapVal.roomId) {
@@ -447,7 +440,6 @@ async function scanAndClaimMatch(modeId, myScore) {
       lockedUids.push(member.uid);
     }
 
-    // 步驟 3：全員鎖定確認成功，自己退出佇列並進房
     queueState.claiming = false;
     await leaveQueue();
     await enterRankedRoom(roomId, modeId);
@@ -464,61 +456,67 @@ async function scanAndClaimMatch(modeId, myScore) {
 }
 
 export async function enterRankedRoom(roomId, modeId) {
+  if (!roomId || !fbDb) return;
+  if (enteringRoomId === roomId) return;
   if (activeRoom.type === 'ranked' && activeRoom.id === roomId && activeRoom.ref) {
     return;
   }
-  detachRoomListeners();
-  if (!fbDb) return;
 
-  const uid = getCurrentUid();
-  const roomRef = fbDb.ref(`rooms_ranked/${roomId}`);
-
-  let snap = await roomRef.once('value');
-  if (!snap.exists()) {
-    await new Promise(r => setTimeout(r, 250));
-    snap = await roomRef.once('value');
-  }
-  if (!snap.exists()) {
-    clearRankedSession();
-    return;
-  }
-
-  const data = snap.val();
-  const st = data.meta?.status;
-  if (st === 'aborted' || st === 'finished') {
-    clearRankedSession();
-    return;
-  }
-
-  const resolvedMode = data.meta?.mode || modeId;
-  const modeCfg = CONFIG.MODES[resolvedMode] || CONFIG.MODES.classic_1v1;
-  let mySeat = -1;
-  const seatUids = [];
-  for (let i = 0; i < modeCfg.players; i++) {
-    const s = data.seats?.[i];
-    if (s?.uid) {
-      seatUids.push(s.uid);
-      if (s.uid === uid) mySeat = i;
+  enteringRoomId = roomId;
+  try {
+    detachRoomListeners();
+    const uid = getCurrentUid();
+    const roomRef = fbDb.ref(`rooms_ranked/${roomId}`);
+    let snap = await roomRef.once('value');
+    if (!snap.exists()) {
+      await new Promise(r => setTimeout(r, 250));
+      snap = await roomRef.once('value');
     }
-  }
+    if (!snap.exists()) {
+      clearRankedSession();
+      return;
+    }
 
-  activeRoom = {
-    type: 'ranked',
-    id: roomId,
-    modeId: resolvedMode,
-    ref: roomRef,
-    snapshot: data,
-    mySeat,
-    settledLocal: false,
-    readyTimer: null
-  };
+    const data = snap.val();
+    const st = data.meta?.status;
+    if (st === 'aborted' || st === 'finished') {
+      clearRankedSession();
+      return;
+    }
 
-  recordRecentOpponent(seatUids);
-  saveRankedSession(roomId, activeRoom.modeId);
-  attachRoomListeners();
+    const resolvedMode = data.meta?.mode || modeId;
+    const modeCfg = CONFIG.MODES[resolvedMode] || CONFIG.MODES.classic_1v1;
+    let mySeat = -1;
+    const seatUids = [];
+    for (let i = 0; i < modeCfg.players; i++) {
+      const s = data.seats?.[i];
+      if (s?.uid) {
+        seatUids.push(s.uid);
+        if (s.uid === uid) mySeat = i;
+      }
+    }
 
-  if (mySeat >= 0 && data.meta?.status === 'waiting_ready') {
-    await markSeatReady(roomRef, mySeat);
+    activeRoom = {
+      type: 'ranked',
+      id: roomId,
+      modeId: resolvedMode,
+      ref: roomRef,
+      snapshot: data,
+      mySeat,
+      settledLocal: false,
+      readyTimer: null,
+      disconnectSeatRef: null
+    };
+
+    recordRecentOpponent(seatUids);
+    saveRankedSession(roomId, activeRoom.modeId);
+    attachRoomListeners();
+
+    if (mySeat >= 0 && data.meta?.status === 'waiting_ready') {
+      await markSeatReady(roomRef, mySeat);
+    }
+  } finally {
+    if (enteringRoomId === roomId) enteringRoomId = null;
   }
 }
 
@@ -527,10 +525,8 @@ async function markSeatReady(roomRef, mySeat) {
     if (room === null) return null;
     if (!room.meta || room.meta.status !== 'waiting_ready') return undefined;
     if (!room.seats || !room.seats[mySeat]) return undefined;
-
     const alreadyReady = Boolean(room.seats[mySeat].ready);
     room.seats[mySeat].ready = true;
-
     const modeCfg = CONFIG.MODES[room.meta.mode];
     let allReady = true;
     for (let i = 0; i < modeCfg.players; i++) {
@@ -539,7 +535,6 @@ async function markSeatReady(roomRef, mySeat) {
         break;
       }
     }
-
     if (allReady) {
       room.meta.status = 'playing';
       room.state.turnStartAt = ServerValue.TIMESTAMP;
@@ -577,7 +572,6 @@ export async function createCustomRoom(modeId = 'classic_1v1') {
 
   const roomCode = generateCustomRoomCode();
   const roomRef = fbDb.ref(`rooms_custom/${roomCode}`);
-
   await roomRef.set({
     meta: {
       mode: modeId,
@@ -595,7 +589,6 @@ export async function createCustomRoom(modeId = 'classic_1v1') {
       drawOfferBy: -1
     }
   });
-
   await joinCustomRoom(roomCode);
   return { ok: true, roomCode };
 }
@@ -633,9 +626,9 @@ export async function joinCustomRoom(rawCode) {
     snapshot: data,
     mySeat,
     settledLocal: false,
-    readyTimer: null
+    readyTimer: null,
+    disconnectSeatRef: null
   };
-
   attachRoomListeners();
   return { ok: true, roomCode };
 }
@@ -653,7 +646,6 @@ export async function claimCustomSeat(seatIdx) {
 
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
   const seatRef = activeRoom.ref.child(`seats/${seatIdx}`);
-
   const tx = await seatRef.transaction((cur) => {
     if (cur && cur.uid && cur.uid !== uid) return undefined;
     return {
@@ -664,14 +656,15 @@ export async function claimCustomSeat(seatIdx) {
       loadoutSnapshot: getLoadoutSnapshot()
     };
   });
-
   if (!tx.committed) return { ok: false, reason: 'seat_taken' };
 
+  cancelCustomDisconnectHook();
   await seatRef.onDisconnect().remove();
+  activeRoom.disconnectSeatRef = seatRef;
   activeRoom.mySeat = seatIdx;
 
   // 人數到齊開局時，使用 Fisher-Yates 洗牌抽籤決定全體玩家的行動順序
-  await activeRoom.ref.transaction((room) => {
+  const startTx = await activeRoom.ref.transaction((room) => {
     if (room === null) return null;
     if (room.meta.status !== 'waiting') return undefined;
     const seatedList = [];
@@ -681,17 +674,19 @@ export async function claimCustomSeat(seatIdx) {
       }
       seatedList.push(room.seats[i]);
     }
-
     const shuffled = fisherYatesShuffle(seatedList);
     room.seats = {};
     shuffled.forEach((s, idx) => {
       room.seats[idx] = s;
     });
-
     room.meta.status = 'playing';
     room.state.turnStartAt = ServerValue.TIMESTAMP;
     return room;
   });
+
+  if (startTx.committed) {
+    cancelCustomDisconnectHook();
+  }
 
   return { ok: true };
 }
@@ -699,6 +694,7 @@ export async function claimCustomSeat(seatIdx) {
 export async function leaveCustomSeat() {
   if (activeRoom.type !== 'custom' || !activeRoom.ref || activeRoom.mySeat < 0) return;
   const seatRef = activeRoom.ref.child(`seats/${activeRoom.mySeat}`);
+  cancelCustomDisconnectHook();
   try {
     await seatRef.onDisconnect().cancel();
     await seatRef.remove();
@@ -710,6 +706,7 @@ export async function restartCustomRoom() {
   if (activeRoom.type !== 'custom' || !activeRoom.ref || activeRoom.mySeat < 0) return;
   const modeCfg = CONFIG.MODES[activeRoom.modeId];
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+  cancelCustomDisconnectHook();
 
   await activeRoom.ref.transaction((room) => {
     if (room === null) return null;
@@ -718,7 +715,6 @@ export async function restartCustomRoom() {
     room.meta.winner = 0;
     room.meta.endReason = null;
 
-    // 原地再戰也重新抽籤洗牌行動順序
     const occupied = [];
     for (let i = 0; i < modeCfg.players; i++) {
       if (room.seats && room.seats[i] && room.seats[i].uid) {
@@ -784,7 +780,6 @@ export async function submitMove(cell) {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false, reason: 'not_seated' };
   const mySeat = activeRoom.mySeat;
   const myPlayer = mySeat + 1;
-
   let failReason = null;
 
   const tx = await activeRoom.ref.transaction((room) => {
@@ -793,12 +788,10 @@ export async function submitMove(cell) {
       failReason = 'not_playing';
       return undefined;
     }
-
     const modeId = room.meta.mode;
     const modeCfg = CONFIG.MODES[modeId];
     const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
     const h = room.state?.h || '';
-
     const rep = replayHistory(modeId, h);
     if (!rep.valid || rep.state.status !== 'playing' || rep.state.turn !== myPlayer) {
       failReason = 'not_your_turn';
@@ -818,7 +811,6 @@ export async function submitMove(cell) {
     }
 
     seat.timeLeftMs = Math.min(clockCfg.capMs, remainBeforeInc + clockCfg.incrementMs);
-
     const nextH = h + encodeMove(cell);
     const nextRep = replayHistory(modeId, nextH);
     if (!nextRep.valid) {
@@ -837,7 +829,6 @@ export async function submitMove(cell) {
       room.meta.endReason = nextRep.state.endReason;
       room.meta.finishedAt = ServerValue.TIMESTAMP;
     }
-
     return room;
   });
 
@@ -851,12 +842,10 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
   const tx = await activeRoom.ref.transaction((room) => {
     if (room === null) return null;
     if (room.meta?.status !== 'playing') return undefined;
-
     const modeId = room.meta.mode;
     const modeCfg = CONFIG.MODES[modeId];
     const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
     const h = room.state?.h || '';
-
     if (h.length !== expectedHistoryLen) return undefined;
     if (room.state.turn !== targetPlayer) return undefined;
 
@@ -864,7 +853,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
     if (!seat || seat.eliminated) return undefined;
 
     const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
-
     const rep = replayHistory(modeId, h);
     if (!rep.valid) return undefined;
 
@@ -873,13 +861,11 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
       room.meta.endReason = 'abort_timeout';
       return room;
     }
-
     if (elapsedMs < seat.timeLeftMs + clockCfg.timeoutGraceMs) {
       return undefined;
     }
 
     seat.timeLeftMs = 0;
-
     if (modeCfg.timeoutPolicy === 'forfeit') {
       room.meta.status = 'finished';
       room.meta.winner = targetPlayer === 1 ? 2 : 1;
@@ -896,7 +882,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
     room.state.h = nextH;
     room.state.turn = nextRep.state.turn;
     room.state.turnStartAt = ServerValue.TIMESTAMP;
-
     if (nextRep.state.status === 'won') {
       room.meta.status = 'finished';
       room.meta.winner = nextRep.state.winner;
@@ -909,7 +894,6 @@ export async function claimTimeout(targetSeat, expectedHistoryLen) {
   if (tx.committed && tx.snapshot.val()?.meta?.status === 'aborted' && activeRoom.mySeat === targetSeat) {
     await recordAbortPenalty(getServerNow());
   }
-
   return { ok: tx.committed };
 }
 
@@ -943,7 +927,6 @@ export async function resign() {
     room.state.h = nextH;
     room.state.turn = nextRep.state.turn;
     room.state.turnStartAt = ServerValue.TIMESTAMP;
-
     if (nextRep.state.status === 'won') {
       room.meta.status = 'finished';
       room.meta.winner = nextRep.state.winner;
@@ -969,6 +952,7 @@ export async function offerDraw() {
     room.state.drawOfferBy = activeRoom.mySeat;
     return room;
   });
+
   return { ok: tx.committed };
 }
 
@@ -978,7 +962,6 @@ export async function respondDraw(accept) {
     if (room === null) return null;
     if (room.meta?.status !== 'playing') return undefined;
     if (room.state.drawOfferBy < 0 || room.state.drawOfferBy === activeRoom.mySeat) return undefined;
-
     if (accept) {
       room.meta.status = 'finished';
       room.meta.winner = 0;
@@ -988,6 +971,7 @@ export async function respondDraw(accept) {
     room.state.drawOfferBy = -1;
     return room;
   });
+
   return { ok: tx.committed };
 }
 
@@ -1006,12 +990,15 @@ function attachRoomListeners() {
 async function handleRoomSnapshot(roomData) {
   activeRoom.snapshot = roomData;
   const modeId = roomData.meta?.mode || activeRoom.modeId;
+  const modeCfg = CONFIG.MODES[modeId] || CONFIG.MODES.classic_1v1;
   const h = roomData.state?.h || '';
 
-  // 好友房抽籤洗牌後，即時同步當前使用者的實際座位索引
+  // 好友房抽籤洗牌後，即時同步當前使用者的實際座位索引，並於開局後解除離線退座鉤子
   if (activeRoom.type === 'custom') {
+    if (roomData.meta?.status === 'playing') {
+      cancelCustomDisconnectHook();
+    }
     const uid = getCurrentUid();
-    const modeCfg = CONFIG.MODES[modeId] || CONFIG.MODES.classic_1v1;
     let resolvedSeat = -1;
     for (let i = 0; i < modeCfg.players; i++) {
       if (roomData.seats?.[i]?.uid === uid) {
@@ -1062,9 +1049,8 @@ async function handleRoomSnapshot(roomData) {
   ) {
     activeRoom.settledLocal = true;
     clearRankedSession();
-
     const liveClocks = getLiveClocks(roomData);
-    const seatsArr = Object.values(roomData.seats || {});
+    const seatsArr = Array.from({ length: modeCfg.players }, (_, i) => roomData.seats?.[i] || null);
     const report = await settleMatch({
       matchId: activeRoom.type === 'ranked' ? activeRoom.id : `${activeRoom.id}_ep${roomData.meta.ep || 1}`,
       modeId,
@@ -1077,13 +1063,13 @@ async function handleRoomSnapshot(roomData) {
       myRemainingMs: liveClocks[activeRoom.mySeat] || 0,
       serverNowMs: getServerNow()
     });
-
     callbacks.onMatchSettled(report);
   }
 }
 
 export function detachRoomListeners() {
   if (activeRoom.readyTimer) clearTimeout(activeRoom.readyTimer);
+  cancelCustomDisconnectHook();
 
   if (
     activeRoom.type === 'ranked' &&
@@ -1097,7 +1083,6 @@ export function detachRoomListeners() {
       .transaction((st) => (st === 'waiting_ready' ? 'aborted' : undefined))
       .catch(() => {});
   }
-
   if (activeRoom.ref) {
     activeRoom.ref.off();
   }
@@ -1109,7 +1094,8 @@ export function detachRoomListeners() {
     snapshot: null,
     mySeat: -1,
     settledLocal: false,
-    readyTimer: null
+    readyTimer: null,
+    disconnectSeatRef: null
   };
 }
 
@@ -1163,14 +1149,12 @@ async function findActiveRankedRoom() {
       .orderByChild('meta/createdAt')
       .limitToLast(10)
       .once('value');
-
     if (recentSnap.exists()) {
       const rooms = [];
       recentSnap.forEach((child) => {
         rooms.push({ id: child.key, ...child.val() });
       });
       rooms.sort((a, b) => (b.meta?.createdAt || 0) - (a.meta?.createdAt || 0));
-
       for (const r of rooms) {
         if (!isRoomResumable(r.meta, now)) continue;
         const seatsArr = Object.values(r.seats || {});
