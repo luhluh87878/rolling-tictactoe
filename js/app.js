@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.5.7（支援斷線自動重連 Firebase、過濾 iOS IndexedDB 良性警告、同步 SW 版號）
+ * 版本：v3.5.8（完整版：支援斷線自動重連、按需喚起 Google 登入、過濾 iOS IndexedDB 良性警告）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -469,7 +469,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.5.7', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.5.8', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -1541,7 +1541,7 @@ async function renderDailyPuzzleLobbyCard() {
   `;
 }
 
-function loadScript(src, timeoutMs = 8000) {
+function loadScript(src, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) existing.remove();
@@ -1550,16 +1550,16 @@ function loadScript(src, timeoutMs = 8000) {
     s.async = true;
     const timer = setTimeout(() => {
       s.remove();
-      reject(new Error(`Script timeout: ${src}`));
+      reject(new Error(`載入逾時: ${src.split('/').pop()}`));
     }, timeoutMs);
     s.onload = () => {
       clearTimeout(timer);
       resolve();
     };
-    s.onerror = (e) => {
+    s.onerror = () => {
       clearTimeout(timer);
       s.remove();
-      reject(e || new Error(`Script error: ${src}`));
+      reject(new Error(`網路無法下載: ${src.split('/').pop()}`));
     };
     document.head.appendChild(s);
   });
@@ -1569,12 +1569,16 @@ async function lazyInitFirebase() {
   if (!CONFIG.FIREBASE.apiKey || CONFIG.FIREBASE.apiKey === 'YOUR_API_KEY') return null;
   try {
     const base = 'https://www.gstatic.com/firebasejs/10.12.2';
-    await loadScript(`${base}/firebase-app-compat.js`);
-    await Promise.all([
-      loadScript(`${base}/firebase-auth-compat.js`),
-      loadScript(`${base}/firebase-database-compat.js`)
-    ]);
+    if (!window.firebase) {
+      await loadScript(`${base}/firebase-app-compat.js`);
+    }
+    const subScripts = [];
+    if (!window.firebase?.auth) subScripts.push(loadScript(`${base}/firebase-auth-compat.js`));
+    if (!window.firebase?.database) subScripts.push(loadScript(`${base}/firebase-database-compat.js`));
+    if (subScripts.length > 0) await Promise.all(subScripts);
+
     if (!window.firebase.apps.length) window.firebase.initializeApp(CONFIG.FIREBASE);
+    window.__firebaseInitError = '';
     return {
       auth: window.firebase.auth(),
       db: window.firebase.database(),
@@ -1582,6 +1586,7 @@ async function lazyInitFirebase() {
       ServerValue: window.firebase.database.ServerValue
     };
   } catch (err) {
+    window.__firebaseInitError = err?.message || 'Firebase 載入失敗';
     console.warn('[App] Firebase lazy load failed:', err);
     return null;
   }
@@ -1738,7 +1743,8 @@ function bindFirebaseServices(fb, isReconnect = false) {
 }
 
 async function tryReconnectFirebase() {
-  if (firebaseBound || firebaseReconnectPromise) return firebaseReconnectPromise;
+  if (firebaseBound) return true;
+  if (firebaseReconnectPromise) return firebaseReconnectPromise;
   firebaseReconnectPromise = (async () => {
     const fb = await lazyInitFirebase();
     if (!fb) return false;
@@ -1754,9 +1760,13 @@ async function tryReconnectFirebase() {
   return firebaseReconnectPromise;
 }
 
+if (typeof window !== 'undefined') {
+  window.__reconnectFirebase = tryReconnectFirebase;
+}
+
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.5.7')
+    navigator.serviceWorker.register('./sw.js?v=3.5.8')
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
@@ -1894,7 +1904,6 @@ async function bootstrap() {
   if (fb) {
     bindFirebaseServices(fb, false);
   } else {
-    // 初始連線逾時先啟動離線介面，並於網路恢復或短時間後自動重連
     initNetwork(null, {
       onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; }
     });
@@ -1919,9 +1928,13 @@ async function bootstrap() {
     });
 
     window.addEventListener('online', () => { tryReconnectFirebase(); });
-    [3000, 8000, 15000].forEach((delay) => {
-      setTimeout(() => { if (!firebaseBound) tryReconnectFirebase(); }, delay);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !firebaseBound) tryReconnectFirebase();
     });
+    const retryTimer = setInterval(() => {
+      if (firebaseBound) { clearInterval(retryTimer); return; }
+      tryReconnectFirebase();
+    }, 6000);
   }
 }
 
