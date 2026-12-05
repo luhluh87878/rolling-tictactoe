@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.5.4（重播抽屜自動隱藏底部導覽列、單屏完整顯示跳轉標籤、Google 綁定排行過濾）
+ * 版本：v3.5.9（完整版：登入既有 Google / 綁定新 Google 雙按鈕防連點、重播抽屜隱藏導覽列、Google 排行過濾）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -82,6 +82,7 @@ let shopTxBusy = false;
 let activeProfileSubTab = 'overview';
 let dailyCountdownTimer = null;
 let pendingGoogleConflict = null;
+let authActionBusy = false;
 
 let replayState = {
   open: false,
@@ -705,8 +706,13 @@ function renderProfileOverview(container, user) {
       <div class="nickname-form">
         <input type="text" id="input-nickname" maxlength="16" value="${escapeHtml(user.profile?.name || '')}" placeholder="輸入 1~16 字暱稱"/>
         <button class="btn-secondary btn-sm" id="btn-save-nickname">更新暱稱</button>
-        ${isAnon ? `<button class="btn-primary btn-sm" id="btn-link-google">綁定 Google</button>` : ''}
       </div>
+      ${isAnon ? `
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <button type="button" class="btn-primary btn-sm" id="btn-login-google" style="flex:1;">登入既有 Google</button>
+          <button type="button" class="btn-secondary btn-sm" id="btn-link-google" style="flex:1;">綁定新 Google</button>
+        </div>
+      ` : ''}
       ${conflictBanner}
     </div>
     <div class="tier-cards-grid">
@@ -754,26 +760,79 @@ function renderProfileOverview(container, user) {
     }
   });
 
-  container.querySelector('#btn-link-google')?.addEventListener('click', async () => {
-    const res = await linkGoogleAccount();
-    if (res.status === 'linked') {
-      boardCache.clear();
-      playSfx('win');
-      deps.onToast('Google 帳號綁定成功！');
-    } else if (res.status === 'conflict') {
-      pendingGoogleConflict = res.credential;
-      renderProfileView();
-    } else {
-      deps.onToast(res.message || '綁定失敗');
+  const loginBtn = container.querySelector('#btn-login-google');
+  const linkBtn = container.querySelector('#btn-link-google');
+
+  const setAuthBtnsDisabled = (disabled) => {
+    if (loginBtn) loginBtn.disabled = disabled;
+    if (linkBtn) linkBtn.disabled = disabled;
+  };
+
+  loginBtn?.addEventListener('click', async () => {
+    if (authActionBusy) return;
+    authActionBusy = true;
+    setAuthBtnsDisabled(true);
+    try {
+      const res = await signInWithGoogleDirect();
+      if (res.status === 'switched') {
+        boardCache.clear();
+        playSfx('win');
+        deps.onToast('已登入 Google 帳號！');
+        renderProfileView();
+      } else if (res.status === 'redirecting') {
+        deps.onToast('正在前往 Google 登入頁面…');
+      } else {
+        deps.onToast(res.message || 'Google 登入失敗');
+      }
+    } finally {
+      authActionBusy = false;
+      setAuthBtnsDisabled(false);
+    }
+  });
+
+  linkBtn?.addEventListener('click', async () => {
+    if (authActionBusy) return;
+    authActionBusy = true;
+    setAuthBtnsDisabled(true);
+    try {
+      const res = await linkGoogleAccount();
+      if (res.status === 'linked') {
+        boardCache.clear();
+        playSfx('win');
+        deps.onToast('Google 帳號綁定成功！');
+        renderProfileView();
+      } else if (res.status === 'conflict') {
+        pendingGoogleConflict = res.credential;
+        renderProfileView();
+      } else if (res.status === 'redirecting') {
+        deps.onToast('正在前往 Google 驗證頁面…');
+      } else {
+        deps.onToast(res.message || '綁定失敗');
+      }
+    } finally {
+      authActionBusy = false;
+      setAuthBtnsDisabled(false);
     }
   });
 
   container.querySelector('#btn-confirm-switch-google')?.addEventListener('click', async () => {
+    if (authActionBusy) return;
+    authActionBusy = true;
     const cred = pendingGoogleConflict;
     pendingGoogleConflict = null;
-    const res = await switchToExistingGoogleCredential(cred);
-    boardCache.clear();
-    deps.onToast(res.status === 'switched' ? '已切換至既有帳號' : '切換失敗');
+    try {
+      const res = await switchToExistingGoogleCredential(cred);
+      boardCache.clear();
+      if (res.status === 'switched') {
+        playSfx('win');
+        deps.onToast('已切換至既有帳號');
+        renderProfileView();
+      } else if (res.status !== 'redirecting') {
+        deps.onToast(res.message || '切換失敗');
+      }
+    } finally {
+      authActionBusy = false;
+    }
   });
 
   container.querySelector('#btn-cancel-switch-google')?.addEventListener('click', () => {
