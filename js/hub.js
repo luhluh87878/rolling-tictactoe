@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.9.0（支援「可更快勝」中性標籤、進入推演自動置頂抽屜捲動軸防分頁裁切）
+ * 版本：v4.0.0（正名為「實戰最差路線（敵方最佳應對）」與「▶ 推演最差路線」）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -999,7 +999,7 @@ function renderHistoryPanel(container, user) {
   });
 }
 
-/* ---------- 歷史棋譜重播與大師級糾正抽屜（零分數、雙路線逐步單格推演） ---------- */
+/* ---------- 歷史棋譜重播與大師級糾正抽屜（雙路線逐步單格推演） ---------- */
 const REPLAY_PLAYER_THEMES = {
   1: { name: '玩家 1', color: 'var(--p1-color)', bg: 'rgba(56, 189, 248, 0.13)', border: 'rgba(56, 189, 248, 0.55)' },
   2: { name: '玩家 2', color: 'var(--p2-color)', bg: 'rgba(251, 113, 133, 0.13)', border: 'rgba(251, 113, 133, 0.55)' },
@@ -1050,7 +1050,6 @@ function enterBranchPreview(type, targetStep = 1) {
   };
   updateReplayDrawerUI();
 
-  // 自動將抽屜捲動軸平滑歸零，確保上方玩家分頁與推演狀態條完整顯示不被遮擋
   const sheet = mountEl?.querySelector('#replay-drawer .drawer-sheet');
   if (sheet && typeof sheet.scrollTo === 'function') {
     sheet.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1354,7 +1353,7 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
       <div class="pv-route-head">
         <span class="pv-route-title">${isBest ? '✅' : '❌'} ${escapeHtml(titleText)}</span>
         <button type="button" class="btn-xs ${isThisRouteActive ? 'btn-primary' : 'btn-secondary'}" data-launch-branch="${type}">
-          ${isThisRouteActive ? '演示中' : (isBest ? '▶ 推演正解' : '▶ 推演實戰')}
+          ${isThisRouteActive ? '演示中' : (isBest ? '▶ 推演正解' : '▶ 推演最差路線')}
         </button>
       </div>
       <div class="pv-steps-flow">${stepChipsHtml}</div>
@@ -1435,7 +1434,7 @@ function updateReplayAnalysisPanel() {
       routesHtml = `
         <div class="pv-routes-stack">
           ${renderVariationRouteHtml('best', `該下 ${bestCoord}（正解路線）`, stepAnalysis.pvBest, replayState.branch)}
-          ${renderVariationRouteHtml('played', `實戰 ${playedCoord}（實戰路線）`, stepAnalysis.pvPlayed, replayState.branch)}
+          ${renderVariationRouteHtml('played', `實戰 ${playedCoord}（實戰最差路線 · 敵方最佳應對）`, stepAnalysis.pvPlayed, replayState.branch)}
         </div>
       `;
     } else {
@@ -1550,7 +1549,7 @@ function updateReplayDrawerUI() {
   const titleEl = drawer.querySelector('#replay-title-text');
   if (titleEl) {
     if (branch.active) {
-      const routeTitle = branch.type === 'best' ? '該下正解' : '實戰後續';
+      const routeTitle = branch.type === 'best' ? '該下正解' : '實戰最差路線';
       titleEl.textContent = `推演【${routeTitle}】第 ${branch.step} / ${branch.steps.length} 步`;
     } else {
       titleEl.textContent = `棋譜重播與糾正（第 ${replayState.step} / ${maxStep} 手）`;
@@ -1566,7 +1565,7 @@ function updateReplayDrawerUI() {
       branchBanner.classList.add(branch.type === 'best' ? 'banner-best' : 'banner-played');
       branchLabel.textContent = branch.type === 'best'
         ? `✅ 正在推演正解路線（第 ${branch.step}/${branch.steps.length} 步）`
-        : `❌ 正在推演實戰路線（第 ${branch.step}/${branch.steps.length} 步）`;
+        : `❌ 正在推演實戰最差路線（敵方最佳應對 · 第 ${branch.step}/${branch.steps.length} 步）`;
       if (exitBranchBtn) exitBranchBtn.textContent = `↩ 返回實戰（第 ${replayState.step} 手）`;
     } else {
       branchBanner.classList.add('hidden');
