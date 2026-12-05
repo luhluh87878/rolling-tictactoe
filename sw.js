@@ -3,7 +3,7 @@
  * 版本：v3.6.0（補齊 puzzle_solver.js 離線快取、快取 Firebase 套件防 4G 波動斷線）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.6.2';
+const CACHE_NAME = 'rolling-ttt-pwa-v4.0.0';
 
 const CORE_ASSETS = [
   './',
