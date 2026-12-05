@@ -1,6 +1,6 @@
 /**
  * 部件一：中央參數註冊表 (js/config.js)
- * 版本：v1.1.0（白話化介面、純獎盃無限成就、強化視覺造型）
+ * 版本：v3.5.2（校準六大排行榜入榜門檻與收藏榜積分公式）
  */
 
 export function deepFreeze(obj) {
@@ -17,7 +17,7 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '1.1.0',
+    version: '3.5.2',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
@@ -26,9 +26,6 @@ const RAW_CONFIG = {
     epochDateUtcMs: Date.UTC(2026, 0, 1, 0, 0, 0)
   },
 
-  /**
-   * Firebase Web 專案設定（請保留你原本填好的 7 個金鑰）
-   */
   FIREBASE: {
     apiKey: 'AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4',
     authDomain: 'rolling-tictactoe.firebaseapp.com',
@@ -91,7 +88,7 @@ const RAW_CONFIG = {
       abortMs: 20_000,
       timeoutGraceMs: 500
     },
-        clock_3p: {
+    clock_3p: {
       initialMs: 20_000,
       incrementMs: 1_000,
       capMs: 20_000,
@@ -99,7 +96,6 @@ const RAW_CONFIG = {
       abortMs: 15_000,
       timeoutGraceMs: 500
     }
-
   },
 
   RATING: {
@@ -159,7 +155,7 @@ const RAW_CONFIG = {
     },
     winrate: { id: 'winrate', label: '勝率榜', sortKey: 'sortScore', minGames: 15 },
     streak:  { id: 'streak',  label: '連勝榜', sortKey: 'sortScore', minStreak: 2 },
-    wealth:  { id: 'wealth',  label: '收藏榜', sortKey: 'sortScore', minGames: 0 }
+    wealth:  { id: 'wealth',  label: '收藏榜', sortKey: 'sortScore', minOwned: 1 }
   },
 
   ECONOMY: {
@@ -200,9 +196,6 @@ const RAW_CONFIG = {
     ]
   },
 
-  /**
-   * 純獎盃成就清單（無名稱、無稱號綁定，統一以 🏆 顯示，可隨時無限擴充）
-   */
   ACHIEVEMENTS: [
     {
       id: 'ach_first_win',
@@ -295,8 +288,8 @@ const RAW_CONFIG = {
 
   HUB: {
     topLimit: 50,
-    cacheTtlMs: 60_000,
-    refreshCooldownMs: 10_000
+    cacheTtlMs: 30_000,
+    refreshCooldownMs: 8_000
   }
 };
 
@@ -309,6 +302,12 @@ export function computeDailyPuzzleSortScore(currentStreak, totalSolved, avgClear
   const clampedAvg = Math.min(Math.max(0, Math.floor(avgClearTimeMs || 0)), b.maxAvgTimeMs);
   const speedBonus = b.maxAvgTimeMs - clampedAvg;
   return days * (10 ** 11) + solved * (10 ** 6) + speedBonus;
+}
+
+export function computeWealthSortScore(ownedCount, coins, totalEarned) {
+  const owned = Math.max(0, Math.floor(ownedCount || 0));
+  const coinTieBreaker = Math.min(999_999, Math.max(0, Math.floor(totalEarned || coins || 0)));
+  return owned * 1_000_000 + coinTieBreaker;
 }
 
 export function getTaiwanDateKey(serverNowMs = Date.now()) {
