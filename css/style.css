@@ -1569,20 +1569,23 @@ input[type="range"] {
   color: #4ade80;
   font-weight: 600;
 }
-/* 修正歷史棋譜重播抽屜與底部導覽列重疊，並預留 iPhone 底部安全距離 */
+/* 開啟棋譜重播抽屜時暫時隱藏底部導覽列，並提升抽屜容器層級避免遮擋 */
 body:has(#replay-drawer.open) #bottom-nav,
 body:has(#replay-drawer.open) .bottom-nav {
-  z-index: 1 !important;
-  pointer-events: none;
+  display: none !important;
+}
+
+body:has(#replay-drawer.open) #hub-container,
+body:has(#replay-drawer.open) main {
+  z-index: 999 !important;
 }
 
 #replay-drawer.open {
-  z-index: 1000;
+  z-index: 1000 !important;
 }
 
 #replay-drawer .replay-sheet-stable {
-  max-height: 90dvh;
+  max-height: 92dvh;
   overflow-y: auto;
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 12px));
 }
-
