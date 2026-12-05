@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.5.9（完整版：登入既有 Google / 綁定新 Google 雙按鈕防連點、重播抽屜隱藏導覽列、Google 排行過濾）
+ * 版本：v3.6.0（移除前端刪他人排行、防重播抽屜與排行被背景重繪打斷、交由 CSS 統一控制重播抽屜層級）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -114,17 +114,27 @@ export function initHub(firebaseServices, injectedDeps = {}) {
   unsubscribeAccount = subscribeAccount((user) => {
     const badgeCount = getUnclaimedRewardCount(user, deps.getServerNow());
     deps.onBadgeCountChange(badgeCount);
+
+    let identityChanged = false;
     if (user && fbDb) {
       const uid = getCurrentUid() || '';
       const boundFlag = user.profile?.isAnon === false ? 'google' : 'anon';
       const calibKey = `${uid}_${boundFlag}`;
       if (lastCalibratedKey !== calibKey) {
         lastCalibratedKey = calibKey;
+        identityChanged = true;
         boardCache.clear();
         syncLeaderboards(user, Object.keys(CONFIG.LEADERBOARDS), deps.getServerNow()).catch(() => {});
       }
     }
-    if (activeTab && mountEl) renderCurrentTab();
+
+    if (!activeTab || !mountEl) return;
+    // 重播抽屜開啟時不重建畫面，避免打斷覆盤與播放進度
+    if (activeTab === 'profile' && replayState.open) return;
+    // 排行榜分頁僅在身分變更時重繪，避免背景同步造成閃爍
+    if (activeTab === 'ranks' && !identityChanged) return;
+
+    renderCurrentTab();
   });
 }
 
@@ -196,10 +206,7 @@ async function fetchLeaderboardRows(boardId, forceRefresh = false) {
   if (snap.exists()) {
     snap.forEach((child) => {
       const val = child.val();
-      if (!val || val.isGoogle !== true) {
-        fbDb.ref(`leaderboards/${boardId}/${child.key}`).remove().catch(() => {});
-        return;
-      }
+      if (!val || val.isGoogle !== true) return;
       if (boardId === 'wealth' && (val.ownedCount || 0) < (CONFIG.LEADERBOARDS.wealth.minOwned ?? 1)) {
         return;
       }
@@ -599,7 +606,7 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
         if (res.ok) {
           playSfx('ui_click');
           if (item.slot === 'theme') previewingThemeId = null;
-          if (item.slot === 'frame' || item.slot === 'title') boardCache.clear();
+          if (item.slot === 'frame') boardCache.clear();
           deps.onToast(`已裝備【${item.name}】`);
         }
       }
@@ -983,72 +990,12 @@ function renderHistoryPanel(container, user) {
   });
 }
 
-/* ---------- 歷史棋譜重播抽屜（自動隱藏底部導覽列、單屏完整顯示跳轉按鈕） ---------- */
+/* ---------- 歷史棋譜重播抽屜（零抖動架構、多玩家三色切換、棋盤中央遮罩） ---------- */
 const REPLAY_PLAYER_THEMES = {
   1: { name: '玩家 1', color: 'var(--p1-color)', bg: 'rgba(56, 189, 248, 0.13)', border: 'rgba(56, 189, 248, 0.55)' },
   2: { name: '玩家 2', color: 'var(--p2-color)', bg: 'rgba(251, 113, 133, 0.13)', border: 'rgba(251, 113, 133, 0.55)' },
   3: { name: '玩家 3', color: 'var(--p3-color)', bg: 'rgba(251, 191, 36, 0.13)', border: 'rgba(251, 191, 36, 0.55)' }
 };
-
-let hiddenNavEls = [];
-
-function toggleBottomNavForReplay(hide) {
-  if (typeof document === 'undefined') return;
-  if (hide) {
-    if (hiddenNavEls.length > 0) return;
-    const candidates = new Set([
-      document.getElementById('bottom-nav'),
-      document.querySelector('.bottom-nav'),
-      document.querySelector('nav'),
-      document.querySelector('[data-tab="profile"]')?.parentElement
-    ]);
-    for (const el of candidates) {
-      if (el && el.style.display !== 'none') {
-        hiddenNavEls.push({ el, prevDisplay: el.style.display });
-        el.style.display = 'none';
-      }
-    }
-  } else {
-    for (const item of hiddenNavEls) {
-      item.el.style.display = item.prevDisplay;
-    }
-    hiddenNavEls = [];
-  }
-}
-
-function ensureReplayLayoutStyles() {
-  if (typeof document === 'undefined' || document.getElementById('replay-layout-fix')) return;
-  const st = document.createElement('style');
-  st.id = 'replay-layout-fix';
-  st.textContent = `
-    #replay-drawer.open {
-      position: fixed !important;
-      inset: 0 !important;
-      z-index: 99999 !important;
-    }
-    #replay-drawer .replay-sheet-stable {
-      max-height: 94dvh !important;
-      overflow-y: auto !important;
-      padding: 14px 14px calc(22px + env(safe-area-inset-bottom, 12px)) !important;
-      gap: 8px !important;
-    }
-    #replay-drawer .replay-mini-grid {
-      width: min(56vw, 220px) !important;
-      height: min(56vw, 220px) !important;
-      margin: 0 auto !important;
-    }
-    #replay-drawer .replay-panel-card {
-      padding: 10px 12px !important;
-    }
-    #replay-drawer .replay-jump-strip {
-      display: flex !important;
-      flex-wrap: wrap !important;
-      gap: 6px !important;
-      margin-top: 6px !important;
-    }
-  `;
-  document.head.appendChild(st);
-}
 
 function formatCellCoord(cell) {
   if (!Number.isInteger(cell) || cell < 0 || cell >= 25) return '';
@@ -1058,13 +1005,16 @@ function formatCellCoord(cell) {
 }
 
 function detectTargetPlayerFromRecord(record) {
+  if (Number.isInteger(record.mySeat) && record.mySeat >= 0) {
+    return record.mySeat + 1;
+  }
   const user = getCurrentUser();
   const myName = user?.profile?.name || '';
   if (Array.isArray(record.seats) && myName) {
     const idx = record.seats.findIndex(s => s?.name === myName);
     if (idx >= 0) return idx + 1;
   }
-  return record.mySeat >= 0 ? record.mySeat + 1 : 1;
+  return 1;
 }
 
 function openReplayDrawer(record) {
@@ -1098,7 +1048,6 @@ function openReplayDrawer(record) {
 function closeReplayDrawer(rerender = true) {
   if (replayState.playTimer) clearInterval(replayState.playTimer);
   if (replayState.analyzing) deps.cancelPostAnalysis();
-  toggleBottomNavForReplay(false);
   replayState = {
     open: false, matchId: null, record: null, playerCount: 2, timeline: [], deltas: [], step: 0,
     playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisToken: 0,
@@ -1113,8 +1062,6 @@ function closeReplayDrawer(rerender = true) {
 function mountReplayDrawerShell() {
   const drawer = mountEl?.querySelector('#replay-drawer');
   if (!drawer || !replayState.open) return;
-  ensureReplayLayoutStyles();
-  toggleBottomNavForReplay(true);
   drawer.classList.add('open');
 
   const maxStep = Math.max(0, replayState.timeline.length - 1);
