@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.5.8（完整版：支援斷線自動重連、按需喚起 Google 登入、過濾 iOS IndexedDB 良性警告）
+ * 版本：v3.6.0（修復 3P AI 延遲落子競態、重連後更新 Firebase 實例、收斂房間動畫競態、支援 ai_fill 完賽 20 幣）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -37,6 +37,7 @@ import {
   getCurrentUser,
   getTierByScore,
   previewMatchDelta,
+  settleMatch,
   recordDailyPuzzleClear,
   claimAchievement,
   popToastQueue
@@ -70,7 +71,6 @@ import {
 } from './cosmetics.js';
 import {
   unlockAudio,
-  setAudioPack,
   play as playSfx,
   getAudioSettings,
   setMuted
@@ -78,6 +78,7 @@ import {
 import { initHub, mountHub, unmountHub } from './hub.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
+const APP_VER = CONFIG.APP.version;
 
 let activeTab = 'play';
 let lobbyModeId = 'classic_1v1';
@@ -90,10 +91,11 @@ let workerReqSeq = 0;
 let workerSessionId = `sess_${Date.now()}`;
 const pendingWorkerReqs = new Map();
 
+let activeFirebase = null;
 let firebaseBound = false;
 let firebaseReconnectPromise = null;
-let resolveAuthReady = null;
-const authReadyPromise = new Promise((resolve) => { resolveAuthReady = resolve; });
+let resolveInitialAuth = null;
+const initialAuthPromise = new Promise((resolve) => { resolveInitialAuth = resolve; });
 
 let cachedDailyPuzzle = null;
 let generatingDailyPromise = null;
@@ -102,6 +104,8 @@ let session = null;
 let inputLocked = false;
 let clockRafId = null;
 const lastClockStr = [];
+let roomSyncProcessing = false;
+let latestRoomPayload = null;
 
 function renderStarsText(stars) {
   const s = Math.max(1, Math.min(5, Number(stars) || 1));
@@ -428,16 +432,38 @@ async function triggerLocalMatchSummary(extraReason = '') {
     const isWin = st.status === 'won' && st.winner === myPlayer;
     const isDraw = st.status === 'draw';
     const modeLabel = CONFIG.MODES[session.modeId]?.label || '單機練習';
+    const isAiFill = Boolean(session.isAiFill);
+
+    let aiFillCoins = 0;
+    if (isAiFill) {
+      const winnerCode = st.status === 'won' ? st.winner : 0;
+      const matchId = `aifill_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const settleRes = await settleMatch({
+        matchId,
+        modeId: session.modeId,
+        matchType: 'ai_fill',
+        h: '',
+        mySeat: session.mySeat,
+        seats: session.seats,
+        winner: winnerCode,
+        endReason: st.status === 'won' ? 'line' : 'draw',
+        serverNowMs: getServerNow()
+      }).catch(() => null);
+      aiFillCoins = settleRes?.grantedCoins || 0;
+    }
+
     showMatchSummaryModal({
       outcomeType: isWin ? 'win' : isDraw ? 'draw' : 'loss',
       headline: isWin ? '勝利！擊敗 AI 對手' : isDraw ? '雙方和局' : '惜敗，再試一局！',
-      subline: `${modeLabel} · 難度 ${session.aiProfile.toUpperCase()} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
-      scoreLine: '單機練習（不增減排位分）',
-      coinsEarned: 0,
-      extraCoinsNote: '線上排位可賺幣',
+      subline: `${modeLabel} · ${isAiFill ? '排位補位 AI' : `難度 ${session.aiProfile.toUpperCase()}`} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
+      scoreLine: isAiFill ? '排位補位（不增減排位分）' : '單機練習（不增減排位分）',
+      coinsEarned: aiFillCoins,
+      extraCoinsNote: isAiFill ? '排位補位完賽獎勵' : '線上排位可賺幣',
       trophies,
-      replayLabel: '再戰一場',
-      onReplay: () => startLocalAiSession(session.modeId, session.aiProfile, session.mySeat)
+      replayLabel: isAiFill ? '重新排位配對' : '再戰一場',
+      onReplay: isAiFill
+        ? async () => { const m = session?.modeId || lobbyModeId; exitCurrentSession(); await joinQueue(m); }
+        : () => startLocalAiSession(session.modeId, session.aiProfile, session.mySeat)
     });
   } else if (session.type === 'local_passplay') {
     const isDraw = st.status === 'draw';
@@ -469,7 +495,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.5.8', { type: 'module' });
+    aiWorker = new Worker(`./js/worker.js?v=${APP_VER}`, { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -559,8 +585,8 @@ async function ensureDailyPuzzleLoaded() {
       }
     } catch (_) {}
 
-    const fb = await authReadyPromise;
-    const db = fb?.db || null;
+    await initialAuthPromise;
+    const db = activeFirebase?.db || null;
     if (db) {
       try {
         const snap = await db.ref(`daily_puzzles/${dateKey}`).once('value');
@@ -582,15 +608,16 @@ async function ensureDailyPuzzleLoaded() {
       }
     } catch (_) {}
 
-    if (generated && db && Array.isArray(generated.setupMoves) && generated.setupMoves.length > 0) {
+    const latestDb = activeFirebase?.db || null;
+    if (generated && latestDb && Array.isArray(generated.setupMoves) && generated.setupMoves.length > 0) {
       try {
-        const snap = await db.ref(`daily_puzzles/${dateKey}`).once('value');
+        const snap = await latestDb.ref(`daily_puzzles/${dateKey}`).once('value');
         const existingValid = snap.exists() ? hydrateAndVerifyPuzzle(snap.val(), dateKey) : null;
         if (existingValid) {
           cachedDailyPuzzle = existingValid;
           return cachedDailyPuzzle;
         }
-        await db.ref(`daily_puzzles/${dateKey}`).set({
+        await latestDb.ref(`daily_puzzles/${dateKey}`).set({
           dateKey,
           title: generated.title,
           stars: generated.stars,
@@ -678,7 +705,7 @@ function swapLocalAiSeat(targetSeat) {
 
   const hadMoves = session.state.ply > 0;
   playSfx('ui_click');
-  startLocalAiSession(session.modeId, session.aiProfile, targetSeat);
+  startLocalAiSession(session.modeId, session.aiProfile, targetSeat, { isAiFill: session.isAiFill });
 
   if (maxSeats === 2) {
     showToast(
@@ -834,6 +861,8 @@ function exitCurrentSession() {
   detachRoomListeners();
   leaveQueue();
   session = null;
+  latestRoomPayload = null;
+  roomSyncProcessing = false;
   inputLocked = false;
   document.getElementById('game-arena').classList.add('hidden');
   document.getElementById('play-lobby').classList.remove('hidden');
@@ -928,7 +957,7 @@ function renderArenaControls() {
     el.innerHTML = `${summaryBtnHtml}<button type="button" class="btn-secondary btn-sm" id="btn-local-restart">${restartLabel}</button>`;
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-local-restart').onclick = () => {
-      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile, session.mySeat);
+      if (session.type === 'local_ai') startLocalAiSession(session.modeId, session.aiProfile, session.mySeat, { isAiFill: session.isAiFill });
       else startPassPlaySession(session.modeId);
     };
   } else if (session.type === 'daily_puzzle') {
@@ -978,7 +1007,7 @@ function renderArenaControls() {
   }
 }
 
-function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0) {
+function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0, { isAiFill = false } = {}) {
   startNewWorkerSession();
   inputLocked = false;
   const user = getCurrentUser();
@@ -1010,6 +1039,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0) {
     type: 'local_ai',
     modeId,
     aiProfile,
+    isAiFill,
     state: createInitialState(modeId),
     mySeat,
     seats,
@@ -1022,7 +1052,7 @@ function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0) {
   };
 
   const isPlayerFirst = session.state.turn === mySeat + 1;
-  enterArenaUI(`${modeCfg.label} · 單機 AI`);
+  enterArenaUI(isAiFill ? `${modeCfg.label} · 排位補位 AI` : `${modeCfg.label} · 單機 AI`);
   renderSeatPlaques();
   renderArenaControls();
   updateArenaStatusText();
@@ -1043,6 +1073,8 @@ async function triggerLocalAiTurnIfNeeded() {
   updateArenaStatusText();
 
   const currentSessionRef = session;
+  const expectedTurn = currentSessionRef.state.turn;
+  const expectedPly = currentSessionRef.state.ply;
   const aiBudget = CONFIG.AI_PROFILES?.[session.aiProfile]?.timeBudgetMs || 500;
   const timeoutLimit = Math.max(1800, aiBudget + 900);
   let chosenMove = -1;
@@ -1059,7 +1091,14 @@ async function triggerLocalAiTurnIfNeeded() {
     chosenMove = computeFallbackAiMove(currentSessionRef.state);
   }
 
-  if (!session || session !== currentSessionRef || session.state.status !== 'playing') {
+  // 若回合已因超時淘汰或重新開局改變，立即捨棄延遲回傳避免幫錯玩家落子
+  if (
+    !session ||
+    session !== currentSessionRef ||
+    session.state.status !== 'playing' ||
+    session.state.turn !== expectedTurn ||
+    session.state.ply !== expectedPly
+  ) {
     inputLocked = false;
     return;
   }
@@ -1579,12 +1618,14 @@ async function lazyInitFirebase() {
 
     if (!window.firebase.apps.length) window.firebase.initializeApp(CONFIG.FIREBASE);
     window.__firebaseInitError = '';
-    return {
+    const svc = {
       auth: window.firebase.auth(),
       db: window.firebase.database(),
       GoogleAuthProvider: window.firebase.auth.GoogleAuthProvider,
       ServerValue: window.firebase.database.ServerValue
     };
+    activeFirebase = svc;
+    return svc;
   } catch (err) {
     window.__firebaseInitError = err?.message || 'Firebase 載入失敗';
     console.warn('[App] Firebase lazy load failed:', err);
@@ -1592,9 +1633,75 @@ async function lazyInitFirebase() {
   }
 }
 
+async function processRoomStateQueue() {
+  if (roomSyncProcessing) return;
+  roomSyncProcessing = true;
+  try {
+    while (latestRoomPayload) {
+      const payload = latestRoomPayload;
+      latestRoomPayload = null;
+      await applySingleRoomSnapshot(payload);
+    }
+  } finally {
+    roomSyncProcessing = false;
+  }
+}
+
+async function applySingleRoomSnapshot({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) {
+  closeModal();
+  const modeCfg = CONFIG.MODES[modeId];
+  const seatsArr = Array.from({ length: modeCfg.players }, (_, i) => roomData.seats?.[i] || null);
+  const appearances = seatsArr.map((s, idx) => resolveSeatAppearance(idx, s?.loadoutSnapshot, { isSelf: idx === mySeat, cleanView }));
+  const isFirstEnter = !session || session.roomId !== roomId;
+  const prevLen = session?.lastDeltaCount ?? 0;
+  const canAct = roomData.meta?.status === 'playing' && mySeat >= 0 && engineState.turn === mySeat + 1;
+
+  session = {
+    type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
+    roomId, modeId, mySeat, roomData, state: engineState, seats: seatsArr, appearances,
+    previewDeltas: roomType === 'ranked' ? previewMatchDelta(modeId, seatsArr) : null,
+    hasClock: true, isLocalClock: false, lastDeltaCount: deltas.length,
+    summaryShown: isFirstEnter ? false : session?.summaryShown,
+    lastSummary: isFirstEnter ? null : session?.lastSummary
+  };
+
+  if (isFirstEnter) {
+    playSfx('match_found');
+    enterArenaUI(`${modeCfg.label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
+    BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
+  } else if (deltas.length === prevLen + 1) {
+    await BoardPool.playDeltaTransition(deltas[deltas.length - 1], engineState, appearances);
+    BoardPool.sync(engineState, appearances, { interactable: canAct });
+  } else {
+    BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
+  }
+
+  renderSeatPlaques();
+  renderArenaControls();
+  updateArenaStatusText();
+  startClockLoop();
+
+  if (mySeat < 0 && engineState.status !== 'playing' && !session.summaryShown) {
+    session.summaryShown = true;
+    setTimeout(() => {
+      const isDraw = engineState.status === 'draw';
+      showMatchSummaryModal({
+        outcomeType: isDraw ? 'draw' : 'win',
+        headline: isDraw ? '雙方和局' : `玩家 ${engineState.winner} 獲勝！`,
+        subline: `觀戰房號：${roomId} · 共 ${engineState.ply} 手`,
+        scoreLine: '觀戰模式',
+        coinsEarned: 0,
+        replayLabel: null
+      });
+      renderArenaControls();
+    }, 850);
+  }
+}
+
 function bindFirebaseServices(fb, isReconnect = false) {
   if (!fb || firebaseBound) return;
   firebaseBound = true;
+  activeFirebase = fb;
 
   initNetwork(fb, {
     onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
@@ -1605,13 +1712,13 @@ function bindFirebaseServices(fb, isReconnect = false) {
           <h3 style="margin-bottom:8px;">配對對手中…</h3>
           <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">模式：${CONFIG.MODES[q.modeId].label} · 搜尋分差 ±${q.range}</p>
           <div id="queue-ai-offer-slot">
-            ${showAiBtn ? `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>` : ''}
+            ${showAiBtn ? `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰（完賽 20 幣）</button>` : ''}
           </div>
           <button type="button" class="btn-ghost btn-lg" id="btn-cancel-queue">取消配對</button>
         `);
         const aiBtn = document.getElementById('btn-accept-ai-fill');
         if (aiBtn) {
-          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3', 0); };
+          aiBtn.onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(q.modeId, 'lv3', 0, { isAiFill: true }); };
         }
         document.getElementById('btn-cancel-queue').onclick = () => { leaveQueue(); closeModal(); };
       } else if (document.getElementById('btn-cancel-queue')) {
@@ -1621,58 +1728,12 @@ function bindFirebaseServices(fb, isReconnect = false) {
     onAiFillOffer: (modeId) => {
       const slot = document.getElementById('queue-ai-offer-slot');
       if (!slot) return;
-      slot.innerHTML = `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰</button>`;
-      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3', 0); };
+      slot.innerHTML = `<button type="button" class="btn-secondary btn-lg" id="btn-accept-ai-fill" style="margin-bottom:8px;">等待較久，改與 AI 對戰（完賽 20 幣）</button>`;
+      document.getElementById('btn-accept-ai-fill').onclick = async () => { await leaveQueue(); closeModal(); startLocalAiSession(modeId, 'lv3', 0, { isAiFill: true }); };
     },
-    onRoomStateChange: async ({ roomType, roomId, modeId, mySeat, roomData, engineState, deltas }) => {
-      closeModal();
-      const modeCfg = CONFIG.MODES[modeId];
-      const seatsArr = Array.from({ length: modeCfg.players }, (_, i) => roomData.seats?.[i] || null);
-      const appearances = seatsArr.map((s, idx) => resolveSeatAppearance(idx, s?.loadoutSnapshot, { isSelf: idx === mySeat, cleanView }));
-      const isFirstEnter = !session || session.roomId !== roomId;
-      const prevLen = session?.lastDeltaCount ?? 0;
-      const canAct = roomData.meta?.status === 'playing' && mySeat >= 0 && engineState.turn === mySeat + 1;
-
-      session = {
-        type: roomType === 'ranked' ? 'ranked_online' : 'custom_online',
-        roomId, modeId, mySeat, roomData, state: engineState, seats: seatsArr, appearances,
-        previewDeltas: roomType === 'ranked' ? previewMatchDelta(modeId, seatsArr) : null,
-        hasClock: true, isLocalClock: false, lastDeltaCount: deltas.length,
-        summaryShown: isFirstEnter ? false : session?.summaryShown,
-        lastSummary: isFirstEnter ? null : session?.lastSummary
-      };
-
-      if (isFirstEnter) {
-        playSfx('match_found');
-        enterArenaUI(`${modeCfg.label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
-        BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
-      } else if (deltas.length === prevLen + 1) {
-        await BoardPool.playDeltaTransition(deltas[deltas.length - 1], engineState, appearances);
-        BoardPool.sync(engineState, appearances, { interactable: canAct });
-      } else {
-        BoardPool.sync(engineState, appearances, { interactable: canAct, forceRedraw: true });
-      }
-
-      renderSeatPlaques();
-      renderArenaControls();
-      updateArenaStatusText();
-      startClockLoop();
-
-      if (mySeat < 0 && engineState.status !== 'playing' && !session.summaryShown) {
-        session.summaryShown = true;
-        setTimeout(() => {
-          const isDraw = engineState.status === 'draw';
-          showMatchSummaryModal({
-            outcomeType: isDraw ? 'draw' : 'win',
-            headline: isDraw ? '雙方和局' : `玩家 ${engineState.winner} 獲勝！`,
-            subline: `觀戰房號：${roomId} · 共 ${engineState.ply} 手`,
-            scoreLine: '觀戰模式',
-            coinsEarned: 0,
-            replayLabel: null
-          });
-          renderArenaControls();
-        }, 850);
-      }
+    onRoomStateChange: (payload) => {
+      latestRoomPayload = payload;
+      processRoomStateQueue();
     },
     onMatchSettled: async (report) => {
       if (!report?.settled) return;
@@ -1766,7 +1827,7 @@ if (typeof window !== 'undefined') {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.5.8')
+    navigator.serviceWorker.register(`./sw.js?v=${APP_VER}`)
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
@@ -1899,7 +1960,7 @@ async function bootstrap() {
 
   const fb = await lazyInitFirebase();
   await initAccount(fb);
-  resolveAuthReady(fb);
+  resolveInitialAuth(fb);
 
   if (fb) {
     bindFirebaseServices(fb, false);
