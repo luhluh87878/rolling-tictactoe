@@ -1,6 +1,6 @@
 /**
  * 部件五：即時對戰網路與雙軌配對層 (js/network.js)
- * 版本：v3.6.0（修復好友房洗牌後 onDisconnect 誤刪他人座位、防重複進房鎖、固定座位陣列結算）
+ * 版本：v3.6.3（新增排隊心跳保鮮機制過濾離線幽靈玩家、建房者預先就緒加速開局）
  */
 
 import { CONFIG } from './config.js';
@@ -19,6 +19,8 @@ import {
 } from './account.js';
 
 const STORAGE_KEY_RANKED = 'fifo5x5_active_ranked_room';
+const QUEUE_STALE_MS = 12_000;      // 超過 12 秒未更新心跳視為已關機/離線幽靈玩家
+const QUEUE_HEARTBEAT_MS = 3_000;   // 每 3 秒發送一次排隊在線心跳
 
 let fbDb = null;
 let ServerValue = null;
@@ -42,6 +44,7 @@ let queueState = {
   joinedAt: 0,
   ref: null,
   scanTimer: null,
+  heartbeatTimer: null,
   aiOfferTimer: null,
   aiOffered: false,
   claiming: false
@@ -151,7 +154,7 @@ async function forceResyncActiveRoom() {
 }
 
 /* ==========================================================================
- * 二、 排位臨時匹配（先建房 -> 先鎖對手 -> 再鎖自己 -> 安全回滾）
+ * 二、 排位臨時匹配（心跳保鮮過濾幽靈 -> 先建房 -> 先鎖對手 -> 再鎖自己）
  * ========================================================================== */
 
 function generateRoomId(modeId) {
@@ -222,6 +225,7 @@ export async function joinQueue(modeId) {
     joinedAt: now,
     ref: qRef,
     scanTimer: null,
+    heartbeatTimer: null,
     aiOfferTimer: null,
     aiOffered: false,
     claiming: false
@@ -233,10 +237,17 @@ export async function joinQueue(modeId) {
     name: user.profile?.name || '旅人',
     loadoutSnapshot: getLoadoutSnapshot(),
     joinedAt: ServerValue.TIMESTAMP,
+    heartbeatAt: ServerValue.TIMESTAMP,
     status: 'waiting',
     roomId: null,
     lockExpiresAt: 0
   });
+
+  // 定期發送在線心跳，證明玩家仍停留在排隊畫面
+  queueState.heartbeatTimer = setInterval(() => {
+    if (!queueState.active || queueState.claiming || !queueState.ref) return;
+    queueState.ref.update({ heartbeatAt: ServerValue.TIMESTAMP }).catch(() => {});
+  }, QUEUE_HEARTBEAT_MS);
 
   qRef.on('value', async (snap) => {
     if (!queueState.active || queueState.claiming || !snap.exists()) return;
@@ -274,6 +285,7 @@ export async function joinQueue(modeId) {
 
 export async function leaveQueue() {
   if (queueState.scanTimer) clearInterval(queueState.scanTimer);
+  if (queueState.heartbeatTimer) clearInterval(queueState.heartbeatTimer);
   if (queueState.aiOfferTimer) clearTimeout(queueState.aiOfferTimer);
   const ref = queueState.ref;
   queueState = {
@@ -282,6 +294,7 @@ export async function leaveQueue() {
     joinedAt: 0,
     ref: null,
     scanTimer: null,
+    heartbeatTimer: null,
     aiOfferTimer: null,
     aiOffered: false,
     claiming: false
@@ -341,6 +354,15 @@ async function scanAndClaimMatch(modeId, myScore) {
   const candidates = [];
   for (const [candUid, data] of Object.entries(pool)) {
     if (!data) continue;
+
+    // 過濾已離線／關閉視窗的幽靈排隊節點（超過 12 秒無心跳即略過）
+    if (candUid !== uid) {
+      const lastBeat = Number(data.heartbeatAt || data.joinedAt || 0);
+      if (!lastBeat || now - lastBeat > QUEUE_STALE_MS) {
+        continue;
+      }
+    }
+
     const isAvailable =
       data.status === 'waiting' ||
       (data.status === 'matched' && data.lockExpiresAt > 0 && data.lockExpiresAt < now);
@@ -380,7 +402,8 @@ async function scanAndClaimMatch(modeId, myScore) {
         score: p.score ?? CONFIG.RATING.initialScore,
         timeLeftMs: clockCfg.initialMs,
         eliminated: false,
-        ready: false,
+        // 建房者自己已經在線上，直接預先設為 ready: true 加快開局
+        ready: p.uid === uid,
         loadoutSnapshot: p.loadoutSnapshot || CONFIG.COSMETIC_SLOTS.defaults
       };
     });
@@ -543,6 +566,7 @@ async function markSeatReady(roomRef, mySeat) {
     return alreadyReady ? undefined : room;
   });
 
+  if (activeRoom.readyTimer) clearTimeout(activeRoom.readyTimer);
   activeRoom.readyTimer = setTimeout(async () => {
     if (activeRoom.snapshot?.meta?.status === 'waiting_ready') {
       await roomRef.child('meta/status').transaction((st) => (st === 'waiting_ready' ? 'aborted' : undefined));
@@ -663,7 +687,6 @@ export async function claimCustomSeat(seatIdx) {
   activeRoom.disconnectSeatRef = seatRef;
   activeRoom.mySeat = seatIdx;
 
-  // 人數到齊開局時，使用 Fisher-Yates 洗牌抽籤決定全體玩家的行動順序
   const startTx = await activeRoom.ref.transaction((room) => {
     if (room === null) return null;
     if (room.meta.status !== 'waiting') return undefined;
@@ -993,7 +1016,6 @@ async function handleRoomSnapshot(roomData) {
   const modeCfg = CONFIG.MODES[modeId] || CONFIG.MODES.classic_1v1;
   const h = roomData.state?.h || '';
 
-  // 好友房抽籤洗牌後，即時同步當前使用者的實際座位索引，並於開局後解除離線退座鉤子
   if (activeRoom.type === 'custom') {
     if (roomData.meta?.status === 'playing') {
       cancelCustomDisconnectHook();
