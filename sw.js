@@ -1,6 +1,6 @@
 /**
  * 5×5 輪轉井字棋 Service Worker (sw.js)
- * 版本：v3.5.7（快取 Firebase 套件防 4G 波動斷線、強制載入最新本地 JS/CSS）
+ * 版本：v3.5.8（快取 Firebase 套件防 4G 波動斷線、強制載入最新本地 JS/CSS）
  */
 
 const CACHE_NAME = 'rolling-ttt-pwa-v3.5.8';
@@ -63,7 +63,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
-  // Firebase SDK 採快取優先，確保 4G 不穩時也能秒開登入
   if (FIREBASE_SDK_URLS.includes(req.url)) {
     event.respondWith(
       caches.match(req.url).then((cached) => {
