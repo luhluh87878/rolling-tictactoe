@@ -1,12 +1,11 @@
 /**
  * 部件六：參數化 Web Audio 合成音效引擎 (js/audio.js)
- * 版本：v3.2.0（整合全 10 套全新合成聲學套件 ＋ 保留預設晶體音效與震動回饋）
+ * 版本：v3.6.0（統一單一 AudioContext 與 NoiseBuffer 供全 10 套聲學套件共用，修復 iOS 首聲鎖定）
  */
 
 import { AUDIO_CATALOG, playEnvAudio } from './catalog_env.js';
 
 const NEW_AUDIO_IDS = new Set(AUDIO_CATALOG.map((a) => a.id));
-
 const STORAGE_KEY_MUTE = 'fifo5x5_audio_muted';
 const STORAGE_KEY_VOL = 'fifo5x5_audio_volume';
 
@@ -31,7 +30,7 @@ function ensureAudioContext() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
     ctx = new AudioCtx();
-    const len = Math.floor(ctx.sampleRate * 0.15);
+    const len = Math.floor(ctx.sampleRate * 0.25);
     noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -99,7 +98,6 @@ function playTone(audioCtx, { type = 'sine', freqStart = 440, freqEnd = null, du
   g.gain.setValueAtTime(0.001, t0);
   g.gain.linearRampToValueAtTime(peak, t0 + 0.008);
   g.gain.exponentialRampToValueAtTime(0.0008, t0 + duration);
-
   osc.connect(g);
   g.connect(audioCtx.destination);
   osc.start(t0);
@@ -107,18 +105,19 @@ function playTone(audioCtx, { type = 'sine', freqStart = 440, freqEnd = null, du
 }
 
 function synthesizeEvent(packId, eventName, opts = {}) {
+  const audioCtx = ensureAudioContext();
+  if (!audioCtx) return;
+
   const seatIdx = Number(opts.seatIdx) || 0;
 
-  // 新版 10 套聲學套件直接交由 catalog_env.js 合成
+  // 新版 10 套聲學套件共用同一個 AudioContext 與 noiseBuffer
   if (NEW_AUDIO_IDS.has(packId) && (eventName === 'place' || eventName === 'vanish' || eventName === 'win')) {
     if (eventName === 'place') vibrate(12);
     else if (eventName === 'win') vibrate([25, 40, 45]);
-    playEnvAudio(packId, eventName, seatIdx, masterVolume);
+    playEnvAudio(packId, eventName, seatIdx, masterVolume, audioCtx, noiseBuffer);
     return;
   }
 
-  const audioCtx = ensureAudioContext();
-  if (!audioCtx) return;
   const seatPitchRatio = seatIdx === 0 ? 1 : seatIdx === 1 ? 1.12 : 1.26;
 
   if (eventName === 'place') {
