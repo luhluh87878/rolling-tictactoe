@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v3.8.0（強化推演深度、首步雙線聽牌優先診斷與正解終局單調性保證）
+ * 版本：v3.9.0（三人局視界平衡、首步雙線聽牌客觀護欄、雙方必勝歸因、推演逆向豁免與加權精準度）
  */
 
 import { CONFIG } from './config.js';
@@ -134,7 +134,7 @@ function ttSet(key, entry) {
   transTable.set(key, entry);
 }
 
-/* ---------- 結構化盤面評估（有效線段潛力 + 棋子剩餘壽命加權 + 樞紐控制） ---------- */
+/* ---------- 結構化盤面評估（有效線段潛力 + 棋子剩餘壽命加權 + 葉節點威脅平滑） ---------- */
 function analyzeBoardStructure(state, targetPlayer) {
   const is3p = state.modeId === 'ffa_3p';
   const lines = is3p ? LINES_3 : LINES_4;
@@ -205,17 +205,30 @@ function analyzeBoardStructure(state, targetPlayer) {
     }
   }
 
+  // 葉節點威脅平滑：輪到自己行動的聽牌為真威脅；非自己回合的聽牌在三人局會遭兩家圍堵，適度降權防視界騙分
   const myWinMoves = getWinningMoves(state, targetPlayer);
   let threatBonus = 0;
   if (myWinMoves.length > 0) {
-    threatBonus += state.turn === targetPlayer ? 700 : (myWinMoves.length >= 2 ? 460 : 280);
+    if (state.turn === targetPlayer) {
+      threatBonus += 700;
+    } else if (is3p) {
+      threatBonus += myWinMoves.length >= 2 ? 220 : 140;
+    } else {
+      threatBonus += myWinMoves.length >= 2 ? 360 : 220;
+    }
   }
 
   for (let p = 1; p < aliveArr.length; p++) {
     if (p === targetPlayer || !aliveArr[p]) continue;
     const oppWins = getWinningMoves(state, p);
     if (oppWins.length > 0) {
-      threatBonus -= state.turn === p ? 720 : (oppWins.length >= 2 ? 480 : 290);
+      if (state.turn === p) {
+        threatBonus -= 720;
+      } else if (is3p) {
+        threatBonus -= oppWins.length >= 2 ? 250 : 155;
+      } else {
+        threatBonus -= oppWins.length >= 2 ? 380 : 240;
+      }
     }
   }
 
@@ -494,7 +507,7 @@ function handleAiMove(payload) {
 }
 
 /* ==========================================================================
- * 確定性雙路線推演器（強化搜尋深度，避免終局評估反轉）
+ * 確定性雙路線推演器（最多延伸 8 半手，產出逐步狀態鏈與戰術標籤）
  * ========================================================================== */
 function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8) {
   const steps = [];
@@ -557,6 +570,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8
       expiredCell,
       expiredCoord: expiredCell >= 0 ? formatCoord(expiredCell) : '',
       event: eventTag,
+      threatCount: postWinMoves.length,
       state: curState
     });
 
@@ -577,28 +591,45 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8
     outcomeLabel = '取得聽牌先手，持續施壓';
   } else if (endStruct.total >= 180) {
     outcomeLabel = '穩固佔據多線要點，局勢占優';
-  } else if (endStruct.total <= -180) {
+  } else if (endStruct.total <= -240) {
     outcomeLabel = '失去中心與先手，轉入被動防守';
   }
 
   return { steps, endState, endStruct, outcomeLabel };
 }
 
-/* ---------- 單一事實來源白話診斷原因生成器（首步戰術優先 + 終局單調性保護） ---------- */
+/* ---------- 單一事實來源白話診斷生成器（含推演逆向豁免、雙方必勝歸因與首步客觀護欄） ---------- */
 function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immediateWins, targetPlayer) {
   const bestRoll = rolloutVariation(stateBefore, bestCell, targetPlayer, 8);
   const playedRoll = rolloutVariation(stateBefore, playedCell, targetPlayer, 8);
 
-  // 保證「正解路線」的終局結論在邏輯上絕不遜於「實戰路線」，消除視界效應矛盾
+  const bestWins = bestRoll.endState.status === 'won' && bestRoll.endState.winner === targetPlayer;
+  const playedWins = playedRoll.endState.status === 'won' && playedRoll.endState.winner === targetPlayer;
+  const bestLoses = bestRoll.endState.status === 'won' && bestRoll.endState.winner !== targetPlayer;
+  const playedLoses = playedRoll.endState.status === 'won' && playedRoll.endState.winner !== targetPlayer;
+
+  // 【逆向豁免 1】8 半手推演證明實戰反而能贏（而推薦步未贏），或實戰贏得一樣快／更快 -> 直接改判好手
+  if (immediateWins.length === 0) {
+    if (playedWins && !bestWins) {
+      return { tag: 'good', reason: '', bestRoll, playedRoll };
+    }
+    if (bestWins && playedWins && playedRoll.steps.length <= bestRoll.steps.length + 1) {
+      return { tag: 'good', reason: '', bestRoll, playedRoll };
+    }
+    // 【逆向豁免 2】雙方都未分出勝負，但 8 半手推演顯示實戰局面並不遜於推薦步 -> 撤銷警告改判好手
+    if (!bestWins && !playedWins && !bestLoses && !playedLoses) {
+      if (playedRoll.endStruct.total >= bestRoll.endStruct.total - 25) {
+        return { tag: 'good', reason: '', bestRoll, playedRoll };
+      }
+    }
+  }
+
+  // 保證「正解路線」終局結論在邏輯上絕不遜於「實戰路線」
   if (bestRoll.endState.status === 'playing' && playedRoll.endState.status === 'playing') {
     if (bestRoll.endStruct.total < playedRoll.endStruct.total) {
-      if (bestRoll.outcomeLabel === '失去中心與先手，轉入被動防守') {
-        bestRoll.outcomeLabel = bestRoll.steps[0]?.event === '雙線聽牌'
-          ? '率先形成雙線施壓，掌握主動節奏'
-          : '局勢均衡，保有輪轉攻守彈性';
-      } else if (playedRoll.outcomeLabel === '局勢均衡' && bestRoll.outcomeLabel !== '局勢均衡') {
-        bestRoll.outcomeLabel = '穩固佔據多線要點，局勢占優';
-      }
+      bestRoll.outcomeLabel = playedRoll.outcomeLabel === '失去中心與先手，轉入被動防守'
+        ? '局勢均衡，保有輪轉攻守彈性'
+        : playedRoll.outcomeLabel;
     }
   }
 
@@ -612,9 +643,18 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 2. 正解推演直接連成一線獲勝，實戰卻沒有
-  if (bestRoll.endState.status === 'won' && bestRoll.endState.winner === targetPlayer &&
-      !(playedRoll.endState.status === 'won' && playedRoll.endState.winner === targetPlayer)) {
+  // 2. 雙方推演皆必勝，但實戰多花了至少 2 半手（絕不套用「錯失雙線／失去先手」等矛盾理由）
+  if (bestWins && playedWins) {
+    return {
+      tag: 'slower_win',
+      reason: `可更早鎖定勝局（改下 ${formatCoord(bestCell)} 可在 ${bestRoll.steps.length} 手內更快結束對局）`,
+      bestRoll,
+      playedRoll
+    };
+  }
+
+  // 3. 正解推演直接連成一線獲勝，實戰卻沒有
+  if (bestWins && !playedWins) {
     return {
       tag: 'missed_win',
       reason: `錯失必勝攻勢（改下 ${formatCoord(bestCell)} 可在 ${bestRoll.steps.length} 手內強制連線）`,
@@ -623,9 +663,8 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 3. 實戰推演被對手連線擊敗，而正解可以守住
-  if (playedRoll.endState.status === 'won' && playedRoll.endState.winner !== targetPlayer &&
-      !(bestRoll.endState.status === 'won' && bestRoll.endState.winner !== targetPlayer)) {
+  // 4. 實戰推演被對手連線擊敗，而正解可以守住
+  if (playedLoses && !bestLoses) {
     const expiredCell = firstDelta?.expiredCell ?? -1;
     const oppWinLine = Array.isArray(playedRoll.endState.winLine) ? playedRoll.endState.winLine : [];
     if (expiredCell >= 0 && oppWinLine.includes(expiredCell)) {
@@ -644,9 +683,12 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 4. 局部優勢流失：優先比對第一步直接戰術效果，確保與下方路線標籤 100% 吻合
-  const bFirstEv = bestRoll.steps[0]?.event || '';
-  const pFirstEv = playedRoll.steps[0]?.event || '';
+  // 5. 局部優勢流失：套用「首步客觀事實護欄」，杜絕實戰已雙線聽牌卻被罵進攻連貫性弱
+  const bFirst = bestRoll.steps[0];
+  const pFirst = playedRoll.steps[0];
+  const bFirstDouble = (bFirst?.threatCount || 0) >= 2;
+  const pFirstDouble = (pFirst?.threatCount || 0) >= 2;
+
   const bS = bestRoll.endStruct;
   const pS = playedRoll.endStruct;
   const structDiff = Math.max(0, bS.total - pS.total);
@@ -658,11 +700,18 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const dLife = (bS.lifeStability - pS.lifeStability) * 28;
 
   let reason = `改下 ${formatCoord(bestCell)} 在後續輪轉中的攻守銜接更緊湊`;
-  if (bFirstEv === '雙線聽牌' && pFirstEv !== '雙線聽牌') {
+  if (pFirstDouble) {
+    // 實戰第一步本身已經形成雙線聽牌，強制鎖定僅比較位置或防守細節
+    if (dCenter > 25) {
+      reason = `雖已形成雙線聽牌，但改下 ${formatCoord(bestCell)} 對中心要點的控制更穩固`;
+    } else if (dDefense > 45) {
+      reason = `雖已形成雙線聽牌，但改下 ${formatCoord(bestCell)} 能更有效限制對手連線`;
+    } else {
+      reason = `雖同樣形成雙線聽牌，但改下 ${formatCoord(bestCell)} 在後續輪轉中的陣型支點更穩固`;
+    }
+  } else if (bFirstDouble) {
     reason = `錯失雙線聽牌機會，改下 ${formatCoord(bestCell)} 可同時在兩條線上施壓`;
-  } else if (bFirstEv === '雙線聽牌' && pFirstEv === '雙線聽牌') {
-    reason = `雖同樣形成雙線聽牌，但改下 ${formatCoord(bestCell)} 對中心要點與後續輪轉的控制更穩固`;
-  } else if (bFirstEv === '聽牌' && pFirstEv === '') {
+  } else if ((bFirst?.threatCount || 0) === 1 && (pFirst?.threatCount || 0) === 0) {
     reason = `喪失聽牌先手，改下 ${formatCoord(bestCell)} 可直接逼迫對手防守`;
   } else if (bS.myThreatCount >= 2 && pS.myThreatCount < 2) {
     reason = `後續未能維持雙線牽制，將進攻主動權拱手讓人`;
@@ -682,7 +731,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
 /**
  * 分層同步全合法步評估器（大師級深度，確保所有候選步在同一完成深度下公平比較）
  */
-function evaluateAllMoves(stateBefore, targetPlayer, { maxDepth = 9, maxDepth3p = 5, timeBudgetMs = 1100, sessionId = activeSessionId } = {}) {
+function evaluateAllMoves(stateBefore, targetPlayer, { maxDepth = 9, maxDepth3p = 6, timeBudgetMs = 1200, sessionId = activeSessionId } = {}) {
   const legal = getLegalMoves(stateBefore);
   const scores = new Map();
   if (legal.length === 0) return { bestCell: -1, bestEval: 0, scores, immediateWins: [] };
@@ -788,19 +837,21 @@ function handleAnalyzeGame(reqId, payload) {
   const { modeId, h, targetPlayer, sessionId } = payload;
   const replay = replayHistory(modeId, h, { recordTimeline: true });
   if (!replay.valid) {
-    return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, accuracy: 0 } };
+    return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, slowerWins: 0, accuracy: 0 } };
   }
 
-  const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100 };
+  const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 9, maxDepth3p: 6, timeBudgetMs: 1200 };
   const timeline = replay.timeline;
   const deltas = replay.deltas;
   const analyzedMoves = [];
   let blunders = 0;
   let missedWins = 0;
   let inaccuracies = 0;
+  let slowerWins = 0;
   let goodMoves = 0;
+  let accuracyPoints = 0;
   let totalTargetMoves = 0;
-  const minInaccLoss = modeId === 'ffa_3p' ? 185 : 140;
+  const minInaccLoss = modeId === 'ffa_3p' ? 210 : 150;
 
   for (let i = 0; i < deltas.length; i++) {
     if (abortRequested || sessionId !== activeSessionId) {
@@ -813,8 +864,8 @@ function handleAnalyzeGame(reqId, payload) {
     const stateBefore = timeline[i];
     const evalRes = evaluateAllMoves(stateBefore, targetPlayer, {
       maxDepth: cfg.maxDepth || 9,
-      maxDepth3p: cfg.maxDepth3p || 5,
-      timeBudgetMs: cfg.timeBudgetMs || 1100,
+      maxDepth3p: Math.max(6, cfg.maxDepth3p || 6),
+      timeBudgetMs: Math.max(1200, cfg.timeBudgetMs || 1200),
       sessionId
     });
 
@@ -837,25 +888,42 @@ function handleAnalyzeGame(reqId, payload) {
       bestCell = playedCell;
       tag = 'good';
       goodMoves++;
+      accuracyPoints += 1.0;
     } else {
       if (evalRes.immediateWins.length > 0 && !evalRes.immediateWins.includes(playedCell)) {
         bestCell = evalRes.immediateWins[0];
       }
       const diag = diagnoseMoveCausal(stateBefore, d, bestCell, playedCell, evalRes.immediateWins, targetPlayer);
-      tag = diag.tag;
-      reason = diag.reason;
-      pvBest = {
-        outcome: diag.bestRoll.outcomeLabel,
-        steps: diag.bestRoll.steps
-      };
-      pvPlayed = {
-        outcome: diag.playedRoll.outcomeLabel,
-        steps: diag.playedRoll.steps
-      };
+      if (diag.tag === 'good') {
+        bestCell = playedCell;
+        tag = 'good';
+        goodMoves++;
+        accuracyPoints += 1.0;
+      } else {
+        tag = diag.tag;
+        reason = diag.reason;
+        pvBest = {
+          outcome: diag.bestRoll.outcomeLabel,
+          steps: diag.bestRoll.steps
+        };
+        pvPlayed = {
+          outcome: diag.playedRoll.outcomeLabel,
+          steps: diag.playedRoll.steps
+        };
 
-      if (tag === 'missed_win') missedWins++;
-      else if (tag === 'blunder') blunders++;
-      else inaccuracies++;
+        if (tag === 'missed_win') {
+          missedWins++;
+          accuracyPoints += 0.25;
+        } else if (tag === 'blunder') {
+          blunders++;
+        } else if (tag === 'slower_win') {
+          slowerWins++;
+          accuracyPoints += 0.85;
+        } else {
+          inaccuracies++;
+          accuracyPoints += 0.7;
+        }
+      }
     }
 
     analyzedMoves.push({
@@ -872,7 +940,7 @@ function handleAnalyzeGame(reqId, payload) {
     self.postMessage({ reqId, type: 'PROGRESS', payload: { current: i + 1, total: deltas.length } });
   }
 
-  const accuracy = totalTargetMoves > 0 ? Math.round((goodMoves / totalTargetMoves) * 100) : 100;
+  const accuracy = totalTargetMoves > 0 ? Math.round((accuracyPoints / totalTargetMoves) * 100) : 100;
   return {
     report: {
       valid: true,
@@ -881,6 +949,7 @@ function handleAnalyzeGame(reqId, payload) {
       blunders,
       missedWins,
       inaccuracies,
+      slowerWins,
       accuracy
     }
   };
