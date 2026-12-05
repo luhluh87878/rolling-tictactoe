@@ -1,6 +1,6 @@
 /**
  * 部件四：視覺造型註冊表、幾何校準與全 60 款特效渲染器 (js/cosmetics.js)
- * 版本：v3.2.0（橋接 60 款沙盒圖鑑、100~2000 幣定價、真實像素鎖定勝利連線、獨立消失疊加層）
+ * 版本：v3.6.0（主動呼叫主題清理、移除舊別名死碼、統一 100~2000 幣定價來源）
  */
 
 import {
@@ -9,7 +9,8 @@ import {
   AUDIO_CATALOG,
   injectEnvStyles,
   renderFrameBadge,
-  applyThemeVars
+  applyThemeVars,
+  clearCustomThemeDecorations
 } from './catalog_env.js';
 import {
   PIECE_CATALOG,
@@ -25,79 +26,79 @@ import {
   clearWinLine60
 } from './catalog_vfx.js';
 
-/* ---------- 100 ~ 2000 時光幣階梯定價表 ---------- */
+/* ---------- 100 ~ 2000 時光幣階梯定價表（全專案唯一真實定價來源） ---------- */
 const PRICE_TABLE_100_2000 = {
   // 棋子 (Piece)
-  piece_absolute_zero:   150,
+  piece_absolute_zero: 150,
   piece_quantum_lattice: 450,
-  piece_data_tyrant:     550,
-  piece_starfall_verdict:650,
-  piece_unit_zero:       800,
-  piece_forbidden_rune:  1200,
-  piece_crimson_crown:   1400,
-  piece_shura_blade:     1600,
-  piece_void_core:       1800,
-  piece_black_eclipse:   2000,
+  piece_data_tyrant: 550,
+  piece_starfall_verdict: 650,
+  piece_unit_zero: 800,
+  piece_forbidden_rune: 1200,
+  piece_crimson_crown: 1400,
+  piece_shura_blade: 1600,
+  piece_void_core: 1800,
+  piece_black_eclipse: 2000,
 
   // 消失特效 (Vanish)
-  vanish_light_dust:     100,
-  vanish_shadow_fade:    180,
-  vanish_data_erase:     450,
-  vanish_virtual_decon:  550,
-  vanish_frost_shatter:  650,
-  vanish_dim_slash:      850,
-  vanish_seal_unravel:   1200,
-  vanish_star_burst:     1500,
-  vanish_void_devour:    1800,
-  vanish_dim_banish:     2000,
+  vanish_light_dust: 100,
+  vanish_shadow_fade: 180,
+  vanish_data_erase: 450,
+  vanish_virtual_decon: 550,
+  vanish_frost_shatter: 650,
+  vanish_dim_slash: 850,
+  vanish_seal_unravel: 1200,
+  vanish_star_burst: 1500,
+  vanish_void_devour: 1800,
+  vanish_dim_banish: 2000,
 
   // 勝利連線 (Line)
-  line_seven_prism:      200,
-  line_zero_pierce:      500,
-  line_meteor_fall:      650,
-  line_time_freeze:      800,
-  line_jade_vine:        1200,
-  line_abyss_descent:    1400,
-  line_dim_fault:        1600,
-  line_divine_verdict:   1800,
-  line_final_flash:      1900,
-  line_thunder_rift:     2000,
+  line_seven_prism: 200,
+  line_zero_pierce: 500,
+  line_meteor_fall: 650,
+  line_time_freeze: 800,
+  line_jade_vine: 1200,
+  line_abyss_descent: 1400,
+  line_dim_fault: 1600,
+  line_divine_verdict: 1800,
+  line_final_flash: 1900,
+  line_thunder_rift: 2000,
 
   // 名牌框 (Frame)
-  frame_sword_sigil:     100,
-  frame_phantom_obs:     200,
-  frame_jade_core:       450,
-  frame_permafrost:      550,
-  frame_blood_order:     650,
-  frame_cyber_term:      800,
-  frame_grimoire:        1200,
-  frame_star_throne:     1500,
-  frame_dragon_soul:     1800,
-  frame_emperor:         2000,
+  frame_sword_sigil: 100,
+  frame_phantom_obs: 200,
+  frame_jade_core: 450,
+  frame_permafrost: 550,
+  frame_blood_order: 650,
+  frame_cyber_term: 800,
+  frame_grimoire: 1200,
+  frame_star_throne: 1500,
+  frame_dragon_soul: 1800,
+  frame_emperor: 2000,
 
   // 棋盤主題 (Theme)
   theme_absolute_domain: 150,
-  theme_iron_arena:      500,
-  theme_everwinter:      600,
-  theme_yomi_shrine:     700,
-  theme_neon_zone:       850,
-  theme_emerald_realm:   1200,
-  theme_abyssal_trench:  1400,
-  theme_hell_forge:      1600,
-  theme_endless_cosmos:  1800,
-  theme_blood_moon:      2000,
+  theme_iron_arena: 500,
+  theme_everwinter: 600,
+  theme_yomi_shrine: 700,
+  theme_neon_zone: 850,
+  theme_emerald_realm: 1200,
+  theme_abyssal_trench: 1400,
+  theme_hell_forge: 1600,
+  theme_endless_cosmos: 1800,
+  theme_blood_moon: 2000,
 
   // 音效套件 (Audio)
-  audio_absolute_tone:   100,
-  audio_data_crash:      450,
-  audio_star_echo:       550,
-  audio_mech_legion:     650,
-  audio_void_resonance:  800,
-  audio_frost_chime:     1200,
-  audio_abyss_whisper:   1400,
-  audio_hell_forge:      1600,
+  audio_absolute_tone: 100,
+  audio_data_crash: 450,
+  audio_star_echo: 550,
+  audio_mech_legion: 650,
+  audio_void_resonance: 800,
+  audio_frost_chime: 1200,
+  audio_abyss_whisper: 1400,
+  audio_hell_forge: 1600,
   audio_forbidden_chant: 1800,
-  audio_shura_blade:     2000
+  audio_shura_blade: 2000
 };
 
 function resolvePrice(item) {
@@ -221,20 +222,15 @@ const normalizedCatalog = [
 ];
 
 export const COSMETIC_REGISTRY = [...FREE_DEFAULTS, ...normalizedCatalog];
-export const COSMETIC_CATALOG = COSMETIC_REGISTRY;
 export const ITEM_MAP = new Map(COSMETIC_REGISTRY.map((item) => [item.id, item]));
 
-export function getCosmeticById(id) {
+export function getCosmeticItem(id) {
   return ITEM_MAP.get(id) || null;
 }
-export const getCosmeticItem = getCosmeticById;
-export const getCosmetic = getCosmeticById;
 
 export function getCosmeticsBySlot(slot) {
   return COSMETIC_REGISTRY.filter((item) => item.slot === slot);
 }
-export const getItemsBySlot = getCosmeticsBySlot;
-export const getCatalogBySlot = getCosmeticsBySlot;
 
 /* ---------- 消失特效規格與統一播放介面 ---------- */
 export function getVanishSpec(vanishId) {
@@ -306,6 +302,9 @@ export function applyBoardTheme(themeId) {
     if (bgFxEl) bgFxEl.style.background = t.bgFx || 'none';
     return;
   }
+
+  // 切回預設主題時主動清除自訂主題樣式與棋盤覆蓋層
+  clearCustomThemeDecorations();
   const item = ITEM_MAP.get(themeId) || ITEM_MAP.get('theme_obsidian');
   const vars = item?.spec?.vars || {};
   const root = document.documentElement;
@@ -323,13 +322,11 @@ export function clearWinLine(svgEl) {
 export function renderWinLine(svgEl, winLine, winner, lineId = 'line_default', boardWrapperEl = null) {
   if (!svgEl || !Array.isArray(winLine) || winLine.length < 2) return;
   const wrapper = boardWrapperEl || svgEl.parentElement;
-
   if (NEW_LINE_IDS.has(lineId) && wrapper) {
     renderWinLine60(svgEl, wrapper, winLine, winner, lineId, { speed: 1 });
     return;
   }
 
-  // 預設光束也使用真實 DOM 中心像素，徹底根治偏左問題
   const box = wrapper ? wrapper.getBoundingClientRect() : { left: 0, top: 0, width: 500, height: 500 };
   const w = Math.max(1, box.width);
   const h = Math.max(1, box.height);
@@ -347,10 +344,9 @@ export function renderWinLine(svgEl, winLine, winner, lineId = 'line_default', b
   const pStart = getCenter(winLine[0]);
   const pEnd = getCenter(winLine[winLine.length - 1]);
   const colorVar = winner === 1 ? 'var(--p1-color)' : winner === 2 ? 'var(--p2-color)' : 'var(--p3-color)';
-
   svgEl.innerHTML = `
     <line class="win-beam" pathLength="100" x1="${pStart.x}" y1="${pStart.y}" x2="${pEnd.x}" y2="${pEnd.y}"
-      stroke="${colorVar}" stroke-width="10" stroke-linecap="round"/>
+          stroke="${colorVar}" stroke-width="10" stroke-linecap="round"/>
   `;
 }
 
