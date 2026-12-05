@@ -1,11 +1,12 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.1.0（補齊解謎連勝回傳 streak、修正獎盃吐司文案、report 帶入 matchType、換框即時同步榜單）
+ * 版本：v3.5.2（強制 Google 綁定方可上榜、六榜獨立精準同步、綁定與購買即時入榜）
  */
 
 import {
   CONFIG,
   computeDailyPuzzleSortScore,
+  computeWealthSortScore,
   getTaiwanDateKey
 } from './config.js';
 import {
@@ -52,13 +53,18 @@ export function getCurrentUser() {
   return userData;
 }
 
+export function isUserGoogleBound(user = userData) {
+  if (!user || !currentUid || currentUid === 'local_offline_guest') return false;
+  if (fbAuth?.currentUser) {
+    return !fbAuth.currentUser.isAnonymous;
+  }
+  return user.profile?.isAnon === false;
+}
+
 export function popToastQueue() {
   return toastQueue.splice(0, toastQueue.length);
 }
 
-/**
- * 輸出同步實體層造型快照，供部件五入座寫入房間
- */
 export function getLoadoutSnapshot() {
   const eq = userData?.profile?.equipped || CONFIG.COSMETIC_SLOTS.defaults;
   const snap = {};
@@ -68,9 +74,6 @@ export function getLoadoutSnapshot() {
   return snap;
 }
 
-/**
- * 建立新帳號預設資料結構（嚴格對應 /users/{uid} Schema）
- */
 export function createDefaultUserNode(uid, isAnon = true) {
   const suffix = (uid || '0000').slice(-4).toUpperCase();
   const initScore = CONFIG.RATING.initialScore;
@@ -132,9 +135,6 @@ export function createDefaultUserNode(uid, isAnon = true) {
  * 二、 帳號生命週期與無痛登入綁定
  * ========================================================================== */
 
-/**
- * 初始化帳號系統；若未提供 Firebase 實例則自動降級為離線訪客模式
- */
 export function initAccount(firebaseServices = null) {
   if (!firebaseServices || !firebaseServices.auth || !firebaseServices.db) {
     currentUid = 'local_offline_guest';
@@ -175,16 +175,21 @@ export function initAccount(firebaseServices = null) {
       currentUid = fbUser.uid;
       userRef = fbDb.ref(`users/${currentUid}`);
 
-      // 首次登入檢查並原子初始化
       const snap = await userRef.once('value');
       if (!snap.exists() || !snap.child('profile').exists()) {
         const initNode = createDefaultUserNode(currentUid, fbUser.isAnonymous);
         await userRef.set(initNode);
+      } else if (!fbUser.isAnonymous && snap.child('profile/isAnon').val() !== false) {
+        await userRef.child('profile/isAnon').set(false);
       }
 
       userRef.on('value', (s) => {
         if (!s.exists()) return;
-        userData = s.val();
+        const val = s.val();
+        if (!fbUser.isAnonymous && val.profile) {
+          val.profile.isAnon = false;
+        }
+        userData = val;
         notifyStore(['*']);
         if (!resolved) {
           resolved = true;
@@ -195,10 +200,6 @@ export function initAccount(firebaseServices = null) {
   });
 }
 
-/**
- * 將當前匿名訪客無痛綁定至 Google 帳號
- * 若該 Google 帳號已存在資料，回傳 { status: 'conflict', credential } 交由 UI 讓玩家選擇
- */
 export async function linkGoogleAccount() {
   if (!fbAuth || !fbAuth.currentUser || !GoogleProviderClass) {
     return { status: 'error', message: '目前處於離線模式，無法綁定帳號' };
@@ -207,8 +208,16 @@ export async function linkGoogleAccount() {
   const provider = new GoogleProviderClass();
   try {
     const result = await fbAuth.currentUser.linkWithPopup(provider);
-    await fbDb.ref(`users/${result.user.uid}/profile/isAnon`).set(false);
-    return { status: 'linked', uid: result.user.uid };
+    const uid = result.user.uid;
+    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+    if (userData?.profile) {
+      userData.profile.isAnon = false;
+    }
+    notifyStore(['profile']);
+    if (userData) {
+      await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+    }
+    return { status: 'linked', uid };
   } catch (err) {
     if (err.code === 'auth/credential-already-in-use' && err.credential) {
       return { status: 'conflict', credential: err.credential };
@@ -217,14 +226,21 @@ export async function linkGoogleAccount() {
   }
 }
 
-/**
- * 發生帳號衝突時，由玩家確認切換至既有的 Google 帳號
- */
 export async function switchToExistingGoogleCredential(credential) {
   if (!fbAuth || !credential) return { status: 'error' };
   try {
     const res = await fbAuth.signInWithCredential(credential);
-    return { status: 'switched', uid: res.user.uid };
+    const uid = res.user.uid;
+    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+    const snap = await fbDb.ref(`users/${uid}`).once('value');
+    if (snap.exists()) {
+      const fresh = snap.val();
+      if (fresh.profile) fresh.profile.isAnon = false;
+      userData = fresh;
+      notifyStore(['*']);
+      await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+    }
+    return { status: 'switched', uid };
   } catch (err) {
     return { status: 'error', message: err.message };
   }
@@ -250,9 +266,6 @@ function getKFactor(modelCfg, games, score) {
   return modelCfg.kFactors.normal;
 }
 
-/**
- * 計算 1v1 單方分數變動（含連勝加成）
- */
 export function calcElo2pDelta(myScore, oppScore, myGames, result, currentStreak = 0) {
   const m = CONFIG.RATING.models.elo_2p;
   const k = getKFactor(m, myGames, myScore);
@@ -270,9 +283,6 @@ export function calcElo2pDelta(myScore, oppScore, myGames, result, currentStreak
   return delta;
 }
 
-/**
- * 計算三人混戰零和 Softmax 分數變動
- */
 export function calcSoftmax3pDelta(myScore, allScores, myGames, result) {
   if (result === 'draw') return 0;
   const m = CONFIG.RATING.models.softmax_3p;
@@ -286,11 +296,6 @@ export function calcSoftmax3pDelta(myScore, allScores, myGames, result) {
   return Math.round(k * (actual - myProb));
 }
 
-/**
- * 賽前預期加減分試算（供部件八於座位銘牌顯示「勝 +X / 負 -Y」）
- * @param {string} modeId
- * @param {Array<{ score: number, games?: number, streak?: number }>} seatsArray
- */
 export function previewMatchDelta(modeId, seatsArray) {
   const modeCfg = CONFIG.MODES[modeId];
   if (!modeCfg || !Array.isArray(seatsArray)) return [];
@@ -322,9 +327,6 @@ export function previewMatchDelta(modeId, seatsArray) {
   return [];
 }
 
-/**
- * 段位解析、硬底線與新晉段位掉段保護
- */
 export function resolveTierChange(prevRatingObj, delta) {
   const prevScore = prevRatingObj.score;
   const prevTier = getTierByScore(prevScore);
@@ -362,9 +364,6 @@ export function resolveTierChange(prevRatingObj, delta) {
  * 四、 每日任務抽樣與宣告式成就引擎
  * ========================================================================== */
 
-/**
- * 依台灣日期確定性抽取當日任務清單
- */
 export function getDailyTasksForDate(dateKey) {
   const pool = CONFIG.DAILY_TASKS.pool;
   const count = Math.min(CONFIG.DAILY_TASKS.dailyCount, pool.length);
@@ -402,9 +401,6 @@ function advanceDailyTasksInPlace(user, dateKey, eventTypes) {
   }
 }
 
-/**
- * 宣告式成就掃描器（直接於原子交易內檢查並標記解鎖）
- */
 function evaluateAchievementsInPlace(user, triggerEvent, ctx) {
   user.achievements = user.achievements || {};
   const newlyUnlocked = [];
@@ -440,7 +436,7 @@ function evaluateAchievementsInPlace(user, triggerEvent, ctx) {
         break;
       }
       case 'owned_cosmetics_gte': {
-        const ownedCount = Object.keys(user.wallet?.inventory || {}).length;
+        const ownedCount = Object.keys(user.wallet?.inventory || {}).filter(k => user.wallet.inventory[k]).length;
         passed = ownedCount >= c.value;
         break;
       }
@@ -457,9 +453,6 @@ function evaluateAchievementsInPlace(user, triggerEvent, ctx) {
   return newlyUnlocked;
 }
 
-/**
- * 透過部件二 replayHistory 解析本局戰術成就標記
- */
 function extractMatchFlags(modeId, h, myPlayer, isWin) {
   const flags = {
     hitOpponentExpiredWin: false,
@@ -530,18 +523,15 @@ function trimObjectByTimestamp(obj, limit, tsField = 'ts') {
  * 五、 個人獨立冪等結算 (Independent Idempotent Settlement)
  * ========================================================================== */
 
-/**
- * 對 /users/{uid} 執行單一原子交易，同時完成冪等檢查、分數、戰績、金幣、歷史與成就更新
- */
 export async function settleMatch(payload) {
   const {
     matchId,
     modeId,
-    matchType,      // 'ranked' | 'ai_fill' | 'custom'
+    matchType,
     h = '',
-    mySeat,         // 0, 1, 2
-    seats = [],     // [{ uid, name, score }]
-    winner = 0,     // 0=draw, 1..3=winnerPlayer
+    mySeat,
+    seats = [],
+    winner = 0,
     endReason = 'line',
     myRemainingMs = 0,
     serverNowMs = Date.now()
@@ -555,7 +545,6 @@ export async function settleMatch(payload) {
   const dateKey = getTaiwanDateKey(serverNowMs);
   const flags = extractMatchFlags(modeId, h, myPlayer, result === 'win');
 
-  // 驗證房間棋譜與勝負一致性（防範惡意改寫 meta.winner）
   if (h && endReason === 'line') {
     const rep = replayHistory(modeId, h);
     if (!rep.valid || rep.state.winner !== winner) {
@@ -569,7 +558,7 @@ export async function settleMatch(payload) {
     if (!user) return user;
     user.settledMatches = user.settledMatches || {};
     if (user.settledMatches[matchId]) {
-      return undefined; // 已結算，中止交易保證冪等
+      return undefined;
     }
 
     const rKey = modeCfg.ratingKey;
@@ -589,7 +578,6 @@ export async function settleMatch(payload) {
       milestoneCoins: 0
     };
 
-    // 1. 僅真人排位賽更新天梯分數與段位
     if (matchType === 'ranked') {
       if (modeCfg.ratingModel === 'elo_2p') {
         const oppScore = seats[1 - mySeat]?.score ?? CONFIG.RATING.initialScore;
@@ -624,7 +612,6 @@ export async function settleMatch(payload) {
       }
     }
 
-    // 2. 計算並發放時光幣
     const rw = CONFIG.ECONOMY.rewards;
     let rawCoins = 0;
     let sourceTag = 'ranked_match';
@@ -649,7 +636,6 @@ export async function settleMatch(payload) {
 
     const grantedCoins = applyCoinGrantInPlace(user, rawCoins, sourceTag, dateKey);
 
-    // 3. 推進每日任務
     const taskEvents = ['MATCH_FINISHED'];
     if (matchType === 'ranked' && modeId === 'classic_1v1' && result === 'win') taskEvents.push('MATCH_WIN_1V1');
     if (modeId === 'ffa_3p') taskEvents.push('MATCH_PLAY_3P');
@@ -657,14 +643,12 @@ export async function settleMatch(payload) {
     if (flags.hitOpponentExpiredWin) taskEvents.push('HIT_EXPIRED_WIN');
     advanceDailyTasksInPlace(user, dateKey, taskEvents);
 
-    // 4. 掃描宣告式成就
     const unlockedAchievements = evaluateAchievementsInPlace(user, 'MATCH_FINISHED', {
       isWin: result === 'win',
       remainingMs: myRemainingMs,
       flags
     });
 
-    // 5. 歸檔歷史棋譜與修剪上限
     const oppNames = seats
       .filter((_, idx) => idx !== mySeat)
       .map(s => s?.name || '對手');
@@ -680,7 +664,6 @@ export async function settleMatch(payload) {
     };
     user.history = trimObjectByTimestamp(user.history, CONFIG.APP.historyLimit, 'ts');
 
-    // 6. 寫入個人獨立冪等結算標記（同一次交易內完成）
     user.settledMatches[matchId] = { settledAt: serverNowMs, result };
     user.settledMatches = trimObjectByTimestamp(
       user.settledMatches,
@@ -735,9 +718,6 @@ export async function settleMatch(payload) {
  * 六、 每日難題紀錄、階梯冷卻、商店交易與個人設定
  * ========================================================================== */
 
-/**
- * 記錄今日每日難題通關（UTC+8 連續天數、平均首通耗時、發放獎勵與同步榜單）
- */
 export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNowMs = Date.now()) {
   const dateKey = getTaiwanDateKey(serverNowMs);
   const yesterdayKey = getTaiwanDateKey(serverNowMs - 86_400_000);
@@ -749,7 +729,7 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
     if (!user) return user;
     user.daily = user.daily || {};
     const dayRec = user.daily[dateKey] || {};
-    if (dayRec.puzzleSolved) return undefined; // 今日已通關，不重複發獎
+    if (dayRec.puzzleSolved) return undefined;
 
     user.daily[dateKey] = {
       ...dayRec,
@@ -803,9 +783,6 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
   return { ok: true, grantedCoins, unlocked, streak: finalStreak };
 }
 
-/**
- * 記錄開局首輪流局或中途拔線懲罰，套用階梯式排隊冷卻
- */
 export async function recordAbortPenalty(serverNowMs = Date.now()) {
   const table = CONFIG.MATCHMAKING.abortCooldownsSec;
   let cooldownUntil = 0;
@@ -835,9 +812,6 @@ export async function recordAbortPenalty(serverNowMs = Date.now()) {
   return { cooldownUntil };
 }
 
-/**
- * 購買造型（原子扣款並寫入 inventory）
- */
 export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.now()) {
   const item = getCosmeticItemFn(itemId);
   if (!item || item.unlockType !== 'shop') {
@@ -868,7 +842,8 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
   if (fbDb && currentUid !== 'local_offline_guest') {
     const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
     if (!tx.committed) return { ok: false, reason: failReason || 'tx_aborted' };
-    await syncLeaderboards(tx.snapshot.val(), ['wealth'], serverNowMs);
+    const updatedUser = tx.snapshot.val();
+    await syncLeaderboards(updatedUser, ['wealth'], serverNowMs);
   } else {
     const nextLocal = updater(structuredClone(userData));
     if (!nextLocal) return { ok: false, reason: failReason };
@@ -879,9 +854,6 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
   return { ok: true };
 }
 
-/**
- * 裝備造型（支援所有實體層與環境層槽位）
- */
 export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs = Date.now()) {
   const allSlots = [
     ...CONFIG.COSMETIC_SLOTS.entitySynced,
@@ -915,9 +887,6 @@ export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs
   return { ok: true };
 }
 
-/**
- * 領取每日任務獎勵
- */
 export async function claimTaskReward(taskId, serverNowMs = Date.now()) {
   const dateKey = getTaiwanDateKey(serverNowMs);
   const taskDef = CONFIG.DAILY_TASKS.pool.find(t => t.id === taskId);
@@ -945,9 +914,6 @@ export async function claimTaskReward(taskId, serverNowMs = Date.now()) {
   return { ok: true, grantedCoins: granted };
 }
 
-/**
- * 領取成就獎勵
- */
 export async function claimAchievement(achId, serverNowMs = Date.now()) {
   const achDef = CONFIG.ACHIEVEMENTS.find(a => a.id === achId);
   if (!achDef) return { ok: false, reason: 'unknown_achievement' };
@@ -974,9 +940,6 @@ export async function claimAchievement(achId, serverNowMs = Date.now()) {
   return { ok: true, grantedCoins: granted };
 }
 
-/**
- * 修改暱稱並同步所有已入榜節點
- */
 export async function updateNickname(rawName, serverNowMs = Date.now()) {
   const clean = String(rawName || '').trim();
   if (clean.length < 1 || clean.length > 16) {
@@ -997,76 +960,106 @@ export async function updateNickname(rawName, serverNowMs = Date.now()) {
 }
 
 /* ==========================================================================
- * 七、 六大即時排行榜單點同步器（無歷史榜）
+ * 七、 六大即時排行榜單點同步器（僅限 Google 已綁定帳號）
  * ========================================================================== */
+
+async function removeSelfFromLeaderboards(boardIds) {
+  if (!fbDb || !currentUid || currentUid === 'local_offline_guest') return;
+  await Promise.allSettled(
+    boardIds.map(id => fbDb.ref(`leaderboards/${id}/${currentUid}`).remove())
+  );
+}
 
 export async function syncLeaderboards(user, boardIds = [], serverNowMs = Date.now()) {
   if (!fbDb || !currentUid || currentUid === 'local_offline_guest' || !user) return;
+
+  const targetBoards = boardIds.length > 0 ? boardIds : Object.keys(CONFIG.LEADERBOARDS);
+
+  // 嚴格阻擋未綁定 Google 的匿名訪客上榜，並清除任何殘留紀錄
+  if (!isUserGoogleBound(user)) {
+    await removeSelfFromLeaderboards(targetBoards);
+    return;
+  }
 
   const base = {
     name: user.profile?.name || '旅人',
     title: user.profile?.equipped?.title || 'title_none',
     frame: user.profile?.equipped?.frame || 'frame_default',
+    isGoogle: true,
     updatedAt: serverNowMs
   };
 
-  const updates = {};
+  const todayKey = getTaiwanDateKey(serverNowMs);
+  const yesterdayKey = getTaiwanDateKey(serverNowMs - 86_400_000);
+  const tasks = [];
 
-  for (const id of boardIds) {
+  for (const id of targetBoards) {
     const cfg = CONFIG.LEADERBOARDS[id];
     if (!cfg) continue;
+    const nodeRef = fbDb.ref(`leaderboards/${id}/${currentUid}`);
 
     if (id === 'rank_1v1') {
       const r = user.ratings?.r_1v1;
       if (r && r.games >= cfg.minGames) {
-        updates[`leaderboards/rank_1v1/${currentUid}`] = {
+        tasks.push(nodeRef.set({
           ...base,
           sortScore: r.score,
           tierId: getTierByScore(r.score).id,
           wins: r.wins,
           games: r.games,
           winRate: r.games > 0 ? Math.round((r.wins / r.games) * 1000) / 10 : 0
-        };
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
       }
     } else if (id === 'rank_3p') {
       const r = user.ratings?.r_3p;
       if (r && r.games >= cfg.minGames) {
-        updates[`leaderboards/rank_3p/${currentUid}`] = {
+        tasks.push(nodeRef.set({
           ...base,
           sortScore: r.score,
           tierId: getTierByScore(r.score).id,
           wins: r.wins,
           games: r.games,
           winRate: r.games > 0 ? Math.round((r.wins / r.games) * 1000) / 10 : 0
-        };
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
       }
     } else if (id === 'daily_puzzle') {
       const dp = user.stats?.dailyPuzzle;
       if (dp && dp.totalSolved >= cfg.minSolved) {
-        updates[`leaderboards/daily_puzzle/${currentUid}`] = {
+        const effectiveStreak = (dp.lastSolvedDate === todayKey || dp.lastSolvedDate === yesterdayKey)
+          ? (dp.currentStreak || 0)
+          : 0;
+        tasks.push(nodeRef.set({
           ...base,
-          sortScore: computeDailyPuzzleSortScore(dp.currentStreak, dp.totalSolved, dp.avgClearTimeMs),
-          currentStreak: dp.currentStreak,
+          sortScore: computeDailyPuzzleSortScore(effectiveStreak, dp.totalSolved, dp.avgClearTimeMs),
+          currentStreak: effectiveStreak,
           totalSolved: dp.totalSolved,
           avgClearTimeMs: dp.avgClearTimeMs
-        };
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
       }
     } else if (id === 'winrate') {
       const r1 = user.ratings?.r_1v1 || { games: 0, wins: 0 };
       const r3 = user.ratings?.r_3p || { games: 0, wins: 0 };
-      const totalGames = r1.games + r3.games;
-      const totalWins = r1.wins + r3.wins;
+      const totalGames = (r1.games || 0) + (r3.games || 0);
+      const totalWins = (r1.wins || 0) + (r3.wins || 0);
       if (totalGames >= cfg.minGames) {
         const bp = Math.round((totalWins / totalGames) * 10000);
         const st = user.stats || {};
-        updates[`leaderboards/winrate/${currentUid}`] = {
+        tasks.push(nodeRef.set({
           ...base,
           sortScore: bp,
           winRate: Math.round(bp / 10) / 10,
           games: totalGames,
           firstWinRate: st.firstGames > 0 ? Math.round((st.firstWins / st.firstGames) * 1000) / 10 : 0,
           secondWinRate: st.secondGames > 0 ? Math.round((st.secondWins / st.secondGames) * 1000) / 10 : 0
-        };
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
       }
     } else if (id === 'streak') {
       const s1 = user.ratings?.r_1v1?.maxStreak || 0;
@@ -1077,25 +1070,37 @@ export async function syncLeaderboards(user, boardIds = [], serverNowMs = Date.n
         const currentStreak = bestMode === 'classic_1v1'
           ? (user.ratings?.r_1v1?.streak || 0)
           : (user.ratings?.r_3p?.streak || 0);
-        updates[`leaderboards/streak/${currentUid}`] = {
+        tasks.push(nodeRef.set({
           ...base,
           sortScore: maxStreak,
           maxStreak,
           currentStreak,
           bestMode
-        };
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
       }
     } else if (id === 'wealth') {
-      const w = user.wallet || { totalEarned: 0, inventory: {} };
-      updates[`leaderboards/wealth/${currentUid}`] = {
-        ...base,
-        sortScore: w.totalEarned || 0,
-        ownedCount: Object.keys(w.inventory || {}).length
-      };
+      const w = user.wallet || { coins: 0, totalEarned: 0, inventory: {} };
+      const ownedCount = Object.keys(w.inventory || {}).filter(k => Boolean(w.inventory[k])).length;
+      const minOwned = cfg.minOwned ?? 1;
+      if (ownedCount >= minOwned) {
+        const coins = w.coins || 0;
+        const totalEarned = w.totalEarned || coins;
+        tasks.push(nodeRef.set({
+          ...base,
+          sortScore: computeWealthSortScore(ownedCount, coins, totalEarned),
+          ownedCount,
+          coins,
+          totalEarned
+        }));
+      } else {
+        tasks.push(nodeRef.remove());
+      }
     }
   }
 
-  if (Object.keys(updates).length > 0) {
-    await fbDb.ref().update(updates);
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
   }
 }
