@@ -1,6 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.5.3（新增商店白名單過濾與背包舊鍵值自動淨化，修正收藏榜計數）
+ * 版本：v3.5.8（完整版：離線喚起 Google 登入恢復、商店白名單過濾與背包舊鍵值自動淨化）
  */
 
 import {
@@ -243,8 +243,9 @@ export function initAccount(firebaseServices = null) {
 }
 
 export async function linkGoogleAccount() {
+  let reconnectedJustNow = false;
   if ((!fbAuth || !GoogleProviderClass) && typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
-    await window.__reconnectFirebase();
+    reconnectedJustNow = await window.__reconnectFirebase();
   }
   if (!fbAuth || !GoogleProviderClass) {
     const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
@@ -257,7 +258,10 @@ export async function linkGoogleAccount() {
     if (fbAuth.currentUser && !fbAuth.currentUser.isAnonymous) {
       const uid = fbAuth.currentUser.uid;
       await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-      return { status: 'already_linked', uid };
+      if (userData?.profile) userData.profile.isAnon = false;
+      notifyStore(['profile']);
+      if (userData) await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+      return { status: 'linked', uid };
     }
 
     // 若先前匿名登入失敗導致 currentUser 為空，直接以 Google 登入恢復雲端帳號
@@ -265,7 +269,7 @@ export async function linkGoogleAccount() {
       const res = await fbAuth.signInWithPopup(provider);
       const uid = res.user.uid;
       await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-      return { status: 'switched', uid };
+      return { status: 'linked', uid };
     }
 
     const result = await fbAuth.currentUser.linkWithPopup(provider);
@@ -282,6 +286,9 @@ export async function linkGoogleAccount() {
   } catch (err) {
     if (err.code === 'auth/credential-already-in-use' && err.credential) {
       return { status: 'conflict', credential: err.credential };
+    }
+    if (reconnectedJustNow && (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request')) {
+      return { status: 'error', message: '雲端已重新連線，請再點一次「綁定 Google」開啟登入視窗' };
     }
     return { status: 'error', message: err.message || '綁定失敗' };
   }
