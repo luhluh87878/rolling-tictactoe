@@ -1,6 +1,6 @@
 /**
  * 全 60 款預覽沙盒 — 第 1 批：環境與聽覺圖鑑 (js/catalog_env.js)
- * 版本：v3.5.0（8 大設計風格＋2 款融合風格、可變格線拓撲、棋盤 SVG 覆蓋層、明暗色系護欄）
+ * 版本：v3.6.0（共用 AudioContext、修復檜木雅弈預覽色票、移除 MutationObserver 與重複定價）
  */
 
 /* ==========================================================================
@@ -12,7 +12,6 @@ export const THEME_CATALOG = [
     id: 'theme_hell_forge',
     slot: 'theme',
     rarity: 'epic',
-    price: 500,
     name: '黑金王座',
     styleTag: '黑金奢華風',
     colorScheme: 'dark',
@@ -73,7 +72,6 @@ export const THEME_CATALOG = [
     id: 'theme_absolute_domain',
     slot: 'theme',
     rarity: 'common',
-    price: 150,
     name: '純淨極簡',
     styleTag: '現代極簡風',
     colorScheme: 'light',
@@ -132,7 +130,6 @@ export const THEME_CATALOG = [
     id: 'theme_everwinter',
     slot: 'theme',
     rarity: 'rare',
-    price: 300,
     name: '極光晶玻',
     styleTag: '玻璃擬態風',
     colorScheme: 'dark',
@@ -200,7 +197,6 @@ export const THEME_CATALOG = [
     id: 'theme_neon_zone',
     slot: 'theme',
     rarity: 'rare',
-    price: 300,
     name: '全息戰術儀',
     styleTag: '全息科技風',
     colorScheme: 'dark',
@@ -263,12 +259,11 @@ export const THEME_CATALOG = [
     `
   },
 
-    /* 5. 木質桌遊風 (Wooden Boardgame) */
+  /* 5. 木質桌遊風 (Wooden Boardgame) */
   {
     id: 'theme_emerald_realm',
     slot: 'theme',
     rarity: 'epic',
-    price: 500,
     name: '檜木雅弈',
     styleTag: '木質桌遊風',
     colorScheme: 'dark',
@@ -352,7 +347,6 @@ export const THEME_CATALOG = [
     id: 'theme_yomi_shrine',
     slot: 'theme',
     rarity: 'rare',
-    price: 300,
     name: '墨韻宣紙',
     styleTag: '東方禪意風',
     colorScheme: 'light',
@@ -414,7 +408,6 @@ export const THEME_CATALOG = [
     id: 'theme_blood_moon',
     slot: 'theme',
     rarity: 'epic',
-    price: 500,
     name: '哥德聖堂',
     styleTag: '哥德暗黑風',
     colorScheme: 'dark',
@@ -474,7 +467,6 @@ export const THEME_CATALOG = [
     id: 'theme_iron_arena',
     slot: 'theme',
     rarity: 'rare',
-    price: 300,
     name: '包浩斯構成',
     styleTag: '幾何藝術風',
     colorScheme: 'dark',
@@ -540,7 +532,6 @@ export const THEME_CATALOG = [
     id: 'theme_abyssal_trench',
     slot: 'theme',
     rarity: 'epic',
-    price: 500,
     name: '暗黑全息矩陣',
     styleTag: '暗黑競技 × 全息科技',
     colorScheme: 'dark',
@@ -588,7 +579,6 @@ export const THEME_CATALOG = [
     id: 'theme_endless_cosmos',
     slot: 'theme',
     rarity: 'epic',
-    price: 500,
     name: '黯金星穹聖殿',
     styleTag: '黑金奢華 × 哥德暗黑',
     colorScheme: 'dark',
@@ -636,45 +626,43 @@ export const THEME_CATALOG = [
  * 二、 名牌框（10 款）
  * ========================================================================== */
 export const FRAME_CATALOG = [
-  { id: 'frame_emperor',     slot: 'frame', rarity: 'epic',   price: 500, name: '帝王冠冕',   desc: '王冠不需要被授予，真正的王者會讓所有人看見。',         cssClass: 'f60-emperor' },
-  { id: 'frame_cyber_term',  slot: 'frame', rarity: 'rare',   price: 300, name: '賽博終端',   desc: '你的身分已完成登入，現在開始接管這座競技場。',         cssClass: 'f60-cyber' },
-  { id: 'frame_grimoire',    slot: 'frame', rarity: 'epic',   price: 500, name: '禁忌法典',   desc: '名字被刻進法典的那一刻，命運就已經改變。',             cssClass: 'f60-grimoire' },
-  { id: 'frame_blood_order', slot: 'frame', rarity: 'rare',   price: 300, name: '血色軍令',   desc: '這不是一張名牌，而是你在戰場上的最高軍階。',           cssClass: 'f60-blood' },
-  { id: 'frame_permafrost',  slot: 'frame', rarity: 'rare',   price: 300, name: '永凍聖域',   desc: '冰封一切喧囂，留下屬於強者的絕對冷靜。',               cssClass: 'f60-frost' },
-  { id: 'frame_jade_core',   slot: 'frame', rarity: 'rare',   price: 300, name: '翡翠核心',   desc: '每一道綠色光芒，都是你不容忽視的存在證明。',           cssClass: 'f60-jade' },
-  { id: 'frame_star_throne', slot: 'frame', rarity: 'epic',   price: 500, name: '星河王座',   desc: '讓你的名字成為星河之中，永遠無法忽略的座標。',         cssClass: 'f60-star' },
-  { id: 'frame_sword_sigil', slot: 'frame', rarity: 'common', price: 150, name: '無雙劍銘',   desc: '不需繁複裝飾，真正的鋒芒只留給懂得欣賞的人。',         cssClass: 'f60-sword' },
-  { id: 'frame_dragon_soul', slot: 'frame', rarity: 'epic',   price: 500, name: '龍魂印記',   desc: '龍魂刻印已經覺醒，你的名字將伴隨烈焰流傳。',           cssClass: 'f60-dragon' },
-  { id: 'frame_phantom_obs', slot: 'frame', rarity: 'common', price: 150, name: '幻影觀測者', desc: '沒有人能看清你的全貌，卻沒有人能忽略你的存在。',       cssClass: 'f60-phantom' }
+  { id: 'frame_emperor', slot: 'frame', rarity: 'epic', name: '帝王冠冕', desc: '王冠不需要被授予，真正的王者會讓所有人看見。', cssClass: 'f60-emperor' },
+  { id: 'frame_cyber_term', slot: 'frame', rarity: 'rare', name: '賽博終端', desc: '你的身分已完成登入，現在開始接管這座競技場。', cssClass: 'f60-cyber' },
+  { id: 'frame_grimoire', slot: 'frame', rarity: 'epic', name: '禁忌法典', desc: '名字被刻進法典的那一刻，命運就已經改變。', cssClass: 'f60-grimoire' },
+  { id: 'frame_blood_order', slot: 'frame', rarity: 'rare', name: '血色軍令', desc: '這不是一張名牌，而是你在戰場上的最高軍階。', cssClass: 'f60-blood' },
+  { id: 'frame_permafrost', slot: 'frame', rarity: 'rare', name: '永凍聖域', desc: '冰封一切喧囂，留下屬於強者的絕對冷靜。', cssClass: 'f60-frost' },
+  { id: 'frame_jade_core', slot: 'frame', rarity: 'rare', name: '翡翠核心', desc: '每一道綠色光芒，都是你不容忽視的存在證明。', cssClass: 'f60-jade' },
+  { id: 'frame_star_throne', slot: 'frame', rarity: 'epic', name: '星河王座', desc: '讓你的名字成為星河之中，永遠無法忽略的座標。', cssClass: 'f60-star' },
+  { id: 'frame_sword_sigil', slot: 'frame', rarity: 'common', name: '無雙劍銘', desc: '不需繁複裝飾，真正的鋒芒只留給懂得欣賞的人。', cssClass: 'f60-sword' },
+  { id: 'frame_dragon_soul', slot: 'frame', rarity: 'epic', name: '龍魂印記', desc: '龍魂刻印已經覺醒，你的名字將伴隨烈焰流傳。', cssClass: 'f60-dragon' },
+  { id: 'frame_phantom_obs', slot: 'frame', rarity: 'common', name: '幻影觀測者', desc: '沒有人能看清你的全貌，卻沒有人能忽略你的存在。', cssClass: 'f60-phantom' }
 ];
 
 /* ==========================================================================
  * 三、 音效套件（10 款）
  * ========================================================================== */
 export const AUDIO_CATALOG = [
-  { id: 'audio_void_resonance', slot: 'audio', rarity: 'rare',   price: 300, name: '虛空共鳴', desc: '讓每一次落子都喚醒虛空，讓勝利成為宇宙的回音。' },
-  { id: 'audio_mech_legion',    slot: 'audio', rarity: 'rare',   price: 300, name: '機械軍團', desc: '每一枚棋子，都是精密戰爭機器的一次運轉。' },
-  { id: 'audio_forbidden_chant',slot: 'audio', rarity: 'epic',   price: 500, name: '禁忌詠唱', desc: '古老咒文再次響起，棋盤上的每一步都是魔法契約。' },
-  { id: 'audio_shura_blade',    slot: 'audio', rarity: 'epic',   price: 500, name: '修羅刀鳴', desc: '刀鋒出鞘的聲音，就是對手最後的警告。' },
-  { id: 'audio_star_echo',      slot: 'audio', rarity: 'rare',   price: 300, name: '星河迴響', desc: '讓星辰為你的每一次落子留下回聲。' },
-  { id: 'audio_data_crash',     slot: 'audio', rarity: 'rare',   price: 300, name: '資料崩潰', desc: '系統錯誤，世界崩解，而你仍然掌握最後的控制權。' },
-  { id: 'audio_hell_forge',     slot: 'audio', rarity: 'epic',   price: 500, name: '地獄熔音', desc: '每一次落子都是火焰，每一次勝利都是末日降臨。' },
-  { id: 'audio_frost_chime',    slot: 'audio', rarity: 'epic',   price: 500, name: '永凍鐘鳴', desc: '冰晶碰撞的瞬間，連時間都將停止流動。' },
-  { id: 'audio_abyss_whisper',  slot: 'audio', rarity: 'epic',   price: 500, name: '深淵低語', desc: '深淵從不回答問題，只會替勝者留下回音。' },
-  { id: 'audio_absolute_tone',  slot: 'audio', rarity: 'common', price: 150, name: '絕對音律', desc: '真正的強者不需要喧囂，只需要一聲恰到好處的宣告。' }
+  { id: 'audio_void_resonance', slot: 'audio', rarity: 'rare', name: '虛空共鳴', desc: '讓每一次落子都喚醒虛空，讓勝利成為宇宙的回音。' },
+  { id: 'audio_mech_legion', slot: 'audio', rarity: 'rare', name: '機械軍團', desc: '每一枚棋子，都是精密戰爭機器的一次運轉。' },
+  { id: 'audio_forbidden_chant', slot: 'audio', rarity: 'epic', name: '禁忌詠唱', desc: '古老咒文再次響起，棋盤上的每一步都是魔法契約。' },
+  { id: 'audio_shura_blade', slot: 'audio', rarity: 'epic', name: '修羅刀鳴', desc: '刀鋒出鞘的聲音，就是對手最後的警告。' },
+  { id: 'audio_star_echo', slot: 'audio', rarity: 'rare', name: '星河迴響', desc: '讓星辰為你的每一次落子留下回聲。' },
+  { id: 'audio_data_crash', slot: 'audio', rarity: 'rare', name: '資料崩潰', desc: '系統錯誤，世界崩解，而你仍然掌握最後的控制權。' },
+  { id: 'audio_hell_forge', slot: 'audio', rarity: 'epic', name: '地獄熔音', desc: '每一次落子都是火焰，每一次勝利都是末日降臨。' },
+  { id: 'audio_frost_chime', slot: 'audio', rarity: 'epic', name: '永凍鐘鳴', desc: '冰晶碰撞的瞬間，連時間都將停止流動。' },
+  { id: 'audio_abyss_whisper', slot: 'audio', rarity: 'epic', name: '深淵低語', desc: '深淵從不回答問題，只會替勝者留下回音。' },
+  { id: 'audio_absolute_tone', slot: 'audio', rarity: 'common', name: '絕對音律', desc: '真正的強者不需要喧囂，只需要一聲恰到好處的宣告。' }
 ];
 
 /* ==========================================================================
  * 四、 名牌框與基礎主題護欄 CSS 樣式注入器
  * ========================================================================== */
 let envStylesInjected = false;
-let themeResetObserverBound = false;
 
 export function injectEnvStyles() {
   if (envStylesInjected || typeof document === 'undefined') return;
   envStylesInjected = true;
   if (document.getElementById('catalog-env-styles')) return;
-
   const style = document.createElement('style');
   style.id = 'catalog-env-styles';
   style.textContent = `
@@ -764,14 +752,13 @@ export function injectEnvStyles() {
       z-index: 1;
     }
     @keyframes f60Sweep {
-      0%   { transform: translateX(-140%) skewX(-22deg); }
+      0% { transform: translateX(-140%) skewX(-22deg); }
       35%, 100% { transform: translateX(220%) skewX(-22deg); }
     }
     @keyframes f60Pulse {
       0%, 100% { opacity: 0.55; }
-      50%      { opacity: 1; }
+      50% { opacity: 1; }
     }
-
     .f60-emperor {
       background: linear-gradient(180deg, #1b1509, #0c0904);
       border-color: #f59e0b;
@@ -784,7 +771,6 @@ export function injectEnvStyles() {
       background: linear-gradient(90deg, transparent, rgba(254, 240, 138, 0.48), transparent);
       animation: f60Sweep 3.8s infinite ease-in-out;
     }
-
     .f60-cyber {
       border-radius: 4px;
       background: linear-gradient(135deg, #061826, #0d2538);
@@ -806,7 +792,6 @@ export function injectEnvStyles() {
       background: linear-gradient(90deg, transparent, rgba(0, 229, 255, 0.32), transparent);
       animation: f60Sweep 3.2s infinite linear;
     }
-
     .f60-grimoire {
       border-radius: 8px;
       background: linear-gradient(135deg, #1d0c2e, #0f071a);
@@ -815,7 +800,6 @@ export function injectEnvStyles() {
       box-shadow: 0 0 12px rgba(168, 85, 247, 0.5), inset 0 0 0 1px rgba(250, 204, 21, 0.45);
     }
     .f60-grimoire::before { content: "✦"; color: #facc15; font-size: 11px; animation: f60Pulse 2s infinite; }
-
     .f60-blood {
       border-radius: 6px;
       background: linear-gradient(90deg, #2b090e 0%, #140709 65%, #2b090e 100%);
@@ -824,7 +808,6 @@ export function injectEnvStyles() {
       box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
     }
     .f60-blood::before { content: "///"; color: #ef4444; font-size: 10px; letter-spacing: -1px; font-weight: 900; }
-
     .f60-frost {
       background: linear-gradient(135deg, rgba(186, 230, 253, 0.24), rgba(15, 36, 56, 0.92));
       border-color: #bae6fd;
@@ -837,7 +820,6 @@ export function injectEnvStyles() {
       background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
       animation: f60Sweep 4.4s infinite ease-in-out;
     }
-
     .f60-jade {
       background: linear-gradient(135deg, #072018, #0f3829);
       border-color: #34d399;
@@ -845,7 +827,6 @@ export function injectEnvStyles() {
       box-shadow: 0 0 11px rgba(52, 211, 153, 0.45);
     }
     .f60-jade::before { content: "⬡"; color: #6ee7b7; font-size: 12px; animation: f60Pulse 2.8s infinite; }
-
     .f60-star {
       background:
         radial-gradient(1.5px 1.5px at 18% 28%, #fde68a, transparent),
@@ -857,7 +838,6 @@ export function injectEnvStyles() {
       box-shadow: 0 0 14px rgba(129, 140, 248, 0.5);
     }
     .f60-star::before { content: "✧"; color: #fde047; font-size: 12px; }
-
     .f60-sword {
       border-radius: 3px;
       background: linear-gradient(135deg, #111318, #242830);
@@ -871,7 +851,6 @@ export function injectEnvStyles() {
       background: linear-gradient(90deg, transparent, rgba(255,255,255,0.38), transparent);
       animation: f60Sweep 4.8s infinite ease-out;
     }
-
     .f60-dragon {
       border-radius: 8px;
       background: linear-gradient(180deg, #240909, #120404);
@@ -880,7 +859,6 @@ export function injectEnvStyles() {
       box-shadow: 0 0 13px rgba(249, 115, 22, 0.5), inset 0 -2px 6px rgba(239, 68, 68, 0.55);
     }
     .f60-dragon::before { content: "🔥"; font-size: 11px; }
-
     .f60-phantom {
       background: linear-gradient(135deg, rgba(139, 92, 246, 0.24), rgba(14, 165, 233, 0.2), rgba(236, 72, 153, 0.22));
       border-color: rgba(216, 180, 254, 0.7);
@@ -897,7 +875,7 @@ export function injectEnvStyles() {
   document.head.appendChild(style);
 }
 
-function clearCustomThemeDecorations() {
+export function clearCustomThemeDecorations() {
   if (typeof document === 'undefined') return;
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.scheme;
@@ -905,18 +883,6 @@ function clearCustomThemeDecorations() {
   if (dynStyle) dynStyle.textContent = '';
   const overlay = document.getElementById('board-theme-overlay');
   if (overlay) overlay.innerHTML = '';
-}
-
-function ensureThemeResetWatcher() {
-  if (themeResetObserverBound || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-  themeResetObserverBound = true;
-  const obs = new MutationObserver(() => {
-    const bgApp = document.documentElement.style.getPropertyValue('--bg-app').trim().toLowerCase();
-    if (bgApp === '#0c1018' && document.documentElement.dataset.theme) {
-      clearCustomThemeDecorations();
-    }
-  });
-  obs.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 }
 
 export function renderFrameBadge(name, frameId) {
@@ -931,18 +897,14 @@ export function renderFrameBadge(name, frameId) {
 
 export function applyThemeVars(themeId, targetEl = document.documentElement) {
   injectEnvStyles();
-  ensureThemeResetWatcher();
-
   const item = THEME_CATALOG.find(t => t.id === themeId);
   if (!item) {
     clearCustomThemeDecorations();
     return null;
   }
-
   for (const [k, v] of Object.entries(item.vars)) {
     targetEl.style.setProperty(k, v);
   }
-
   targetEl.dataset.theme = item.id;
   targetEl.dataset.scheme = item.colorScheme || 'dark';
 
@@ -966,7 +928,6 @@ export function applyThemeVars(themeId, targetEl = document.documentElement) {
     }
     overlay.innerHTML = item.boardOverlaySvg || '';
   }
-
   return item;
 }
 
@@ -983,52 +944,38 @@ export function renderThemePreviewBoard(themeId) {
     '--p2-color': '#fb7185',
     '--p3-color': '#fbbf24'
   };
+  const pv = item?.preview || null;
   const g = item?.grid || { gap: '4px', radius: '6px' };
-  const borderCol = item?.colorScheme === 'light' ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.22)';
-  const cellBg = v['--bg-cell'] || '#1b2434';
-  const boardBg = v['--bg-surface'] || '#151c28';
-  const fx = item?.bgFx && item.bgFx !== 'none' ? item.bgFx : 'none';
+  const borderCol = pv?.lineColor || (item?.colorScheme === 'light' ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.22)');
+  const cellBg = pv ? 'transparent' : (v['--bg-cell'] || '#1b2434');
+  const boardBg = pv?.boardBg || (v['--bg-surface'] || '#151c28');
+  const fx = !pv && item?.bgFx && item.bgFx !== 'none' ? item.bgFx : 'none';
+  const p1Col = pv?.p1Color || v['--p1-color'];
+  const p2Col = pv?.p2Color || v['--p2-color'];
+  const p3Col = pv?.p3Color || v['--p3-color'];
 
   const marks = {
-    0: `<svg viewBox="0 0 60 60" style="color:${v['--p1-color']}"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`,
-    4: `<svg viewBox="0 0 60 60" style="color:${v['--p2-color']}"><circle cx="30" cy="30" r="16.5" fill="none" stroke="currentColor" stroke-width="6.5"/></svg>`,
-    8: `<svg viewBox="0 0 60 60" style="color:${v['--p3-color']}"><polygon points="30,10 50,46 10,46" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg>`,
-    2: `<svg viewBox="0 0 60 60" style="color:${v['--p1-color']};opacity:0.65"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`
+    0: `<svg viewBox="0 0 60 60" style="color:${p1Col}"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`,
+    4: `<svg viewBox="0 0 60 60" style="color:${p2Col}"><circle cx="30" cy="30" r="16.5" fill="none" stroke="currentColor" stroke-width="6.5"/></svg>`,
+    8: `<svg viewBox="0 0 60 60" style="color:${p3Col}"><polygon points="30,10 50,46 10,46" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg>`,
+    2: `<svg viewBox="0 0 60 60" style="color:${p1Col};opacity:0.65"><path d="M15 15 L45 45 M45 15 L15 45" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/></svg>`
   };
 
   const cellsHtml = Array.from({ length: 9 }, (_, idx) => {
-    const doomedStyle = idx === 2 ? `border:1.5px dashed ${v['--p1-color']};` : `border:1px solid ${borderCol};`;
+    const doomedStyle = idx === 2 ? `border:1.5px dashed ${p1Col};` : `border:1px solid ${borderCol};`;
     return `<div class="theme-mini-cell" style="background:${cellBg};border-radius:${g.radius};${doomedStyle}">${marks[idx] || ''}</div>`;
   }).join('');
 
-  return `
-    <div class="theme-mini-board" style="background:${boardBg};background-image:${fx};gap:${g.gap};border-color:${borderCol};">
-      ${cellsHtml}
-    </div>
-  `;
+  const boardStyle = pv
+    ? `background:${boardBg};gap:${g.gap};border:2px solid #8c5a30;padding:4px;`
+    : `background:${boardBg};background-image:${fx};gap:${g.gap};border-color:${borderCol};`;
+
+  return `<div class="theme-mini-board" style="${boardStyle}">${cellsHtml}</div>`;
 }
 
 /* ==========================================================================
- * 五、 Web Audio API 10 套合成音效引擎（共用 AudioContext、零外檔）
+ * 五、 Web Audio API 10 套合成音效引擎（由 audio.js 傳入共用 AudioContext）
  * ========================================================================== */
-let sharedCtx = null;
-let sharedNoise = null;
-
-function getCtx() {
-  if (typeof window === 'undefined') return null;
-  if (!sharedCtx) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    sharedCtx = new Ctx();
-    const len = Math.floor(sharedCtx.sampleRate * 0.25);
-    sharedNoise = sharedCtx.createBuffer(1, len, sharedCtx.sampleRate);
-    const ch = sharedNoise.getChannelData(0);
-    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-  }
-  if (sharedCtx.state === 'suspended') sharedCtx.resume().catch(() => {});
-  return sharedCtx;
-}
-
 function tone(ctx, { type = 'sine', f0 = 440, f1 = null, dur = 0.14, gain = 0.22, delay = 0, vol = 0.7, filter = null }) {
   const t0 = ctx.currentTime + delay;
   const osc = ctx.createOscillator();
@@ -1036,12 +983,10 @@ function tone(ctx, { type = 'sine', f0 = 440, f1 = null, dur = 0.14, gain = 0.22
   osc.type = type;
   osc.frequency.setValueAtTime(Math.max(25, f0), t0);
   if (f1 !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(25, f1), t0 + dur);
-
   const peak = Math.max(0.001, gain * vol);
   g.gain.setValueAtTime(0.001, t0);
   g.gain.linearRampToValueAtTime(peak, t0 + 0.008);
   g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
-
   if (filter) {
     const bq = ctx.createBiquadFilter();
     bq.type = filter.type || 'lowpass';
@@ -1057,20 +1002,18 @@ function tone(ctx, { type = 'sine', f0 = 440, f1 = null, dur = 0.14, gain = 0.22
   osc.stop(t0 + dur + 0.03);
 }
 
-function noise(ctx, { filterType = 'bandpass', freq = 1400, q = 1.5, dur = 0.07, gain = 0.18, delay = 0, vol = 0.7 }) {
-  if (!sharedNoise) return;
+function noise(ctx, noiseBuf, { filterType = 'bandpass', freq = 1400, q = 1.5, dur = 0.07, gain = 0.18, delay = 0, vol = 0.7 }) {
+  if (!noiseBuf) return;
   const t0 = ctx.currentTime + delay;
   const src = ctx.createBufferSource();
-  src.buffer = sharedNoise;
+  src.buffer = noiseBuf;
   const bq = ctx.createBiquadFilter();
   bq.type = filterType;
   bq.frequency.setValueAtTime(freq, t0);
   bq.Q.setValueAtTime(q, t0);
-
   const g = ctx.createGain();
   g.gain.setValueAtTime(Math.max(0.001, gain * vol), t0);
   g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
-
   src.connect(bq);
   bq.connect(g);
   g.connect(ctx.destination);
@@ -1078,8 +1021,7 @@ function noise(ctx, { filterType = 'bandpass', freq = 1400, q = 1.5, dur = 0.07,
   src.stop(t0 + dur + 0.02);
 }
 
-export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7) {
-  const ctx = getCtx();
+export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7, ctx = null, noiseBuf = null) {
   if (!ctx || vol <= 0) return;
   const s = ((Number(seatIdx) || 0) % 3 + 3) % 3;
 
@@ -1090,7 +1032,7 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
       tone(ctx, { type: 'sine', f0: pFreqs[s] * 2, dur: 0.1, gain: 0.07, delay: 0.02, vol });
     } else if (eventName === 'vanish') {
       tone(ctx, { type: 'sine', f0: 180, f1: 45, dur: 0.24, gain: 0.26, vol });
-      noise(ctx, { filterType: 'bandpass', freq: 700, q: 1.4, dur: 0.12, gain: 0.1, vol });
+      noise(ctx, noiseBuf, { filterType: 'bandpass', freq: 700, q: 1.4, dur: 0.12, gain: 0.1, vol });
     } else {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
         tone(ctx, { type: 'sine', f0: f, dur: 0.34, gain: 0.18, delay: i * 0.07, vol })
@@ -1104,16 +1046,16 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     const pFreqs = [300, 400, 500];
     if (eventName === 'place') {
       tone(ctx, { type: 'triangle', f0: pFreqs[s], f1: pFreqs[s] * 0.55, dur: 0.08, gain: 0.26, vol });
-      noise(ctx, { filterType: 'highpass', freq: 2100, q: 1.2, dur: 0.04, gain: 0.2, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 2100, q: 1.2, dur: 0.04, gain: 0.2, vol });
     } else if (eventName === 'vanish') {
-      noise(ctx, { filterType: 'highpass', freq: 2600, q: 2, dur: 0.05, gain: 0.18, delay: 0, vol });
-      noise(ctx, { filterType: 'highpass', freq: 1900, q: 2, dur: 0.06, gain: 0.16, delay: 0.07, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 2600, q: 2, dur: 0.05, gain: 0.18, delay: 0, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 1900, q: 2, dur: 0.06, gain: 0.16, delay: 0.07, vol });
     } else {
       [260, 390, 520].forEach((f, i) =>
         tone(ctx, { type: 'triangle', f0: f, dur: 0.12, gain: 0.2, delay: i * 0.08, vol })
       );
       tone(ctx, { type: 'sawtooth', f0: 110, f1: 55, dur: 0.32, gain: 0.24, delay: 0.24, vol, filter: { type: 'lowpass', freq: 500 } });
-      noise(ctx, { filterType: 'bandpass', freq: 900, q: 1, dur: 0.12, gain: 0.2, delay: 0.24, vol });
+      noise(ctx, noiseBuf, { filterType: 'bandpass', freq: 900, q: 1, dur: 0.12, gain: 0.2, delay: 0.24, vol });
     }
     return;
   }
@@ -1139,12 +1081,12 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     const pFreqs = [920, 1100, 1280];
     if (eventName === 'place') {
       tone(ctx, { type: 'sine', f0: pFreqs[s], f1: pFreqs[s] * 1.45, dur: 0.075, gain: 0.18, vol });
-      noise(ctx, { filterType: 'highpass', freq: 3200, q: 1.5, dur: 0.055, gain: 0.2, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 3200, q: 1.5, dur: 0.055, gain: 0.2, vol });
     } else if (eventName === 'vanish') {
       tone(ctx, { type: 'sawtooth', f0: 1400, f1: 280, dur: 0.14, gain: 0.15, vol, filter: { type: 'bandpass', freq: 1800, q: 2 } });
-      noise(ctx, { filterType: 'bandpass', freq: 2800, q: 2.5, dur: 0.09, gain: 0.16, vol });
+      noise(ctx, noiseBuf, { filterType: 'bandpass', freq: 2800, q: 2.5, dur: 0.09, gain: 0.16, vol });
     } else {
-      noise(ctx, { filterType: 'highpass', freq: 2400, q: 1.2, dur: 0.11, gain: 0.24, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 2400, q: 1.2, dur: 0.11, gain: 0.24, vol });
       tone(ctx, { type: 'sawtooth', f0: 1600, f1: 300, dur: 0.16, gain: 0.18, vol, filter: { type: 'lowpass', freq: 2200 } });
       [660, 523.25, 392].forEach((f, i) =>
         tone(ctx, { type: 'triangle', f0: f, dur: 0.28, gain: 0.17, delay: 0.14 + i * 0.1, vol })
@@ -1179,7 +1121,7 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
       [740, 290, 960, 180].forEach((f, i) =>
         tone(ctx, { type: 'square', f0: f, dur: 0.035, gain: 0.12, delay: i * 0.035, vol })
       );
-      noise(ctx, { filterType: 'highpass', freq: 2500, q: 1, dur: 0.1, gain: 0.15, vol });
+      noise(ctx, noiseBuf, { filterType: 'highpass', freq: 2500, q: 1, dur: 0.1, gain: 0.15, vol });
     } else {
       [820, 410, 980].forEach((f, i) =>
         tone(ctx, { type: 'square', f0: f, dur: 0.05, gain: 0.14, delay: i * 0.06, vol })
@@ -1195,10 +1137,10 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
     const pFreqs = [140, 175, 210];
     if (eventName === 'place') {
       tone(ctx, { type: 'triangle', f0: pFreqs[s], f1: pFreqs[s] * 0.65, dur: 0.14, gain: 0.3, vol, filter: { type: 'lowpass', freq: 450 } });
-      noise(ctx, { filterType: 'lowpass', freq: 500, q: 1, dur: 0.08, gain: 0.18, vol });
+      noise(ctx, noiseBuf, { filterType: 'lowpass', freq: 500, q: 1, dur: 0.08, gain: 0.18, vol });
     } else if (eventName === 'vanish') {
       tone(ctx, { type: 'sawtooth', f0: 190, f1: 52, dur: 0.26, gain: 0.22, vol, filter: { type: 'lowpass', freq: 380 } });
-      noise(ctx, { filterType: 'lowpass', freq: 600, q: 1.2, dur: 0.16, gain: 0.14, vol });
+      noise(ctx, noiseBuf, { filterType: 'lowpass', freq: 600, q: 1.2, dur: 0.16, gain: 0.14, vol });
     } else {
       tone(ctx, { type: 'sawtooth', f0: 98, dur: 0.55, gain: 0.22, vol, filter: { type: 'lowpass', freq: 320 } });
       [293.66, 369.99, 440, 587.33].forEach((f, i) =>
@@ -1214,7 +1156,7 @@ export function playEnvAudio(packId, eventName = 'place', seatIdx = 0, vol = 0.7
       tone(ctx, { type: 'sine', f0: pFreqs[s], dur: 0.18, gain: 0.18, vol });
       tone(ctx, { type: 'triangle', f0: pFreqs[s] * 1.5, dur: 0.1, gain: 0.06, vol });
     } else if (eventName === 'vanish') {
-      noise(ctx, { filterType: 'bandpass', freq: 3800, q: 3.5, dur: 0.09, gain: 0.22, vol });
+      noise(ctx, noiseBuf, { filterType: 'bandpass', freq: 3800, q: 3.5, dur: 0.09, gain: 0.22, vol });
       tone(ctx, { type: 'sine', f0: 2100, f1: 1200, dur: 0.11, gain: 0.1, delay: 0.02, vol });
     } else {
       [1046.5, 1318.5, 1567.98].forEach((f, i) => {
