@@ -1,6 +1,6 @@
 /**
  * 部件一：中央參數註冊表 (js/config.js)
- * 版本：v3.5.2（校準六大排行榜入榜門檻與收藏榜積分公式）
+ * 版本：v3.6.0（統一版號、排位 AI 補位完賽發 20 幣、清理過時定價與舊題庫欄位）
  */
 
 export function deepFreeze(obj) {
@@ -17,15 +17,13 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '3.5.2',
+    version: '3.6.0',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
     settledMatchesLimit: 100,
-    timezoneOffsetHours: 8,
-    epochDateUtcMs: Date.UTC(2026, 0, 1, 0, 0, 0)
+    timezoneOffsetHours: 8
   },
-
   FIREBASE: {
     apiKey: 'AIzaSyDZ6uGhzuCd_CW7WPd1B26PGiPEs667wa4',
     authDomain: 'rolling-tictactoe.firebaseapp.com',
@@ -35,13 +33,11 @@ const RAW_CONFIG = {
     messagingSenderId: '947551071754',
     appId: '1:947551071754:web:5ac8eb77f63589b187f9f3'
   },
-
   HISTORY_TOKENS: {
     moveCharStart: 97,
     timeoutElimChars: ['0', '1', '2'],
     resignElimChars: ['3', '4', '5']
   },
-
   MODES: {
     classic_1v1: {
       id: 'classic_1v1',
@@ -78,7 +74,6 @@ const RAW_CONFIG = {
       ratingModel: 'softmax_3p'
     }
   },
-
   CLOCKS: {
     clock_1v1: {
       initialMs: 30_000,
@@ -97,7 +92,6 @@ const RAW_CONFIG = {
       timeoutGraceMs: 500
     }
   },
-
   RATING: {
     initialScore: 1000,
     floorScore: 100,
@@ -118,16 +112,15 @@ const RAW_CONFIG = {
       }
     },
     tiers: [
-      { id: 'bronze',      name: '青銅', minScore: 0,    colorVar: '--tier-bronze',      shieldGames: 0, milestoneCoins: 0 },
-      { id: 'silver',      name: '白銀', minScore: 1000, colorVar: '--tier-silver',      shieldGames: 2, milestoneCoins: 100 },
-      { id: 'gold',        name: '黃金', minScore: 1200, colorVar: '--tier-gold',        shieldGames: 2, milestoneCoins: 200 },
-      { id: 'platinum',    name: '鉑金', minScore: 1400, colorVar: '--tier-platinum',    shieldGames: 2, milestoneCoins: 350 },
-      { id: 'diamond',     name: '鑽石', minScore: 1600, colorVar: '--tier-diamond',     shieldGames: 3, milestoneCoins: 500 },
-      { id: 'master',      name: '大師', minScore: 1850, colorVar: '--tier-master',      shieldGames: 3, milestoneCoins: 800 },
-      { id: 'grandmaster', name: '宗師', minScore: 2100, colorVar: '--tier-grandmaster', shieldGames: 0, milestoneCoins: 1200, topRankBadge: 10 }
+      { id: 'bronze', name: '青銅', minScore: 0, colorVar: '--tier-bronze', shieldGames: 0, milestoneCoins: 0 },
+      { id: 'silver', name: '白銀', minScore: 1000, colorVar: '--tier-silver', shieldGames: 2, milestoneCoins: 100 },
+      { id: 'gold', name: '黃金', minScore: 1200, colorVar: '--tier-gold', shieldGames: 2, milestoneCoins: 200 },
+      { id: 'platinum', name: '鉑金', minScore: 1400, colorVar: '--tier-platinum', shieldGames: 2, milestoneCoins: 350 },
+      { id: 'diamond', name: '鑽石', minScore: 1600, colorVar: '--tier-diamond', shieldGames: 3, milestoneCoins: 500 },
+      { id: 'master', name: '大師', minScore: 1850, colorVar: '--tier-master', shieldGames: 3, milestoneCoins: 800 },
+      { id: 'grandmaster', name: '宗師', minScore: 2100, colorVar: '--tier-grandmaster', shieldGames: 0, milestoneCoins: 1200 }
     ]
   },
-
   MATCHMAKING: {
     initialRange: 100,
     expandStep: 50,
@@ -142,10 +135,9 @@ const RAW_CONFIG = {
     customRoomCodeLength: 6,
     customRoomCodeChars: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   },
-
   LEADERBOARDS: {
     rank_1v1: { id: 'rank_1v1', label: '雙人天梯', sortKey: 'sortScore', minGames: 5 },
-    rank_3p:  { id: 'rank_3p',  label: '三人混戰', sortKey: 'sortScore', minGames: 5 },
+    rank_3p: { id: 'rank_3p', label: '三人混戰', sortKey: 'sortScore', minGames: 5 },
     daily_puzzle: {
       id: 'daily_puzzle',
       label: '每日解謎',
@@ -154,10 +146,9 @@ const RAW_CONFIG = {
       bounds: { maxStreak: 9999, maxSolved: 99999, maxAvgTimeMs: 999999 }
     },
     winrate: { id: 'winrate', label: '勝率榜', sortKey: 'sortScore', minGames: 15 },
-    streak:  { id: 'streak',  label: '連勝榜', sortKey: 'sortScore', minStreak: 2 },
-    wealth:  { id: 'wealth',  label: '收藏榜', sortKey: 'sortScore', minOwned: 1 }
+    streak: { id: 'streak', label: '連勝榜', sortKey: 'sortScore', minStreak: 2 },
+    wealth: { id: 'wealth', label: '收藏榜', sortKey: 'sortScore', minOwned: 1 }
   },
-
   ECONOMY: {
     initialCoins: 100,
     maxSingleWriteDelta: 2000,
@@ -167,35 +158,25 @@ const RAW_CONFIG = {
       rankedWin3p: 55,
       streakBonusPerWin: 5,
       streakBonusCap: 25,
-      aiFillComplete: 10,
-      aiFillWin: 15,
+      aiFillComplete: 20,
+      aiFillWin: 0,
       customComplete: 10,
       customDailyCap: 60,
       dailyPuzzleClear: 50,
       dailyPuzzleFlawlessBonus: 20
-    },
-    prices: {
-      piece:  { common: 150, rare: 320, epic: 600 },
-      vanish: { common: 180, rare: 360, epic: 650 },
-      line:   { common: 150, rare: 300, epic: 550 },
-      frame:  { common: 200, rare: 400, epic: 700 },
-      theme:  { common: 220, rare: 420, epic: 750 },
-      audio:  { common: 180, rare: 350, epic: 600 }
     }
   },
-
   DAILY_TASKS: {
     dailyCount: 3,
     pool: [
-      { id: 'play_any_2',    eventType: 'MATCH_FINISHED',       targetCount: 2, rewardCoins: 30, label: '完成 2 場任意連線對局' },
-      { id: 'win_1v1_1',     eventType: 'MATCH_WIN_1V1',        targetCount: 1, rewardCoins: 40, label: '贏得 1 場雙人排位賽' },
-      { id: 'play_3p_1',     eventType: 'MATCH_PLAY_3P',        targetCount: 1, rewardCoins: 35, label: '完成 1 場三人混戰' },
-      { id: 'win_3p_1',      eventType: 'MATCH_WIN_3P',         targetCount: 1, rewardCoins: 55, label: '在三人混戰中獲勝 1 次' },
-      { id: 'daily_puzzle',  eventType: 'DAILY_PUZZLE_CLEARED', targetCount: 1, rewardCoins: 40, label: '解開今日每日解謎' },
-      { id: 'vanish_kill_1', eventType: 'HIT_EXPIRED_WIN',      targetCount: 1, rewardCoins: 45, label: '趁對手棋子剛消失時佔領該格獲勝' }
+      { id: 'play_any_2', eventType: 'MATCH_FINISHED', targetCount: 2, rewardCoins: 30, label: '完成 2 場任意連線對局' },
+      { id: 'win_1v1_1', eventType: 'MATCH_WIN_1V1', targetCount: 1, rewardCoins: 40, label: '贏得 1 場雙人排位賽' },
+      { id: 'play_3p_1', eventType: 'MATCH_PLAY_3P', targetCount: 1, rewardCoins: 35, label: '完成 1 場三人混戰' },
+      { id: 'win_3p_1', eventType: 'MATCH_WIN_3P', targetCount: 1, rewardCoins: 55, label: '在三人混戰中獲勝 1 次' },
+      { id: 'daily_puzzle', eventType: 'DAILY_PUZZLE_CLEARED', targetCount: 1, rewardCoins: 40, label: '解開今日每日解謎' },
+      { id: 'vanish_kill_1', eventType: 'HIT_EXPIRED_WIN', targetCount: 1, rewardCoins: 45, label: '趁對手棋子剛消失時佔領該格獲勝' }
     ]
   },
-
   ACHIEVEMENTS: [
     {
       id: 'ach_first_win',
@@ -262,30 +243,26 @@ const RAW_CONFIG = {
       rewardCoins: 150
     }
   ],
-
   COSMETIC_SLOTS: {
-    entitySynced: ['piece', 'vanish', 'line', 'frame', 'title'],
+    entitySynced: ['piece', 'vanish', 'line', 'frame'],
     environmentLocal: ['theme', 'audio'],
     defaults: {
       piece: 'piece_default',
       vanish: 'vanish_default',
       line: 'line_default',
       frame: 'frame_default',
-      title: 'title_none',
       theme: 'theme_obsidian',
       audio: 'audio_crystal'
     }
   },
-
   AI_PROFILES: {
     lv1: { id: 'lv1', label: '入門', maxDepth: 1, timeBudgetMs: 120, blunderRate: 0.75, thinkDelayMs: [280, 520] },
     lv2: { id: 'lv2', label: '初階', maxDepth: 2, timeBudgetMs: 220, blunderRate: 0.35, thinkDelayMs: [350, 700] },
     lv3: { id: 'lv3', label: '進階', maxDepth: 5, timeBudgetMs: 550, blunderRate: 0.12, thinkDelayMs: [450, 950] },
-    lv4: { id: 'lv4', label: '大師', maxDepth: 9, timeBudgetMs: 1200, blunderRate: 0.0,  thinkDelayMs: [550, 1200] },
+    lv4: { id: 'lv4', label: '大師', maxDepth: 9, timeBudgetMs: 1200, blunderRate: 0.0, thinkDelayMs: [550, 1200] },
     precompute: { maxDepth: 8, timeBudgetMs: 900 },
-    analysis:   { maxDepth: 7, timeBudgetMs: 450 }
+    analysis: { maxDepth: 7, timeBudgetMs: 450 }
   },
-
   HUB: {
     topLimit: 50,
     cacheTtlMs: 30_000,
@@ -317,11 +294,4 @@ export function getTaiwanDateKey(serverNowMs = Date.now()) {
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-export function getDailyPuzzleIndex(puzzleCount, serverNowMs = Date.now()) {
-  if (!puzzleCount || puzzleCount <= 0) return 0;
-  const twMs = serverNowMs + CONFIG.APP.timezoneOffsetHours * 3_600_000;
-  const daysSinceEpoch = Math.floor((twMs - CONFIG.APP.epochDateUtcMs) / 86_400_000);
-  return ((daysSinceEpoch % puzzleCount) + puzzleCount) % puzzleCount;
 }
