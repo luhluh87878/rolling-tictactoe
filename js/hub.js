@@ -227,7 +227,108 @@ async function renderRanksView(forceRefresh = false) {
       return;
     }
     playSfx('ui_click');
+/* ---------- 排行榜視圖 ---------- */
+function getBoardEligibilityHint(boardId) {
+  if (boardId === 'rank_1v1') return '需完成 5 場雙人線上排位賽';
+  if (boardId === 'rank_3p') return '需完成 5 場三人線上排位賽';
+  if (boardId === 'daily_puzzle') return '需通關至少 1 次每日殘局';
+  if (boardId === 'winrate') return '需累積 15 場線上排位賽';
+  if (boardId === 'streak') return '需在排位賽達成至少 2 連勝';
+  if (boardId === 'wealth') return '需在商店收藏至少 1 件造型';
+  return '累積戰績即可入榜';
+}
+
+async function fetchLeaderboardRows(boardId, forceRefresh = false) {
+  const cached = boardCache.get(boardId);
+  const now = Date.now();
+  if (!forceRefresh && cached && now - cached.fetchedAt < CONFIG.HUB.cacheTtlMs) {
+    return cached.rows;
+  }
+  if (!fbDb) return [];
+  const snap = await fbDb
+    .ref(`leaderboards/${boardId}`)
+    .orderByChild('sortScore')
+    .limitToLast(CONFIG.HUB.topLimit * 2)
+    .once('value');
+  const rows = [];
+  if (snap.exists()) {
+    snap.forEach((child) => {
+      const val = child.val();
+      if (!val || val.isGoogle !== true) {
+        // 自動清理先前匿名訪客殘留在榜上的舊資料
+        fbDb.ref(`leaderboards/${boardId}/${child.key}`).remove().catch(() => {});
+        return;
+      }
+      if (boardId === 'wealth' && (val.ownedCount || 0) < (CONFIG.LEADERBOARDS.wealth.minOwned ?? 1)) {
+        return;
+      }
+      rows.push({ uid: child.key, ...val });
+    });
+  }
+  rows.sort((a, b) => {
+    const diff = (b.sortScore || 0) - (a.sortScore || 0);
+    if (diff !== 0) return diff;
+    if (boardId === 'wealth') {
+      if ((b.ownedCount || 0) !== (a.ownedCount || 0)) return (b.ownedCount || 0) - (a.ownedCount || 0);
+      if ((b.coins || 0) !== (a.coins || 0)) return (b.coins || 0) - (a.coins || 0);
+    }
+    if (boardId === 'daily_puzzle') {
+      if ((b.currentStreak || 0) !== (a.currentStreak || 0)) return (b.currentStreak || 0) - (a.currentStreak || 0);
+      if ((b.totalSolved || 0) !== (a.totalSolved || 0)) return (b.totalSolved || 0) - (a.totalSolved || 0);
+      if ((a.avgClearTimeMs || 0) !== (b.avgClearTimeMs || 0)) return (a.avgClearTimeMs || 0) - (b.avgClearTimeMs || 0);
+    }
+    if (boardId === 'winrate') {
+      if ((b.games || 0) !== (a.games || 0)) return (b.games || 0) - (a.games || 0);
+    }
+    return (a.updatedAt || 0) - (b.updatedAt || 0);
+  });
+  const trimmed = rows.slice(0, CONFIG.HUB.topLimit);
+  boardCache.set(boardId, { rows: trimmed, fetchedAt: now });
+  return trimmed;
+}
+
+async function renderRanksView(forceRefresh = false) {
+  if (!mountEl) return;
+  const boards = Object.values(CONFIG.LEADERBOARDS);
+  mountEl.innerHTML = `
+    <div class="hub-view hub-ranks">
+      <div class="hub-tabs-bar">
+        ${boards.map(b => `
+          <button class="hub-tab-btn ${b.id === activeBoardId ? 'active' : ''}" data-board="${b.id}">
+            ${escapeHtml(b.label)}
+          </button>
+        `).join('')}
+      </div>
+      <div class="ranks-toolbar">
+        <span class="ranks-meta">僅限 Google 綁定玩家 · 前 ${CONFIG.HUB.topLimit} 名</span>
+        <button class="btn-ghost btn-sm" id="btn-ranks-refresh">重新整理</button>
+      </div>
+      <div class="ranks-list" id="ranks-list-body">
+        <div class="hub-loading">載入即時榜單中…</div>
+      </div>
+      <div class="ranks-sticky-self" id="ranks-sticky-self"></div>
+    </div>
+  `;
+
+  mountEl.querySelectorAll('[data-board]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playSfx('ui_click');
+      activeBoardId = btn.dataset.board;
+      renderRanksView(false);
+    });
+  });
+
+  mountEl.querySelector('#btn-ranks-refresh')?.addEventListener('click', async () => {
+    const now = Date.now();
+    const remain = CONFIG.HUB.refreshCooldownMs - (now - lastRefreshClickAt);
+    if (remain > 0) {
+      deps.onToast(`請稍候 ${Math.ceil(remain / 1000)} 秒再重新整理`);
+      return;
+    }
+    playSfx('ui_click');
     lastRefreshClickAt = now;
+    const u = getCurrentUser();
+    if (u) await syncLeaderboards(u, Object.keys(CONFIG.LEADERBOARDS), deps.getServerNow()).catch(() => {});
     renderRanksView(true);
   });
 
@@ -250,7 +351,7 @@ function populateRanksList(boardId, rows) {
   const totalCatalog = COSMETIC_REGISTRY.filter(c => c.unlockType === 'shop').length;
 
   if (rows.length === 0) {
-    listEl.innerHTML = `<div class="hub-empty">尚無玩家達成入榜門檻</div>`;
+    listEl.innerHTML = `<div class="hub-empty">尚無已綁定 Google 玩家達成入榜門檻</div>`;
   } else {
     listEl.innerHTML = rows.map((row, idx) => {
       const rank = idx + 1;
@@ -267,6 +368,13 @@ function populateRanksList(boardId, rows) {
     }).join('');
   }
   selfEl.innerHTML = buildStickySelfBar(boardId, rows, myUid, user);
+  selfEl.querySelector('#btn-rank-go-bind')?.addEventListener('click', () => {
+    playSfx('ui_click');
+    activeProfileSubTab = 'overview';
+    const profileTabBtn = document.querySelector('#bottom-nav .nav-btn[data-tab="profile"]');
+    if (profileTabBtn) profileTabBtn.click();
+    else mountHub('profile', mountEl);
+  });
 }
 
 function formatBoardMetrics(boardId, row, totalCatalog) {
@@ -284,16 +392,26 @@ function formatBoardMetrics(boardId, row, totalCatalog) {
   if (boardId === 'streak') {
     return `<span class="metric-main">最高 ${row.maxStreak || 0} 連勝</span><span class="metric-sub">${row.bestMode === 'ffa_3p' ? '三人' : '雙人'}</span>`;
   }
-  return `<span class="metric-main">${row.sortScore || 0} 幣</span><span class="metric-sub">造型 ${row.ownedCount || 0} / ${totalCatalog}</span>`;
+  const owned = row.ownedCount || 0;
+  const coins = row.coins ?? row.totalEarned ?? 0;
+  return `<span class="metric-main">造型 ${owned} / ${totalCatalog}</span><span class="metric-sub">持有 ${coins} 幣</span>`;
 }
 
 function buildStickySelfBar(boardId, rows, myUid, user) {
   if (!user) return `<div class="self-bar-inner">登入後顯示個人排名</div>`;
+  if (user.profile?.isAnon !== false) {
+    return `
+      <div class="self-bar-inner">
+        <span>未綁定 Google（不列入排行）</span>
+        <button type="button" class="btn-primary btn-xs" id="btn-rank-go-bind">前往綁定</button>
+      </div>
+    `;
+  }
   const myIdx = rows.findIndex(r => r.uid === myUid);
   if (myIdx >= 0) {
     return `<div class="self-bar-inner"><strong>我的排名：#${myIdx + 1}</strong><span>持續對戰衝刺榜首！</span></div>`;
   }
-  return `<div class="self-bar-inner"><span>我的排名：前 ${CONFIG.HUB.topLimit} 名外</span><span>累積戰績即可入榜</span></div>`;
+  return `<div class="self-bar-inner"><span>我的排名：尚未入榜</span><span>${getBoardEligibilityHint(boardId)}</span></div>`;
 }
 
 /* ---------- 商店視圖 ---------- */
