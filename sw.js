@@ -3,7 +3,7 @@
  * 版本：v3.5.7（快取 Firebase 套件防 4G 波動斷線、強制載入最新本地 JS/CSS）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.5.7';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.5.8';
 
 const CORE_ASSETS = [
   './',
