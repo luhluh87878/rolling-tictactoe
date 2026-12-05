@@ -256,39 +256,47 @@ export function renderPiece60SVG(pieceId, seatIdx = 0) {
     `;
   }
 
-  /* ==================== 05. 量子晶格 ==================== */
+    /* ==================== 05. 量子晶格 ==================== */
   if (pieceId === 'piece_quantum_lattice') {
     if (seat === 0) {
       return `
-        <defs>
-          <linearGradient id="${uid}_q" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
-            <stop offset="50%" stop-color="currentColor" stop-opacity="0.55"/>
-            <stop offset="100%" stop-color="currentColor" stop-opacity="0.95"/>
-          </linearGradient>
-        </defs>
-        <polygon points="12,16 16,12 48,44 44,48" fill="url(#${uid}_q)" stroke="currentColor" stroke-width="1.6"/>
-        <polygon points="44,12 48,16 16,48 12,44" fill="url(#${uid}_q)" stroke="currentColor" stroke-width="1.6"/>
-        <path d="M18 18 L42 42 M42 18 L18 42" stroke="#ffffff" stroke-width="1" stroke-dasharray="2 3" opacity="0.8"/>
-        <rect class="p60-blink" x="27" y="27" width="6" height="6" transform="rotate(45 30 30)" fill="#ffffff"/>
+        <polygon points="30,11 49,30 30,49 11,30" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2.5 2.5" opacity="0.45"/>
+        <polygon points="13.5,13.5 32.5,27.5 46.5,46.5 27.5,32.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+        <polygon points="46.5,13.5 32.5,32.5 13.5,46.5 27.5,27.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+        <path d="M16 16 L44 44 M44 16 L16 44" stroke="#ffffff" stroke-width="1" opacity="0.55"/>
+        <circle cx="13.5" cy="13.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="46.5" cy="13.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="13.5" cy="46.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="46.5" cy="46.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle class="p60-blink" cx="30" cy="30" r="2.8" fill="#ffffff" stroke="currentColor" stroke-width="1.4"/>
       `;
     }
     if (seat === 1) {
       return `
-        <circle cx="30" cy="30" r="17.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="3.6"/>
-        <circle cx="30" cy="30" r="12" fill="none" stroke="#ffffff" stroke-width="1.4" opacity="0.7"/>
-        <path d="M18 30 H42 M30 18 V42" stroke="currentColor" stroke-width="1" opacity="0.45"/>
-        <circle class="p60-blink" cx="25" cy="25" r="2" fill="#ffffff"/>
-        <circle class="p60-blink" cx="35" cy="35" r="1.8" fill="#ffffff"/>
+        <circle cx="30" cy="30" r="19.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2.5 2.5" opacity="0.45"/>
+        <path fill-rule="evenodd" d="M30 13 L42 18 L47 30 L42 42 L30 47 L18 42 L13 30 L18 18 Z M30 18.8 L22.1 22.1 L18.8 30 L22.1 37.9 L30 41.2 L37.9 37.9 L41.2 30 L37.9 22.1 Z"
+          fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M42 18 L37.9 22.1 M42 42 L37.9 37.9 M18 42 L22.1 37.9 M18 18 L22.1 22.1" stroke="#ffffff" stroke-width="1.1" opacity="0.6"/>
+        <circle cx="30" cy="13" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="47" cy="30" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="30" cy="47" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="13" cy="30" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+        <circle class="p60-blink" cx="30" cy="30" r="2.2" fill="#ffffff" opacity="0.85"/>
       `;
     }
     return `
-      <polygon points="30,9 51,47 9,47" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
-      <path d="M30 9 L30 47 M19.5 28 H40.5" stroke="#ffffff" stroke-width="1.1" opacity="0.55"/>
-      <polygon points="30,19 41,40 19,40" fill="none" stroke="#ffffff" stroke-width="1.4" opacity="0.8"/>
-      <circle class="p60-blink" cx="30" cy="34.5" r="2.6" fill="#ffffff"/>
+      <polygon points="30,7.5 52.5,47.5 7.5,47.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2.5 2.5" opacity="0.45"/>
+      <path fill-rule="evenodd" d="M30 10.5 L50 45.5 L10 45.5 Z M30 19.5 L17.8 41 L42.2 41 Z"
+        fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M30 10.5 L30 19.5 M50 45.5 L42.2 41 M10 45.5 L17.8 41" stroke="#ffffff" stroke-width="1.1" opacity="0.65"/>
+      <polygon points="30,41 23.9,30.2 36.1,30.2" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.65"/>
+      <circle cx="30" cy="10.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+      <circle cx="50" cy="45.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+      <circle cx="10" cy="45.5" r="2.1" fill="#ffffff" stroke="currentColor" stroke-width="1.3"/>
+      <circle class="p60-blink" cx="30" cy="34.5" r="2.2" fill="#ffffff" opacity="0.9"/>
     `;
   }
+
 
   /* ==================== 06. 數據暴君 ==================== */
   if (pieceId === 'piece_data_tyrant') {
