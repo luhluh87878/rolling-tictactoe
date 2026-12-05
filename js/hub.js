@@ -17,6 +17,7 @@ import {
   claimAchievement,
   updateNickname,
   linkGoogleAccount,
+  signInWithGoogleDirect,
   switchToExistingGoogleCredential,
   syncLeaderboards
 } from './account.js';
