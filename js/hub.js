@@ -157,78 +157,7 @@ function renderCurrentTab() {
   else if (activeTab === 'profile') renderProfileView();
 }
 
-/* ---------- 排行榜視圖 ---------- */
-async function fetchLeaderboardRows(boardId, forceRefresh = false) {
-  const cached = boardCache.get(boardId);
-  const now = Date.now();
-  if (!forceRefresh && cached && now - cached.fetchedAt < CONFIG.HUB.cacheTtlMs) {
-    return cached.rows;
-  }
-  if (!fbDb) return [];
-  const snap = await fbDb
-    .ref(`leaderboards/${boardId}`)
-    .orderByChild('sortScore')
-    .limitToLast(CONFIG.HUB.topLimit)
-    .once('value');
-  const rows = [];
-  if (snap.exists()) {
-    snap.forEach((child) => rows.push({ uid: child.key, ...child.val() }));
-  }
-  rows.sort((a, b) => {
-    const diff = (b.sortScore || 0) - (a.sortScore || 0);
-    if (diff !== 0) return diff;
-    if (boardId === 'daily_puzzle') {
-      if ((b.currentStreak || 0) !== (a.currentStreak || 0)) return (b.currentStreak || 0) - (a.currentStreak || 0);
-      if ((b.totalSolved || 0) !== (a.totalSolved || 0)) return (b.totalSolved || 0) - (a.totalSolved || 0);
-      if ((a.avgClearTimeMs || 0) !== (b.avgClearTimeMs || 0)) return (a.avgClearTimeMs || 0) - (b.avgClearTimeMs || 0);
-    }
-    return (a.updatedAt || 0) - (b.updatedAt || 0);
-  });
-  boardCache.set(boardId, { rows, fetchedAt: now });
-  return rows;
-}
 
-async function renderRanksView(forceRefresh = false) {
-  if (!mountEl) return;
-  const boards = Object.values(CONFIG.LEADERBOARDS);
-  mountEl.innerHTML = `
-    <div class="hub-view hub-ranks">
-      <div class="hub-tabs-bar">
-        ${boards.map(b => `
-          <button class="hub-tab-btn ${b.id === activeBoardId ? 'active' : ''}" data-board="${b.id}">
-            ${escapeHtml(b.label)}
-          </button>
-        `).join('')}
-      </div>
-      <div class="ranks-toolbar">
-        <span class="ranks-meta">即時前 ${CONFIG.HUB.topLimit} 名</span>
-        <button class="btn-ghost btn-sm" id="btn-ranks-refresh">重新整理</button>
-      </div>
-      <div class="ranks-list" id="ranks-list-body">
-        <div class="hub-loading">載入即時榜單中…</div>
-      </div>
-      <div class="ranks-sticky-self" id="ranks-sticky-self"></div>
-    </div>
-  `;
-
-  mountEl.querySelectorAll('[data-board]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      playSfx('ui_click');
-      activeBoardId = btn.dataset.board;
-      renderRanksView(false);
-    });
-  });
-
-  mountEl.querySelector('#btn-ranks-refresh')?.addEventListener('click', () => {
-    const now = Date.now();
-    const remain = CONFIG.HUB.refreshCooldownMs - (now - lastRefreshClickAt);
-    if (remain > 0) {
-      deps.onToast(`請稍候 ${Math.ceil(remain / 1000)} 秒再重新整理`);
-      return;
-    }
-    playSfx('ui_click');
-    lastRefreshClickAt = now;
-    renderRanksView(true);
 /* ---------- 排行榜視圖 ---------- */
 function getBoardEligibilityHint(boardId) {
   if (boardId === 'rank_1v1') return '需完成 5 場雙人線上排位賽';
