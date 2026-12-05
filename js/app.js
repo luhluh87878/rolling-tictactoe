@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.7.0（Lv1~Lv5 難度支援、動態分段補位與 50 分刻度勝率埋點、謎題提示不計均時、覆盤進度防逾時）
+ * 版本：v3.8.0（貝氏先驗平滑勝率曲線動態指派 AI 難度、10% 鄰近探針抽樣、連敗保護與 Lv3 保底）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -79,7 +79,7 @@ import {
 import { initHub, mountHub, unmountHub } from './hub.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
-const APP_VER = CONFIG.APP.version;
+const APP_VER = '3.8.0';
 
 let activeTab = 'play';
 let lobbyModeId = 'classic_1v1';
@@ -98,6 +98,7 @@ let firebaseReconnectPromise = null;
 let resolveInitialAuth = null;
 const initialAuthPromise = new Promise((resolve) => { resolveInitialAuth = resolve; });
 let cloudAiThresholds = null;
+const cloudAiWinrates = { classic_1v1: null, ffa_3p: null };
 
 let cachedDailyPuzzle = null;
 let generatingDailyPromise = null;
@@ -139,7 +140,12 @@ function syncUserChromeUI(user) {
   }
 }
 
-/* ---------- 排位 AI 補位：依積分平滑過渡區間與連敗保護動態挑選難度 ---------- */
+/* ==========================================================================
+ * 貝氏先驗平滑勝率指派引擎（N0=12 虛擬場次 + 相鄰分數桶核加權 + 10% 鄰近探針）
+ * ========================================================================== */
+const BAYESIAN_PRIOR_MATCHES = 12;
+const PROBE_EPSILON = 0.10;
+
 function getConsecutiveLossesForMode(user, modeId) {
   const historyObj = user?.history;
   if (!historyObj || typeof historyObj !== 'object') return 0;
@@ -154,6 +160,67 @@ function getConsecutiveLossesForMode(user, modeId) {
   return streak;
 }
 
+function computePriorWinRate(modeId, aiLevel, score, cal) {
+  // 雙人目標勝率 50%、三人混戰理論均等勝率 33.3%
+  const targetWr = modeId === 'ffa_3p' ? (1 / 3) : 0.50;
+  const ratio = (1 - targetWr) / targetWr;
+
+  const lv4Mid = ((cal.lv4StartScore ?? 1100) + (cal.lv4FullScore ?? 1200)) / 2 + 110;
+  const lv5Mid = ((cal.lv5StartScore ?? 1350) + (cal.lv5FullScore ?? 1450)) / 2 + 80;
+  const lv3Mid = (cal.lv4StartScore ?? 1100) - 80;
+
+  const midMap = { lv3: lv3Mid, lv4: lv4Mid, lv5: lv5Mid };
+  const mid = midMap[aiLevel] ?? lv3Mid;
+  const exponent = -(score - mid) / 140;
+  return 1 / (1 + ratio * Math.exp(exponent));
+}
+
+function getPosteriorWinRate(modeId, aiLevel, score, cal) {
+  const targetWr = modeId === 'ffa_3p' ? (1 / 3) : 0.50;
+  const priorWr = computePriorWinRate(modeId, aiLevel, score, cal);
+  const modeTelemetry = cloudAiWinrates[modeId]?.[aiLevel];
+  if (!modeTelemetry || typeof modeTelemetry !== 'object') {
+    return priorWr;
+  }
+
+  const bucketSize = cal.scoreBucketSize || 50;
+  const centerBucket = Math.floor(Math.max(0, score) / bucketSize) * bucketSize;
+  const kernel = [
+    { bucket: centerBucket - bucketSize, weight: 0.5 },
+    { bucket: centerBucket, weight: 1.0 },
+    { bucket: centerBucket + bucketSize, weight: 0.5 }
+  ];
+
+  let weightedGames = 0;
+  let weightedWins = 0;
+
+  for (const { bucket, weight } of kernel) {
+    const rec = modeTelemetry[String(bucket)];
+    if (!rec || typeof rec !== 'object') continue;
+    const g = Math.max(0, Number(rec.games) || 0);
+    if (g <= 0) continue;
+    const w = Math.max(0, Number(rec.wins) || 0);
+    const d = Math.max(0, Number(rec.draws) || 0);
+    // 和局折算為目標勝率等值貢獻，避免持久和局拉低評估
+    const effWins = w + targetWr * d;
+    weightedGames += weight * g;
+    weightedWins += weight * effWins;
+  }
+
+  return (weightedWins + BAYESIAN_PRIOR_MATCHES * priorWr) / (weightedGames + BAYESIAN_PRIOR_MATCHES);
+}
+
+async function refreshAiWinratesCache(modeId) {
+  const db = activeFirebase?.db;
+  if (!db || !modeId) return;
+  try {
+    const snap = await db.ref(`telemetry/ai_winrates/${modeId}`).once('value');
+    if (snap.exists() && typeof snap.val() === 'object') {
+      cloudAiWinrates[modeId] = snap.val();
+    }
+  } catch (_) {}
+}
+
 function pickDynamicAiFillLevel(modeId) {
   const user = getCurrentUser();
   const modeCfg = CONFIG.MODES[modeId] || CONFIG.MODES.classic_1v1;
@@ -163,42 +230,73 @@ function pickDynamicAiFillLevel(modeId) {
     ...(cloudAiThresholds && typeof cloudAiThresholds === 'object' ? cloudAiThresholds : {})
   };
 
+  const targetWr = modeId === 'ffa_3p' ? (1 / 3) : 0.50;
+  const wr3 = getPosteriorWinRate(modeId, 'lv3', score, cal);
+  const wr4 = getPosteriorWinRate(modeId, 'lv4', score, cal);
+  const wr5 = getPosteriorWinRate(modeId, 'lv5', score, cal);
+
   let level = 'lv3';
-  if (score >= cal.lv5FullScore) {
-    level = 'lv5';
-  } else if (score > cal.lv5StartScore) {
-    const span = Math.max(1, cal.lv5FullScore - cal.lv5StartScore);
-    const probLv5 = (score - cal.lv5StartScore) / span;
-    level = Math.random() < probLv5 ? 'lv5' : 'lv4';
-  } else if (score >= cal.lv4FullScore) {
-    level = 'lv4';
-  } else if (score > cal.lv4StartScore) {
-    const span = Math.max(1, cal.lv4FullScore - cal.lv4StartScore);
-    const probLv4 = (score - cal.lv4StartScore) / span;
-    level = Math.random() < probLv4 ? 'lv4' : 'lv3';
+  if (wr3 <= targetWr + 0.03) {
+    level = 'lv3';
+  } else if (wr4 <= targetWr + 0.03) {
+    if (wr4 >= targetWr - 0.04) {
+      level = 'lv4';
+    } else {
+      const denom = Math.max(0.01, wr3 - wr4);
+      const probLv4 = Math.max(0, Math.min(1, (wr3 - targetWr) / denom));
+      level = Math.random() < probLv4 ? 'lv4' : 'lv3';
+    }
+  } else {
+    if (wr5 >= targetWr - 0.04) {
+      level = 'lv5';
+    } else {
+      const denom = Math.max(0.01, wr4 - wr5);
+      const probLv5 = Math.max(0, Math.min(1, (wr4 - targetWr) / denom));
+      level = Math.random() < probLv5 ? 'lv5' : 'lv4';
+    }
   }
 
-  // 防挫敗保護：該模式近期 2 連敗以上自動降 1 階（最低保底 Lv3 進階）
+  // 防挫敗保護：近期 2 連敗以上自動降 1 階（最低保底 Lv3 進階），且關閉探針抽樣
   const loseStreak = getConsecutiveLossesForMode(user, modeId);
   if (loseStreak >= 2) {
     if (level === 'lv5') level = 'lv4';
     else if (level === 'lv4') level = 'lv3';
+    return level;
   }
+
+  // ε-greedy 10% 鄰近難度探針抽樣，持續為高一階難度累積實戰勝率樣本
+  if (Math.random() < PROBE_EPSILON) {
+    if (level === 'lv3') level = 'lv4';
+    else if (level === 'lv4') level = 'lv5';
+  }
+
   return level;
 }
 
-/* ---------- 50 分刻度 AI 勝率數線匿名統計埋點 ---------- */
+/* ---------- 50 分刻度 AI 勝率數線匿名統計埋點（同步更新本地快取） ---------- */
 function recordAiMatchTelemetry(modeId, aiProfile, isWin, isDraw) {
   const db = activeFirebase?.db;
   const user = getCurrentUser();
   const modeCfg = CONFIG.MODES[modeId];
-  if (!db || !user || !modeCfg || !aiProfile) return;
+  if (!user || !modeCfg || !aiProfile) return;
 
   const score = user.ratings?.[modeCfg.ratingKey]?.score ?? CONFIG.RATING.initialScore;
   const bucketSize = CONFIG.AI_FILL_CALIBRATION?.scoreBucketSize || 50;
   const scoreBucket = Math.floor(Math.max(0, score) / bucketSize) * bucketSize;
-  const ref = db.ref(`telemetry/ai_winrates/${modeId}/${aiProfile}/${scoreBucket}`);
+  const bucketKey = String(scoreBucket);
 
+  // 即時更新本地快取，確保同工作階段下一場立即反映最新戰績
+  cloudAiWinrates[modeId] = cloudAiWinrates[modeId] || {};
+  cloudAiWinrates[modeId][aiProfile] = cloudAiWinrates[modeId][aiProfile] || {};
+  const localRec = cloudAiWinrates[modeId][aiProfile][bucketKey] || { games: 0, wins: 0, draws: 0 };
+  cloudAiWinrates[modeId][aiProfile][bucketKey] = {
+    games: (localRec.games || 0) + 1,
+    wins: (localRec.wins || 0) + (isWin ? 1 : 0),
+    draws: (localRec.draws || 0) + (isDraw ? 1 : 0)
+  };
+
+  if (!db) return;
+  const ref = db.ref(`telemetry/ai_winrates/${modeId}/${aiProfile}/${bucketKey}`);
   ref.transaction((cur) => {
     const base = cur && typeof cur === 'object' ? cur : { games: 0, wins: 0, draws: 0 };
     return {
@@ -528,7 +626,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
     const isAiFill = Boolean(session.isAiFill);
     const aiLabel = CONFIG.AI_PROFILES?.[session.aiProfile]?.label || session.aiProfile.toUpperCase();
 
-    // 寫入 50 分刻度勝率數線匿名統計
+    // 寫入 50 分刻度勝率數線匿名統計並同步本地快取
     recordAiMatchTelemetry(session.modeId, session.aiProfile, isWin, isDraw);
 
     let aiFillCoins = 0;
@@ -610,7 +708,6 @@ function initWorker() {
       const entry = pendingWorkerReqs.get(reqId);
       if (!entry) return;
       if (type === 'PROGRESS') {
-        // 收到進度回報時自動刷新逾時保護，避免長局大師級深度分析中途被誤殺
         if (entry.timer && entry.timeoutMs > 0) {
           clearTimeout(entry.timer);
           entry.timer = setTimeout(() => {
@@ -1837,12 +1934,15 @@ function bindFirebaseServices(fb, isReconnect = false) {
   firebaseBound = true;
   activeFirebase = fb;
 
-  // 非阻塞讀取雲端勝率數線校準門檻（若有設定則動態覆寫初始門檻）
+  // 非阻塞讀取雲端校準門檻與各分段 AI 勝率曲線（貝氏平滑基準）
   fb.db.ref('config/aiThresholds').once('value').then((snap) => {
     if (snap.exists() && typeof snap.val() === 'object') {
       cloudAiThresholds = snap.val();
     }
   }).catch(() => {});
+
+  refreshAiWinratesCache('classic_1v1');
+  refreshAiWinratesCache('ffa_3p');
 
   initNetwork(fb, {
     onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
@@ -1862,6 +1962,7 @@ function bindFirebaseServices(fb, isReconnect = false) {
           aiBtn.onclick = async () => {
             await leaveQueue();
             closeModal();
+            await refreshAiWinratesCache(q.modeId);
             const chosenLv = pickDynamicAiFillLevel(q.modeId);
             startLocalAiSession(q.modeId, chosenLv, 0, { isAiFill: true });
           };
@@ -1878,6 +1979,7 @@ function bindFirebaseServices(fb, isReconnect = false) {
       document.getElementById('btn-accept-ai-fill').onclick = async () => {
         await leaveQueue();
         closeModal();
+        await refreshAiWinratesCache(modeId);
         const chosenLv = pickDynamicAiFillLevel(modeId);
         startLocalAiSession(modeId, chosenLv, 0, { isAiFill: true });
       };
