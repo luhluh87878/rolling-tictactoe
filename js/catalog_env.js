@@ -263,7 +263,7 @@ export const THEME_CATALOG = [
     `
   },
 
-  /* 5. 木質桌遊風 (Wooden Boardgame) */
+    /* 5. 木質桌遊風 (Wooden Boardgame) */
   {
     id: 'theme_emerald_realm',
     slot: 'theme',
@@ -271,67 +271,78 @@ export const THEME_CATALOG = [
     price: 500,
     name: '檜木雅弈',
     styleTag: '木質桌遊風',
-    colorScheme: 'light',
-    desc: '溫潤檜木紋理、雕刻凹槽棋格與星位黑點，還原實體棋盤觸感。',
+    colorScheme: 'dark',
+    desc: '溫潤檜木紋理、細膩墨線棋盤與星位點，還原實體桌遊觸感。',
     vars: {
-      '--bg-app': '#26170c',
-      '--bg-surface': '#3b2414',
-      '--bg-cell': '#d4a66a',
-      '--bg-cell-hover': '#e2b87e',
+      '--bg-app': '#1a1009',
+      '--bg-surface': '#26180e',
+      '--bg-cell': '#332013',
+      '--bg-cell-hover': '#452b1a',
       '--accent': '#f59e0b',
-      '--p1-color': '#1e3a8a',
-      '--p1-glow': 'rgba(30, 58, 138, 0.35)',
-      '--p2-color': '#b91c1c',
-      '--p2-glow': 'rgba(185, 28, 28, 0.35)',
-      '--p3-color': '#065f46',
-      '--p3-glow': 'rgba(6, 95, 70, 0.35)'
+      '--p1-color': '#60a5fa',
+      '--p1-glow': 'rgba(96, 165, 250, 0.45)',
+      '--p2-color': '#fb7185',
+      '--p2-glow': 'rgba(251, 113, 133, 0.45)',
+      '--p3-color': '#fbbf24',
+      '--p3-glow': 'rgba(251, 191, 36, 0.45)'
     },
-    bgFx: 'radial-gradient(circle at 50% 25%, rgba(245,158,11,0.12), transparent 60%), repeating-linear-gradient(90deg, rgba(0,0,0,0.08) 0 2px, transparent 2px 16px)',
-    grid: { gap: '2px', radius: '2px', wrapperPad: '9px' },
+    bgFx: 'radial-gradient(circle at 50% 18%, rgba(217,155,78,0.14), transparent 58%), repeating-linear-gradient(90deg, rgba(0,0,0,0.08) 0 2px, transparent 2px 18px)',
+    grid: { gap: '0px', radius: '0px', wrapperPad: '8px' },
+    preview: {
+      frameBg: 'linear-gradient(160deg, #59371c, #3b2210)',
+      boardBg: 'repeating-linear-gradient(4deg, rgba(110,60,20,0.06) 0 2px, transparent 2px 8px), linear-gradient(170deg, #dec092 0%, #cca36a 100%)',
+      lineColor: 'rgba(66, 35, 12, 0.48)',
+      p1Color: '#162d6b',
+      p2Color: '#b91c1c',
+      p3Color: '#065f46'
+    },
     themeCss: `
       :root[data-theme="theme_emerald_realm"] .top-bar,
       :root[data-theme="theme_emerald_realm"] .bottom-nav,
       :root[data-theme="theme_emerald_realm"] .lobby-card,
-      :root[data-theme="theme_emerald_realm"] .seat-plaque,
-      :root[data-theme="theme_emerald_realm"] .modal-card,
-      :root[data-theme="theme_emerald_realm"] .drawer-sheet {
-        color: #fef3c7;
-        border-color: rgba(245, 194, 122, 0.25);
+      :root[data-theme="theme_emerald_realm"] .seat-plaque {
+        border-color: rgba(222, 184, 135, 0.22);
       }
       :root[data-theme="theme_emerald_realm"] .board-wrapper {
-        background: linear-gradient(160deg, #5c381c, #3d2310);
-        border: 2px solid #8c582c;
+        padding: 8px;
+        background: linear-gradient(160deg, #5c391d, #3b2210);
+        border: 1.5px solid #8c5a30;
         border-radius: 10px;
-        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 232, 196, 0.3);
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 236, 206, 0.28);
       }
       :root[data-theme="theme_emerald_realm"] .board-grid {
-        gap: 2px;
-        background: #523015;
-        padding: 2px;
-        border-radius: 4px;
+        gap: 0;
+        border-radius: 3px;
+        overflow: hidden;
+        border: 1.2px solid rgba(58, 30, 10, 0.72);
+        box-shadow: inset 0 2px 6px rgba(58, 30, 10, 0.28);
+        background:
+          repeating-linear-gradient(4deg, rgba(110, 60, 20, 0.06) 0 2px, transparent 2px 8px),
+          linear-gradient(170deg, #dec092 0%, #cca36a 100%);
       }
       :root[data-theme="theme_emerald_realm"] .cell {
-        border-radius: 2px;
-        border: 1px solid rgba(92, 53, 20, 0.45);
-        background:
-          repeating-linear-gradient(3deg, rgba(120, 68, 24, 0.08) 0 2px, transparent 2px 7px),
-          linear-gradient(180deg, #dfb47b 0%, #cc9b5c 100%);
-        box-shadow: inset 0 1px 0 rgba(255, 246, 228, 0.48), inset 0 -1px 2px rgba(72, 38, 12, 0.32);
+        border-radius: 0;
+        background: transparent;
+        border: 0.5px solid rgba(66, 35, 12, 0.42);
+        box-shadow: none;
       }
       :root[data-theme="theme_emerald_realm"] .cell:not(:disabled):hover {
-        background: linear-gradient(180deg, #e8c28e 0%, #d8aa6d 100%);
+        background: rgba(255, 248, 231, 0.28);
       }
+      :root[data-theme="theme_emerald_realm"] .cell.p1 { color: #162d6b; }
+      :root[data-theme="theme_emerald_realm"] .cell.p2 { color: #b91c1c; }
+      :root[data-theme="theme_emerald_realm"] .cell.p3 { color: #065f46; }
       :root[data-theme="theme_emerald_realm"] .cell .piece-slot {
-        filter: drop-shadow(0 2px 1.8px rgba(45, 22, 5, 0.55));
+        filter: drop-shadow(0 1.5px 1px rgba(45, 20, 4, 0.42));
       }
     `,
     boardOverlaySvg: `
-      <g fill="#45250c" opacity="0.72">
-        <circle cx="50" cy="50" r="1.15"/>
-        <circle cx="31" cy="31" r="0.95"/>
-        <circle cx="69" cy="31" r="0.95"/>
-        <circle cx="31" cy="69" r="0.95"/>
-        <circle cx="69" cy="69" r="0.95"/>
+      <g fill="#42230c" opacity="0.72">
+        <circle cx="20" cy="20" r="0.95"/>
+        <circle cx="80" cy="20" r="0.95"/>
+        <circle cx="20" cy="80" r="0.95"/>
+        <circle cx="80" cy="80" r="0.95"/>
+        <circle cx="50" cy="50" r="0.85" opacity="0.5"/>
       </g>
     `
   },
