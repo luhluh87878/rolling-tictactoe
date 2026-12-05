@@ -243,12 +243,31 @@ export function initAccount(firebaseServices = null) {
 }
 
 export async function linkGoogleAccount() {
-  if (!fbAuth || !fbAuth.currentUser || !GoogleProviderClass) {
-    return { status: 'error', message: '目前處於離線模式，無法綁定帳號' };
+  if ((!fbAuth || !GoogleProviderClass) && typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
+    await window.__reconnectFirebase();
+  }
+  if (!fbAuth || !GoogleProviderClass) {
+    const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
+    return { status: 'error', message: `無法連線至雲端服務，請確認網路後重試${detail}` };
   }
 
   const provider = new GoogleProviderClass();
   try {
+    // 若重連後已自動恢復原本的 Google 登入狀態
+    if (fbAuth.currentUser && !fbAuth.currentUser.isAnonymous) {
+      const uid = fbAuth.currentUser.uid;
+      await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+      return { status: 'already_linked', uid };
+    }
+
+    // 若先前匿名登入失敗導致 currentUser 為空，直接以 Google 登入恢復雲端帳號
+    if (!fbAuth.currentUser) {
+      const res = await fbAuth.signInWithPopup(provider);
+      const uid = res.user.uid;
+      await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+      return { status: 'switched', uid };
+    }
+
     const result = await fbAuth.currentUser.linkWithPopup(provider);
     const uid = result.user.uid;
     await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
