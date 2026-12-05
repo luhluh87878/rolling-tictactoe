@@ -1,9 +1,9 @@
 /**
  * 5×5 輪轉井字棋 Service Worker (sw.js)
- * 版本：v3.2.1（納入全 60 款圖鑑模組離線快取、自動清除舊快取）
+ * 版本：v3.5.6（強制繞過瀏覽器 HTTP 磁碟快取，確保即時載入最新 JS/CSS）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.5.5';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.5.6';
 
 const CORE_ASSETS = [
   './',
@@ -27,9 +27,14 @@ const CORE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) => Promise.all(
+        CORE_ASSETS.map((url) =>
+          fetch(url, { cache: 'reload', credentials: 'same-origin' })
+            .then((res) => (res && res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      ))
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
   );
 });
 
@@ -48,11 +53,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // 僅快取同源靜態資源，Firebase 與外部 API 一律直連網路
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
