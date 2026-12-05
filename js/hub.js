@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.7.0（無分數白話診斷、雙路線對照卡、逐步單格 FIFO 推演模式與狀態自動重置守衛）
+ * 版本：v3.8.0（三人混戰推演路線以 ✕ / ○ / △ 精準區分對手）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -87,8 +87,8 @@ let authActionBusy = false;
 function createEmptyBranchState() {
   return {
     active: false,
-    type: null, // 'best' | 'played'
-    step: 0,    // 0 = 落子前, 1..steps.length = 推演第 N 步
+    type: null,
+    step: 0,
     steps: [],
     outcome: ''
   };
@@ -1005,6 +1005,7 @@ const REPLAY_PLAYER_THEMES = {
   2: { name: '玩家 2', color: 'var(--p2-color)', bg: 'rgba(251, 113, 133, 0.13)', border: 'rgba(251, 113, 133, 0.55)' },
   3: { name: '玩家 3', color: 'var(--p3-color)', bg: 'rgba(251, 191, 36, 0.13)', border: 'rgba(251, 191, 36, 0.55)' }
 };
+const SEAT_SYMBOLS = { 1: '✕', 2: '○', 3: '△' };
 const COL_LABELS = ['A', 'B', 'C', 'D', 'E'];
 
 function formatCellCoord(cell) {
@@ -1116,7 +1117,7 @@ function mountReplayDrawerShell() {
     <div class="drawer-sheet replay-sheet-stable">
       <div class="replay-header-row">
         <h4 id="replay-title-text">棋譜重播與糾正（第 0 / ${maxStep} 手）</h4>
-        <button type="button" class="btn-ghost btn-sm" id="btn-close-replay">關閉</button>
+        <button type="button" class="btn-secondary btn-sm" id="btn-close-replay">✕ 關閉</button>
       </div>
 
       <div class="replay-seat-bar" id="replay-seat-bar">
@@ -1327,9 +1328,13 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
   if (!pvObj || !Array.isArray(pvObj.steps) || pvObj.steps.length === 0) return '';
   const isBest = type === 'best';
   const isThisRouteActive = branchState.active && branchState.type === type;
+  const is3p = replayState.playerCount === 3;
+
   const stepChipsHtml = pvObj.steps.map((s) => {
     const isCurrentChip = isThisRouteActive && branchState.step === s.step;
-    const who = s.isSelf ? '我' : '對';
+    const who = s.isSelf
+      ? '我'
+      : (is3p ? (SEAT_SYMBOLS[s.player] || '對') : '對');
     const ev = s.event ? `<small class="pv-ev-tag">${escapeHtml(s.event)}</small>` : '';
     return `
       <button type="button" class="pv-step-chip ${s.isSelf ? 'is-self' : 'is-opp'} ${isCurrentChip ? 'active' : ''}" data-branch-type="${type}" data-branch-step="${s.step}">
@@ -1506,7 +1511,6 @@ function updateReplayDrawerUI() {
   const branch = replayState.branch;
   const maxStep = Math.max(0, replayState.timeline.length - 1);
 
-  // 決定當前棋盤要渲染的狀態（實戰棋譜 vs 逐步推演路線）
   let curState = replayState.timeline[replayState.step];
   if (branch.active) {
     if (branch.step === 0) {
@@ -1579,7 +1583,6 @@ function updateReplayDrawerUI() {
     gridEl.classList.toggle('is-branch-played', branch.active && branch.type === 'played');
 
     if (branch.active) {
-      // 推演模式：嚴格呈現單格真實 FIFO 輪轉結果，絕不疊加多顆棋子
       const activeStepObj = branch.step > 0 ? branch.steps[branch.step - 1] : null;
       const highlightCell = activeStepObj ? activeStepObj.cell : -1;
       const preGhostCell = branch.step === 0 && branch.type === 'best' && branch.steps[0]
@@ -1617,7 +1620,6 @@ function updateReplayDrawerUI() {
         return `<div class="${cls.join(' ')}">${pieceHtml}${badgeHtml}</div>`;
       }).join('');
     } else {
-      // 實戰棋譜模式
       const curDelta = replayState.step > 0 ? replayState.deltas[replayState.step - 1] : null;
       const newlyPlayedCell = curDelta?.type === 'move' ? curDelta.placedCell : -1;
       const moverPlayer = curDelta?.type === 'move' ? curDelta.player : 0;
