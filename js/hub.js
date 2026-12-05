@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.5.0（升級棋盤主題 3×3 實景格線預覽與風格標籤、保留全 60 款預覽與零抖動覆盤糾正）
+ * 版本：v3.5.2（完整乾淨版：Google 綁定排行過濾、收藏榜造型數排序、3×3 實景主題預覽、零抖動覆盤糾正）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -61,7 +61,7 @@ let unsubscribeAccount = null;
 const boardCache = new Map();
 let activeBoardId = 'rank_1v1';
 let lastRefreshClickAt = 0;
-let selfCalibrationDone = false;
+let lastCalibratedKey = '';
 
 const SHOP_SLOTS = [
   { id: 'piece', label: '棋子' },
@@ -86,6 +86,7 @@ let replayState = {
   open: false,
   matchId: null,
   record: null,
+  playerCount: 2,
   timeline: [],
   deltas: [],
   step: 0,
@@ -93,7 +94,10 @@ let replayState = {
   playTimer: null,
   analyzing: false,
   analysisProgress: 0,
-  analysisReport: null
+  analysisToken: 0,
+  hasTriggeredAnalysis: false,
+  analysisCache: {},
+  targetPlayer: 1
 };
 
 function getThemeStyleTag(themeId) {
@@ -108,9 +112,15 @@ export function initHub(firebaseServices, injectedDeps = {}) {
   unsubscribeAccount = subscribeAccount((user) => {
     const badgeCount = getUnclaimedRewardCount(user, deps.getServerNow());
     deps.onBadgeCountChange(badgeCount);
-    if (user && fbDb && !selfCalibrationDone) {
-      selfCalibrationDone = true;
-      syncLeaderboards(user, Object.keys(CONFIG.LEADERBOARDS), deps.getServerNow()).catch(() => {});
+    if (user && fbDb) {
+      const uid = getCurrentUid() || '';
+      const boundFlag = user.profile?.isAnon === false ? 'google' : 'anon';
+      const calibKey = `${uid}_${boundFlag}`;
+      if (lastCalibratedKey !== calibKey) {
+        lastCalibratedKey = calibKey;
+        boardCache.clear();
+        syncLeaderboards(user, Object.keys(CONFIG.LEADERBOARDS), deps.getServerNow()).catch(() => {});
+      }
     }
     if (activeTab && mountEl) renderCurrentTab();
   });
@@ -157,7 +167,6 @@ function renderCurrentTab() {
   else if (activeTab === 'profile') renderProfileView();
 }
 
-
 /* ---------- 排行榜視圖 ---------- */
 function getBoardEligibilityHint(boardId) {
   if (boardId === 'rank_1v1') return '需完成 5 場雙人線上排位賽';
@@ -186,7 +195,6 @@ async function fetchLeaderboardRows(boardId, forceRefresh = false) {
     snap.forEach((child) => {
       const val = child.val();
       if (!val || val.isGoogle !== true) {
-        // 自動清理先前匿名訪客殘留在榜上的舊資料
         fbDb.ref(`leaderboards/${boardId}/${child.key}`).remove().catch(() => {});
         return;
       }
@@ -344,7 +352,6 @@ function buildStickySelfBar(boardId, rows, myUid, user) {
   }
   return `<div class="self-bar-inner"><span>我的排名：尚未入榜</span><span>${getBoardEligibilityHint(boardId)}</span></div>`;
 }
-
 
 /* ---------- 商店視圖 ---------- */
 function revertThemePreviewIfNeeded() {
@@ -577,13 +584,20 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
     try {
       if (actBtn.dataset.act === 'buy') {
         const res = await buyCosmetic(item.id, getCosmeticItem, deps.getServerNow());
-        if (res.ok) { playSfx('win'); deps.onToast(`成功購買【${item.name}】！`); }
-        else { playSfx('blunder'); deps.onToast('購買失敗，請確認餘額'); }
+        if (res.ok) {
+          boardCache.delete('wealth');
+          playSfx('win');
+          deps.onToast(`成功購買【${item.name}】！`);
+        } else {
+          playSfx('blunder');
+          deps.onToast('購買失敗，請確認餘額');
+        }
       } else {
         const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
         if (res.ok) {
           playSfx('ui_click');
           if (item.slot === 'theme') previewingThemeId = null;
+          if (item.slot === 'frame' || item.slot === 'title') boardCache.clear();
           deps.onToast(`已裝備【${item.name}】`);
         }
       }
@@ -652,7 +666,10 @@ function renderProfileView() {
   else if (activeProfileSubTab === 'achievements') renderAchievementsPanel(bodyEl, user);
   else if (activeProfileSubTab === 'history') renderHistoryPanel(bodyEl, user);
 
-  if (replayState.open) renderReplayDrawerContent();
+  if (replayState.open) {
+    mountReplayDrawerShell();
+    updateReplayDrawerUI();
+  }
 }
 
 function renderProfileOverview(container, user) {
@@ -727,21 +744,34 @@ function renderProfileOverview(container, user) {
 
   container.querySelector('#btn-save-nickname')?.addEventListener('click', async () => {
     const res = await updateNickname(container.querySelector('#input-nickname')?.value, deps.getServerNow());
-    if (res.ok) { playSfx('ui_click'); deps.onToast('暱稱已更新'); }
-    else deps.onToast('暱稱長度須為 1~16 字元');
+    if (res.ok) {
+      boardCache.clear();
+      playSfx('ui_click');
+      deps.onToast('暱稱已更新');
+    } else {
+      deps.onToast('暱稱長度須為 1~16 字元');
+    }
   });
 
   container.querySelector('#btn-link-google')?.addEventListener('click', async () => {
     const res = await linkGoogleAccount();
-    if (res.status === 'linked') { playSfx('win'); deps.onToast('Google 帳號綁定成功！'); }
-    else if (res.status === 'conflict') { pendingGoogleConflict = res.credential; renderProfileView(); }
-    else deps.onToast(res.message || '綁定失敗');
+    if (res.status === 'linked') {
+      boardCache.clear();
+      playSfx('win');
+      deps.onToast('Google 帳號綁定成功！');
+    } else if (res.status === 'conflict') {
+      pendingGoogleConflict = res.credential;
+      renderProfileView();
+    } else {
+      deps.onToast(res.message || '綁定失敗');
+    }
   });
 
   container.querySelector('#btn-confirm-switch-google')?.addEventListener('click', async () => {
     const cred = pendingGoogleConflict;
     pendingGoogleConflict = null;
     const res = await switchToExistingGoogleCredential(cred);
+    boardCache.clear();
     deps.onToast(res.status === 'switched' ? '已切換至既有帳號' : '切換失敗');
   });
 
@@ -795,7 +825,11 @@ function renderDailyTasksPanel(container, user) {
   container.querySelectorAll('[data-claim-task]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const res = await claimTaskReward(btn.dataset.claimTask, deps.getServerNow());
-      if (res.ok) { playSfx('win'); deps.onToast(`領取任務獎勵 +${res.grantedCoins} 時光幣`); }
+      if (res.ok) {
+        boardCache.delete('wealth');
+        playSfx('win');
+        deps.onToast(`領取任務獎勵 +${res.grantedCoins} 時光幣`);
+      }
     });
   });
 }
@@ -843,7 +877,11 @@ function renderAchievementsPanel(container, user) {
   container.querySelectorAll('[data-claim-ach]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const res = await claimAchievement(btn.dataset.claimAch, deps.getServerNow());
-      if (res.ok) { playSfx('win'); deps.onToast(`🏆 領取獎盃獎勵 +${res.grantedCoins} 時光幣`); }
+      if (res.ok) {
+        boardCache.delete('wealth');
+        playSfx('win');
+        deps.onToast(`🏆 領取獎盃獎勵 +${res.grantedCoins} 時光幣`);
+      }
     });
   });
 }
