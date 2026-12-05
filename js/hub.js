@@ -1,6 +1,6 @@
 /**
  * 部件七：多系統即時排行榜與社群商店中心 (js/hub.js)
- * 版本：v3.8.0（三人混戰推演路線以 ✕ / ○ / △ 精準區分對手）
+ * 版本：v3.9.0（支援「可更快勝」中性標籤、進入推演自動置頂抽屜捲動軸防分頁裁切）
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -1049,6 +1049,12 @@ function enterBranchPreview(type, targetStep = 1) {
     outcome: pv.outcome || ''
   };
   updateReplayDrawerUI();
+
+  // 自動將抽屜捲動軸平滑歸零，確保上方玩家分頁與推演狀態條完整顯示不被遮擋
+  const sheet = mountEl?.querySelector('#replay-drawer .drawer-sheet');
+  if (sheet && typeof sheet.scrollTo === 'function') {
+    sheet.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 }
 
 function openReplayDrawer(record) {
@@ -1402,6 +1408,7 @@ function updateReplayAnalysisPanel() {
     missed_win: { text: '錯過必勝', color: 'var(--danger)' },
     blunder: { text: '嚴重失誤', color: 'var(--danger)' },
     inaccuracy: { text: '緩手', color: 'var(--p3-color)' },
+    slower_win: { text: '可更快勝', color: 'var(--accent)' },
     good: { text: '最佳／好手', color: '#4ade80' }
   };
 
@@ -1451,8 +1458,18 @@ function updateReplayAnalysisPanel() {
   const jumpHtml = keyMistakes.length > 0
     ? keyMistakes.map(m => {
         const isCurrent = m.ply === replayState.step;
-        const badgeColor = m.tag === 'inaccuracy' ? 'var(--p3-color)' : 'var(--danger)';
-        const shortLabel = m.tag === 'missed_win' ? '漏殺' : m.tag === 'blunder' ? '失誤' : '緩手';
+        const badgeColor = m.tag === 'slower_win'
+          ? 'var(--accent)'
+          : m.tag === 'inaccuracy'
+            ? 'var(--p3-color)'
+            : 'var(--danger)';
+        const shortLabel = m.tag === 'missed_win'
+          ? '漏殺'
+          : m.tag === 'blunder'
+            ? '失誤'
+            : m.tag === 'slower_win'
+              ? '可更快勝'
+              : '緩手';
         return `
           <button type="button" class="replay-jump-pill ${isCurrent ? 'active' : ''}" data-jump-ply="${m.ply}" style="--pill-color:${badgeColor};">
             第${m.ply}手·${shortLabel}
@@ -1461,12 +1478,13 @@ function updateReplayAnalysisPanel() {
       }).join('')
     : `<span class="replay-perfect-note">✓ ${theme.name} 本局無明顯失誤，發揮非常穩定！</span>`;
 
+  const slowerPart = (report.slowerWins || 0) > 0 ? ` · 慢勝 ${report.slowerWins}` : '';
   panel.innerHTML = `
     <div class="replay-panel-card is-themed">
       <div class="replay-summary-head">
         <span class="replay-player-pill" style="background:${theme.color};color:#0b1220;">${theme.name} 評比</span>
         <span>精準度 <strong style="color:${theme.color};font-size:15px;">${report.accuracy}%</strong></span>
-        <span style="color:var(--text-muted);font-size:11px;">失誤 ${report.blunders} · 漏殺 ${report.missedWins} · 緩手 ${report.inaccuracies || 0}</span>
+        <span style="color:var(--text-muted);font-size:11px;">失誤 ${report.blunders} · 漏殺 ${report.missedWins} · 緩手 ${report.inaccuracies || 0}${slowerPart}</span>
       </div>
       <div class="replay-jump-strip">${jumpHtml}</div>
       <div class="replay-step-comment">${commentHtml}</div>
@@ -1649,7 +1667,7 @@ function updateReplayDrawerUI() {
         if (isWin) cls.push('replay-cell-win');
         if (isPlayed) {
           if (isMistakeStep) {
-            cls.push(moveAnalysis.tag === 'inaccuracy' ? 'replay-cell-inacc' : 'replay-cell-blunder');
+            cls.push(moveAnalysis.tag === 'inaccuracy' || moveAnalysis.tag === 'slower_win' ? 'replay-cell-inacc' : 'replay-cell-blunder');
           } else {
             cls.push('replay-cell-new');
           }
@@ -1666,8 +1684,8 @@ function updateReplayDrawerUI() {
         let badgeHtml = '';
         if (isPlayed) {
           if (isMistakeStep) {
-            const txt = moveAnalysis.tag === 'inaccuracy' ? '緩' : '誤';
-            const bCls = moveAnalysis.tag === 'inaccuracy' ? 'badge-inacc' : 'badge-err';
+            const txt = moveAnalysis.tag === 'slower_win' ? '慢' : moveAnalysis.tag === 'inaccuracy' ? '緩' : '誤';
+            const bCls = moveAnalysis.tag === 'inaccuracy' || moveAnalysis.tag === 'slower_win' ? 'badge-inacc' : 'badge-err';
             badgeHtml = `<span class="replay-cell-badge ${bCls}">${txt}</span>`;
           } else if (moverPlayer > 0) {
             badgeHtml = `<span class="replay-cell-badge badge-new p${moverPlayer}">新</span>`;
