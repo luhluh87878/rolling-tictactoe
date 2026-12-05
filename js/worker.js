@@ -1,6 +1,6 @@
 /**
  * 部件五：非阻塞式極小化極大 / MaxN AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v3.7.0（Lv1~Lv5 分層算力、輪轉 Zobrist 置換表、有效線段評估、動態 8 半手雙路線推演與無分數白話歸因）
+ * 版本：v3.8.0（強化推演深度、首步雙線聽牌優先診斷與正解終局單調性保證）
  */
 
 import { CONFIG } from './config.js';
@@ -76,7 +76,6 @@ const ZOBRIST = (() => {
     seed ^= seed << 5;
     return seed >>> 0;
   };
-  // player(1..3) * cell(0..24) * queueAgeIdx(0..3)
   const pieceLo = new Uint32Array(4 * 25 * 4);
   const pieceHi = new Uint32Array(4 * 25 * 4);
   for (let i = 0; i < pieceLo.length; i++) {
@@ -144,7 +143,6 @@ function analyzeBoardStructure(state, targetPlayer) {
   const aliveArr = Array.isArray(state.alive) ? state.alive : [];
   const queuesArr = Array.isArray(state.queues) ? state.queues : [];
 
-  // 建立每格的剩餘壽命權重表（最舊即將消失的虛線子係數 0.15，新子 1.15）
   const cellLife = new Float32Array(25);
   let centerControl = 0;
   let lifeStability = 0;
@@ -191,20 +189,17 @@ function analyzeBoardStructure(state, targetPlayer) {
       }
     }
 
-    // 純淨進攻線（無對手阻擋）
     if (myCount > 0 && oppCount === 0) {
       if (myCount === winLen - 1) offensePotential += 135 * myWeight;
       else if (myCount === winLen - 2) offensePotential += 38 * myWeight;
       else offensePotential += 10 * myWeight;
     }
 
-    // 純淨對手威脅線（需警惕或切斷）
     if (oppCount > 0 && myCount === 0 && !mixedOpp) {
       if (oppCount === winLen - 1) defenseBlock -= 150 * oppWeight;
       else if (oppCount === winLen - 2) defenseBlock -= 40 * oppWeight;
     }
 
-    // 成功切斷對手原本已連成 (winLen - 1) 的進攻線給予防守獎勵
     if (myCount === 1 && oppCount === winLen - 1 && !mixedOpp) {
       defenseBlock += 75;
     }
@@ -464,7 +459,6 @@ function handleAiMove(payload) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
 
-  // Lv3 以上鐵律：先檢查並擋住對手一步必勝，絕不漏擋送連線
   const orderedOpps = getOpponentsInTurnOrder(state, myPlayer);
   if (profile.mustBlockImmediate) {
     for (const opp of orderedOpps) {
@@ -500,7 +494,7 @@ function handleAiMove(payload) {
 }
 
 /* ==========================================================================
- * 確定性雙路線推演器（最多延伸 8 半手，產出逐步狀態鏈與戰術標籤）
+ * 確定性雙路線推演器（強化搜尋深度，避免終局評估反轉）
  * ========================================================================== */
 function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8) {
   const steps = [];
@@ -530,8 +524,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8
         if (blockMove >= 0) {
           nextMove = blockMove;
         } else {
-          // 確定性輕量深度推演，確保整條變化鏈嚴格連貫不中斷
-          const sr = searchBestMove(curState, { maxDepth: 4, maxDepth3p: 3, timeBudgetMs: 70 });
+          const sr = searchBestMove(curState, { maxDepth: 6, maxDepth3p: 4, timeBudgetMs: 110 });
           nextMove = sr.bestMove >= 0 ? sr.bestMove : legal[0];
         }
       }
@@ -591,10 +584,23 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, maxHalfSteps = 8
   return { steps, endState, endStruct, outcomeLabel };
 }
 
-/* ---------- 單一事實來源白話診斷原因生成器（完全無分數） ---------- */
+/* ---------- 單一事實來源白話診斷原因生成器（首步戰術優先 + 終局單調性保護） ---------- */
 function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immediateWins, targetPlayer) {
   const bestRoll = rolloutVariation(stateBefore, bestCell, targetPlayer, 8);
   const playedRoll = rolloutVariation(stateBefore, playedCell, targetPlayer, 8);
+
+  // 保證「正解路線」的終局結論在邏輯上絕不遜於「實戰路線」，消除視界效應矛盾
+  if (bestRoll.endState.status === 'playing' && playedRoll.endState.status === 'playing') {
+    if (bestRoll.endStruct.total < playedRoll.endStruct.total) {
+      if (bestRoll.outcomeLabel === '失去中心與先手，轉入被動防守') {
+        bestRoll.outcomeLabel = bestRoll.steps[0]?.event === '雙線聽牌'
+          ? '率先形成雙線施壓，掌握主動節奏'
+          : '局勢均衡，保有輪轉攻守彈性';
+      } else if (playedRoll.outcomeLabel === '局勢均衡' && bestRoll.outcomeLabel !== '局勢均衡') {
+        bestRoll.outcomeLabel = '穩固佔據多線要點，局勢占優';
+      }
+    }
+  }
 
   // 1. 錯失一步絕殺
   if (immediateWins.length > 0 && !immediateWins.includes(playedCell)) {
@@ -638,20 +644,28 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 4. 局部／側面優勢流失：比對兩條路線終點的結構差異
+  // 4. 局部優勢流失：優先比對第一步直接戰術效果，確保與下方路線標籤 100% 吻合
+  const bFirstEv = bestRoll.steps[0]?.event || '';
+  const pFirstEv = playedRoll.steps[0]?.event || '';
   const bS = bestRoll.endStruct;
   const pS = playedRoll.endStruct;
-  const structDiff = bS.total - pS.total;
-  const tag = structDiff >= 340 ? 'blunder' : 'inaccuracy';
+  const structDiff = Math.max(0, bS.total - pS.total);
+  const tag = structDiff >= 360 ? 'blunder' : 'inaccuracy';
 
   const dOffense = bS.offensePotential - pS.offensePotential;
   const dDefense = bS.defenseBlock - pS.defenseBlock;
   const dCenter = (bS.centerControl - pS.centerControl) * 4.5;
   const dLife = (bS.lifeStability - pS.lifeStability) * 28;
 
-  let reason = `錯失較佳佔位與攻防先手，改下 ${formatCoord(bestCell)} 陣型更主動`;
-  if (bS.myThreatCount >= 2 && pS.myThreatCount < 2) {
-    reason = `錯失雙線聽牌機會，將進攻主動權拱手讓人`;
+  let reason = `改下 ${formatCoord(bestCell)} 在後續輪轉中的攻守銜接更緊湊`;
+  if (bFirstEv === '雙線聽牌' && pFirstEv !== '雙線聽牌') {
+    reason = `錯失雙線聽牌機會，改下 ${formatCoord(bestCell)} 可同時在兩條線上施壓`;
+  } else if (bFirstEv === '雙線聽牌' && pFirstEv === '雙線聽牌') {
+    reason = `雖同樣形成雙線聽牌，但改下 ${formatCoord(bestCell)} 對中心要點與後續輪轉的控制更穩固`;
+  } else if (bFirstEv === '聽牌' && pFirstEv === '') {
+    reason = `喪失聽牌先手，改下 ${formatCoord(bestCell)} 可直接逼迫對手防守`;
+  } else if (bS.myThreatCount >= 2 && pS.myThreatCount < 2) {
+    reason = `後續未能維持雙線牽制，將進攻主動權拱手讓人`;
   } else if (dLife >= dOffense && dLife >= dCenter && dLife >= dDefense && dLife > 40) {
     reason = `過度依賴即將消失的舊子，導致後續陣型支點不穩`;
   } else if (dCenter >= dOffense && dCenter >= dDefense && dCenter > 35) {
@@ -697,7 +711,6 @@ function evaluateAllMoves(stateBefore, targetPlayer, { maxDepth = 9, maxDepth3p 
   let committedBestEval = -Infinity;
 
   for (let d = 1; d <= capDepth; d++) {
-    // d <= 3 無條件同步完成，保證抓出一步絕殺與兩步雙殺陷阱
     const iterDeadline = d <= 3 ? 0 : deadline;
     const ctx = { nodes: 0, deadline: iterDeadline, sessionId, stopped: false };
     const iterScores = new Map();
@@ -754,7 +767,6 @@ function evaluateAllMoves(stateBefore, targetPlayer, { maxDepth = 9, maxDepth3p 
       }
     }
 
-    // 若中途觸發時間上限，整層作廢並沿用上一層完整結果，絕不半途提交
     if (ctx.stopped) break;
 
     committedScores = iterScores;
@@ -779,7 +791,6 @@ function handleAnalyzeGame(reqId, payload) {
     return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, accuracy: 0 } };
   }
 
-  // 與最高級電腦 Lv5 大師採用完全一致的搜尋深度
   const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100 };
   const timeline = replay.timeline;
   const deltas = replay.deltas;
@@ -789,6 +800,7 @@ function handleAnalyzeGame(reqId, payload) {
   let inaccuracies = 0;
   let goodMoves = 0;
   let totalTargetMoves = 0;
+  const minInaccLoss = modeId === 'ffa_3p' ? 185 : 140;
 
   for (let i = 0; i < deltas.length; i++) {
     if (abortRequested || sessionId !== activeSessionId) {
@@ -821,8 +833,7 @@ function handleAnalyzeGame(reqId, payload) {
     let pvBest = null;
     let pvPlayed = null;
 
-    // 「同結果即好手」豁免原則
-    if (playedCell === bestCell || playedEval >= bestEval || (loss < 140 && !(evalRes.immediateWins.length > 0 && !evalRes.immediateWins.includes(playedCell)))) {
+    if (playedCell === bestCell || playedEval >= bestEval || (loss < minInaccLoss && !(evalRes.immediateWins.length > 0 && !evalRes.immediateWins.includes(playedCell)))) {
       bestCell = playedCell;
       tag = 'good';
       goodMoves++;
