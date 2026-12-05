@@ -227,6 +227,8 @@ async function renderRanksView(forceRefresh = false) {
       return;
     }
     playSfx('ui_click');
+    lastRefreshClickAt = now;
+    renderRanksView(true);
 /* ---------- 排行榜視圖 ---------- */
 function getBoardEligibilityHint(boardId) {
   if (boardId === 'rank_1v1') return '需完成 5 場雙人線上排位賽';
@@ -413,6 +415,7 @@ function buildStickySelfBar(boardId, rows, myUid, user) {
   }
   return `<div class="self-bar-inner"><span>我的排名：尚未入榜</span><span>${getBoardEligibilityHint(boardId)}</span></div>`;
 }
+
 
 /* ---------- 商店視圖 ---------- */
 function revertThemePreviewIfNeeded() {
