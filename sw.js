@@ -1,9 +1,9 @@
 /**
  * 5×5 輪轉井字棋 Service Worker (sw.js)
- * 版本：v3.5.8（快取 Firebase 套件防 4G 波動斷線、強制載入最新本地 JS/CSS）
+ * 版本：v3.6.0（補齊 puzzle_solver.js 離線快取、快取 Firebase 套件防 4G 波動斷線）
  */
 
-const CACHE_NAME = 'rolling-ttt-pwa-v3.5.9';
+const CACHE_NAME = 'rolling-ttt-pwa-v3.6.0';
 
 const CORE_ASSETS = [
   './',
@@ -12,6 +12,7 @@ const CORE_ASSETS = [
   './css/style.css',
   './js/config.js',
   './js/engine.js',
+  './js/puzzle_solver.js',
   './js/account.js',
   './js/network.js',
   './js/cosmetics.js',
