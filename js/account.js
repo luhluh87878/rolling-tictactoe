@@ -1,6 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.5.2（強制 Google 綁定方可上榜、六榜獨立精準同步、綁定與購買即時入榜）
+ * 版本：v3.5.3（新增商店白名單過濾與背包舊鍵值自動淨化，修正收藏榜計數）
  */
 
 import {
@@ -13,6 +13,9 @@ import {
   replayHistory,
   hasImmediateThreat
 } from './engine.js';
+import {
+  COSMETIC_REGISTRY
+} from './cosmetics.js';
 
 let fbAuth = null;
 let fbDb = null;
@@ -24,6 +27,34 @@ let userData = null;
 
 const listeners = new Set();
 const toastQueue = [];
+
+/* 只承認目前 60 款商店正式商品，排除免費預設與舊版殘留鍵值 */
+const VALID_SHOP_ITEM_IDS = new Set(
+  COSMETIC_REGISTRY.filter(item => item.unlockType === 'shop').map(item => item.id)
+);
+
+export function sanitizeInventoryObject(rawInventory) {
+  const clean = {};
+  if (!rawInventory || typeof rawInventory !== 'object') return clean;
+  for (const [k, v] of Object.entries(rawInventory)) {
+    if (v === true && VALID_SHOP_ITEM_IDS.has(k)) {
+      clean[k] = true;
+    }
+  }
+  return clean;
+}
+
+export function countValidOwnedCosmetics(rawInventory) {
+  return Object.keys(sanitizeInventoryObject(rawInventory)).length;
+}
+
+function hasDirtyInventoryKeys(rawInventory) {
+  if (!rawInventory || typeof rawInventory !== 'object') return false;
+  for (const [k, v] of Object.entries(rawInventory)) {
+    if (v !== true || !VALID_SHOP_ITEM_IDS.has(k)) return true;
+  }
+  return false;
+}
 
 /* ==========================================================================
  * 一、 本地響應式快取 (AccountStore) 與基礎存取
@@ -189,6 +220,17 @@ export function initAccount(firebaseServices = null) {
         if (!fbUser.isAnonymous && val.profile) {
           val.profile.isAnon = false;
         }
+
+        // 自動清除背包內殘留的舊版或預設鍵值
+        if (val.wallet && hasDirtyInventoryKeys(val.wallet.inventory)) {
+          const cleanInv = sanitizeInventoryObject(val.wallet.inventory);
+          val.wallet.inventory = cleanInv;
+          userRef.child('wallet/inventory').set(cleanInv).catch(() => {});
+          if (!fbUser.isAnonymous) {
+            syncLeaderboards(val, ['wealth'], Date.now()).catch(() => {});
+          }
+        }
+
         userData = val;
         notifyStore(['*']);
         if (!resolved) {
@@ -236,6 +278,9 @@ export async function switchToExistingGoogleCredential(credential) {
     if (snap.exists()) {
       const fresh = snap.val();
       if (fresh.profile) fresh.profile.isAnon = false;
+      if (fresh.wallet) {
+        fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
+      }
       userData = fresh;
       notifyStore(['*']);
       await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
@@ -436,8 +481,7 @@ function evaluateAchievementsInPlace(user, triggerEvent, ctx) {
         break;
       }
       case 'owned_cosmetics_gte': {
-        const ownedCount = Object.keys(user.wallet?.inventory || {}).filter(k => user.wallet.inventory[k]).length;
-        passed = ownedCount >= c.value;
+        passed = countValidOwnedCosmetics(user.wallet?.inventory) >= c.value;
         break;
       }
       default:
@@ -814,7 +858,7 @@ export async function recordAbortPenalty(serverNowMs = Date.now()) {
 
 export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.now()) {
   const item = getCosmeticItemFn(itemId);
-  if (!item || item.unlockType !== 'shop') {
+  if (!item || item.unlockType !== 'shop' || !VALID_SHOP_ITEM_IDS.has(itemId)) {
     return { ok: false, reason: 'not_purchasable' };
   }
 
@@ -822,7 +866,7 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
   const updater = (user) => {
     if (!user) return user;
     user.wallet = user.wallet || { coins: 0, totalEarned: 0, inventory: {} };
-    user.wallet.inventory = user.wallet.inventory || {};
+    user.wallet.inventory = sanitizeInventoryObject(user.wallet.inventory);
 
     if (user.wallet.inventory[itemId]) {
       failReason = 'already_owned';
@@ -975,7 +1019,6 @@ export async function syncLeaderboards(user, boardIds = [], serverNowMs = Date.n
 
   const targetBoards = boardIds.length > 0 ? boardIds : Object.keys(CONFIG.LEADERBOARDS);
 
-  // 嚴格阻擋未綁定 Google 的匿名訪客上榜，並清除任何殘留紀錄
   if (!isUserGoogleBound(user)) {
     await removeSelfFromLeaderboards(targetBoards);
     return;
@@ -1082,7 +1125,7 @@ export async function syncLeaderboards(user, boardIds = [], serverNowMs = Date.n
       }
     } else if (id === 'wealth') {
       const w = user.wallet || { coins: 0, totalEarned: 0, inventory: {} };
-      const ownedCount = Object.keys(w.inventory || {}).filter(k => Boolean(w.inventory[k])).length;
+      const ownedCount = countValidOwnedCosmetics(w.inventory);
       const minOwned = cfg.minOwned ?? 1;
       if (ownedCount >= minOwned) {
         const coins = w.coins || 0;
