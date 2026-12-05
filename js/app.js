@@ -1,7 +1,19 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.5.0（單機 AI 點擊銘牌切換先後手/順位、同機對戰開局抽籤、PWA 版號同步）
+ * 版本：v3.5.7（支援斷線自動重連 Firebase、過濾 iOS IndexedDB 良性警告、同步 SW 版號）
  */
+
+/* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    const msg = String(event?.reason?.message || event?.reason || '');
+    if (msg.includes('without an in-progress transaction')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      console.warn('[Ignored WebKit IDB warning]', msg);
+    }
+  }, true);
+}
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
 import {
@@ -78,6 +90,8 @@ let workerReqSeq = 0;
 let workerSessionId = `sess_${Date.now()}`;
 const pendingWorkerReqs = new Map();
 
+let firebaseBound = false;
+let firebaseReconnectPromise = null;
 let resolveAuthReady = null;
 const authReadyPromise = new Promise((resolve) => { resolveAuthReady = resolve; });
 
@@ -455,7 +469,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝 ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker('./js/worker.js?v=3.5.0', { type: 'module' });
+    aiWorker = new Worker('./js/worker.js?v=3.5.7', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -1527,13 +1541,26 @@ async function renderDailyPuzzleLobbyCard() {
   `;
 }
 
-function loadScript(src) {
+function loadScript(src, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) existing.remove();
     const s = document.createElement('script');
     s.src = src;
     s.async = true;
-    s.onload = resolve;
-    s.onerror = reject;
+    const timer = setTimeout(() => {
+      s.remove();
+      reject(new Error(`Script timeout: ${src}`));
+    }, timeoutMs);
+    s.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    s.onerror = (e) => {
+      clearTimeout(timer);
+      s.remove();
+      reject(e || new Error(`Script error: ${src}`));
+    };
     document.head.appendChild(s);
   });
 }
@@ -1560,138 +1587,9 @@ async function lazyInitFirebase() {
   }
 }
 
-function setupPwaInstall() {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=3.5.0').catch(() => {});
-  }
-
-  let deferredInstallPrompt = null;
-  const installBtn = document.getElementById('btn-install-app');
-  if (!installBtn) return;
-
-  const isStandalone =
-    window.matchMedia('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true;
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-
-  if (isStandalone) return;
-
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredInstallPrompt = e;
-    installBtn.classList.remove('hidden');
-  });
-
-  if (isIos) installBtn.classList.remove('hidden');
-
-  installBtn.onclick = async () => {
-    playSfx('ui_click');
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      const choice = await deferredInstallPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        installBtn.classList.add('hidden');
-        showToast('已開始安裝至桌面！');
-      }
-      deferredInstallPrompt = null;
-    } else if (isIos) {
-      openModal(`
-        <h3 style="margin-bottom:8px;">安裝到 iPhone / iPad 桌面</h3>
-        <ol style="font-size:13px;color:var(--text-muted);padding-left:18px;line-height:1.8;margin-bottom:14px;">
-          <li>點擊 Safari 瀏覽器底部（或右上角）的 <strong>「分享 ⬆」</strong> 圖示。</li>
-          <li>往下滑動選單，點擊 <strong>「加入主畫面」</strong> 即可建立全螢幕 App 圖示！</li>
-        </ol>
-        <button type="button" class="btn-primary btn-lg" id="btn-close-ios-guide">我知道了</button>
-      `);
-      document.getElementById('btn-close-ios-guide').onclick = closeModal;
-    }
-  };
-}
-
-async function bootstrap() {
-  window.addEventListener('pointerdown', unlockAudio, { once: true });
-  BoardPool.init(document.getElementById('board-grid'), document.getElementById('winline-layer'), onBoardCellClick);
-  setupPwaInstall();
-
-  document.querySelectorAll('#bottom-nav .nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => { playSfx('ui_click'); switchTab(btn.dataset.tab); });
-  });
-
-  document.getElementById('btn-top-coins').onclick = () => switchTab('shop');
-  document.getElementById('btn-rule-corner').onclick = openRuleCornerModal;
-  document.getElementById('modal-backdrop').onclick = closeModal;
-  document.getElementById('btn-arena-exit').onclick = () => exitCurrentSession();
-
-  syncMuteIcon();
-  document.getElementById('btn-top-mute').onclick = () => {
-    setMuted(!getAudioSettings().muted);
-    syncMuteIcon();
-  };
-
-  document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(btn => {
-    btn.onclick = () => {
-      playSfx('ui_click');
-      lobbyModeId = btn.dataset.mode;
-      document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
-      updateLobbyTierCard(getCurrentUser());
-    };
-  });
-
-  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value, 0);
-  document.getElementById('btn-start-passplay').onclick = () => startPassPlaySession(lobbyModeId);
-  document.getElementById('btn-start-tutorial').onclick = () => startTutorialSession(lobbyModeId);
-  document.getElementById('btn-start-daily-puzzle').onclick = () => startDailyPuzzleSession();
-
-  document.getElementById('btn-start-ranked').onclick = async () => {
-    const res = await joinQueue(lobbyModeId);
-    if (!res.ok) {
-      if (res.reason === 'cooldown') showToast(`排隊冷卻中，請於 ${res.remainSec} 秒後再試`);
-      else showToast('目前為離線模式，請先確認網路連線');
-    }
-  };
-
-  document.getElementById('btn-open-custom').onclick = () => {
-    openModal(`
-      <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
-      <button type="button" class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
-      <div style="display:flex;gap:6px;">
-        <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
-        <button type="button" class="btn-secondary" id="btn-modal-join-room">加入</button>
-      </div>
-    `);
-    document.getElementById('btn-modal-create-room').onclick = async () => {
-      const r = await createCustomRoom(lobbyModeId);
-      if (r.ok) { closeModal(); showToast(`已建立房間：${r.roomCode}`); }
-      else showToast('離線狀態無法建立房間');
-    };
-    document.getElementById('btn-modal-join-room').onclick = async () => {
-      const r = await joinCustomRoom(document.getElementById('input-room-code').value);
-      if (r.ok) closeModal();
-      else showToast('找不到該房間或房號格式錯誤');
-    };
-  };
-
-  initWorker();
-
-  ensureDailyPuzzleLoaded().then(() => {
-    if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
-  }).catch(() => {});
-
-  const fb = await lazyInitFirebase();
-  await initAccount(fb);
-  resolveAuthReady(fb);
-
-  subscribeAccount((user) => {
-    if (!user) return;
-    applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
-    setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
-    document.getElementById('top-identity').innerHTML = renderIdentityBadge(user.profile?.name, user.profile?.equipped?.frame);
-    document.getElementById('top-coins-val').textContent = String(user.wallet?.coins ?? 0);
-    updateLobbyTierCard(user);
-    for (const t of popToastQueue()) {
-      showToast(String(t.text || ''));
-    }
-  });
+function bindFirebaseServices(fb, isReconnect = false) {
+  if (!fb || firebaseBound) return;
+  firebaseBound = true;
 
   initNetwork(fb, {
     onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
@@ -1833,7 +1731,198 @@ async function bootstrap() {
     onToast: showToast
   });
 
-  if (fb) setTimeout(() => tryResumeRankedRoom(), 800);
+  if (isReconnect) {
+    showToast('已重新連線至雲端帳號');
+  }
+  setTimeout(() => tryResumeRankedRoom(), 800);
+}
+
+async function tryReconnectFirebase() {
+  if (firebaseBound || firebaseReconnectPromise) return firebaseReconnectPromise;
+  firebaseReconnectPromise = (async () => {
+    const fb = await lazyInitFirebase();
+    if (!fb) return false;
+    await initAccount(fb);
+    bindFirebaseServices(fb, true);
+    if (activeTab !== 'play' && activeTab !== 'puzzle') {
+      switchTab(activeTab, true);
+    }
+    return true;
+  })().finally(() => {
+    firebaseReconnectPromise = null;
+  });
+  return firebaseReconnectPromise;
+}
+
+function setupPwaInstall() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js?v=3.5.7')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const installBtn = document.getElementById('btn-install-app');
+  if (!installBtn) return;
+
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  if (isStandalone) return;
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installBtn.classList.remove('hidden');
+  });
+
+  if (isIos) installBtn.classList.remove('hidden');
+
+  installBtn.onclick = async () => {
+    playSfx('ui_click');
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        installBtn.classList.add('hidden');
+        showToast('已開始安裝至桌面！');
+      }
+      deferredInstallPrompt = null;
+    } else if (isIos) {
+      openModal(`
+        <h3 style="margin-bottom:8px;">安裝到 iPhone / iPad 桌面</h3>
+        <ol style="font-size:13px;color:var(--text-muted);padding-left:18px;line-height:1.8;margin-bottom:14px;">
+          <li>點擊 Safari 瀏覽器底部（或右上角）的 <strong>「分享 ⬆」</strong> 圖示。</li>
+          <li>往下滑動選單，點擊 <strong>「加入主畫面」</strong> 即可建立全螢幕 App 圖示！</li>
+        </ol>
+        <button type="button" class="btn-primary btn-lg" id="btn-close-ios-guide">我知道了</button>
+      `);
+      document.getElementById('btn-close-ios-guide').onclick = closeModal;
+    }
+  };
+}
+
+async function bootstrap() {
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  BoardPool.init(document.getElementById('board-grid'), document.getElementById('winline-layer'), onBoardCellClick);
+  setupPwaInstall();
+
+  document.querySelectorAll('#bottom-nav .nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => { playSfx('ui_click'); switchTab(btn.dataset.tab); });
+  });
+
+  document.getElementById('btn-top-coins').onclick = () => switchTab('shop');
+  document.getElementById('btn-rule-corner').onclick = openRuleCornerModal;
+  document.getElementById('modal-backdrop').onclick = closeModal;
+  document.getElementById('btn-arena-exit').onclick = () => exitCurrentSession();
+
+  syncMuteIcon();
+  document.getElementById('btn-top-mute').onclick = () => {
+    setMuted(!getAudioSettings().muted);
+    syncMuteIcon();
+  };
+
+  document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(btn => {
+    btn.onclick = () => {
+      playSfx('ui_click');
+      lobbyModeId = btn.dataset.mode;
+      document.querySelectorAll('#lobby-mode-switch .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      updateLobbyTierCard(getCurrentUser());
+    };
+  });
+
+  document.getElementById('btn-start-ai').onclick = () => startLocalAiSession(lobbyModeId, document.getElementById('select-ai-level').value, 0);
+  document.getElementById('btn-start-passplay').onclick = () => startPassPlaySession(lobbyModeId);
+  document.getElementById('btn-start-tutorial').onclick = () => startTutorialSession(lobbyModeId);
+  document.getElementById('btn-start-daily-puzzle').onclick = () => startDailyPuzzleSession();
+
+  document.getElementById('btn-start-ranked').onclick = async () => {
+    if (!firebaseBound) await tryReconnectFirebase();
+    const res = await joinQueue(lobbyModeId);
+    if (!res.ok) {
+      if (res.reason === 'cooldown') showToast(`排隊冷卻中，請於 ${res.remainSec} 秒後再試`);
+      else showToast('目前為離線模式，請先確認網路連線');
+    }
+  };
+
+  document.getElementById('btn-open-custom').onclick = async () => {
+    if (!firebaseBound) await tryReconnectFirebase();
+    openModal(`
+      <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
+      <button type="button" class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
+        <button type="button" class="btn-secondary" id="btn-modal-join-room">加入</button>
+      </div>
+    `);
+    document.getElementById('btn-modal-create-room').onclick = async () => {
+      const r = await createCustomRoom(lobbyModeId);
+      if (r.ok) { closeModal(); showToast(`已建立房間：${r.roomCode}`); }
+      else showToast('離線狀態無法建立房間');
+    };
+    document.getElementById('btn-modal-join-room').onclick = async () => {
+      const r = await joinCustomRoom(document.getElementById('input-room-code').value);
+      if (r.ok) closeModal();
+      else showToast('找不到該房間或房號格式錯誤');
+    };
+  };
+
+  initWorker();
+
+  ensureDailyPuzzleLoaded().then(() => {
+    if (activeTab === 'puzzle') renderDailyPuzzleLobbyCard();
+  }).catch(() => {});
+
+  subscribeAccount((user) => {
+    if (!user) return;
+    applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
+    setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
+    document.getElementById('top-identity').innerHTML = renderIdentityBadge(user.profile?.name, user.profile?.equipped?.frame);
+    document.getElementById('top-coins-val').textContent = String(user.wallet?.coins ?? 0);
+    updateLobbyTierCard(user);
+    for (const t of popToastQueue()) {
+      showToast(String(t.text || ''));
+    }
+  });
+
+  const fb = await lazyInitFirebase();
+  await initAccount(fb);
+  resolveAuthReady(fb);
+
+  if (fb) {
+    bindFirebaseServices(fb, false);
+  } else {
+    // 初始連線逾時先啟動離線介面，並於網路恢復或短時間後自動重連
+    initNetwork(null, {
+      onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; }
+    });
+    initHub(null, {
+      getServerNow,
+      requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
+        sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 15000).then(r => r?.report),
+      cancelPostAnalysis: cancelWorkerAll,
+      getCleanView: () => cleanView,
+      onCleanViewChange: (val) => {
+        cleanView = Boolean(val);
+        try { localStorage.setItem(STORAGE_CLEAN_VIEW, cleanView ? '1' : '0'); } catch (_) {}
+        showToast(cleanView ? '已開啟純淨視角' : '已關閉純淨視角');
+      },
+      onBadgeCountChange: (count) => {
+        const b = document.getElementById('nav-profile-badge');
+        if (!b) return;
+        b.textContent = String(count);
+        b.classList.toggle('hidden', count <= 0);
+      },
+      onToast: showToast
+    });
+
+    window.addEventListener('online', () => { tryReconnectFirebase(); });
+    [3000, 8000, 15000].forEach((delay) => {
+      setTimeout(() => { if (!firebaseBound) tryReconnectFirebase(); }, delay);
+    });
+  }
 }
 
 function updateLobbyTierCard(user) {
