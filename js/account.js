@@ -1,6 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.5.8（完整版：離線喚起 Google 登入恢復、商店白名單過濾與背包舊鍵值自動淨化）
+ * 版本：v3.5.9（支援直接登入既有 Google、修復 v10 帳號衝突切換、iOS PWA 跳轉登入備援）
  */
 
 import {
@@ -28,7 +28,6 @@ let userData = null;
 const listeners = new Set();
 const toastQueue = [];
 
-/* 只承認目前 60 款商店正式商品，排除免費預設與舊版殘留鍵值 */
 const VALID_SHOP_ITEM_IDS = new Set(
   COSMETIC_REGISTRY.filter(item => item.unlockType === 'shop').map(item => item.id)
 );
@@ -166,6 +165,30 @@ export function createDefaultUserNode(uid, isAnon = true) {
  * 二、 帳號生命週期與無痛登入綁定
  * ========================================================================== */
 
+async function ensureFirebaseReady() {
+  if ((!fbAuth || !GoogleProviderClass) && typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
+    await window.__reconnectFirebase();
+  }
+  return Boolean(fbAuth && GoogleProviderClass);
+}
+
+function buildGoogleProvider() {
+  const provider = new GoogleProviderClass();
+  if (typeof provider.setCustomParameters === 'function') {
+    provider.setCustomParameters({ prompt: 'select_account' });
+  }
+  return provider;
+}
+
+function isPopupUnsupportedError(err) {
+  const code = err?.code || '';
+  return (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported'
+  );
+}
+
 export function initAccount(firebaseServices = null) {
   if (!firebaseServices || !firebaseServices.auth || !firebaseServices.db) {
     currentUid = 'local_offline_guest';
@@ -177,6 +200,25 @@ export function initAccount(firebaseServices = null) {
   fbAuth = firebaseServices.auth;
   fbDb = firebaseServices.db;
   GoogleProviderClass = firebaseServices.GoogleAuthProvider || null;
+
+  // 處理 iOS PWA 跳轉登入返回後的結果
+  if (typeof fbAuth.getRedirectResult === 'function') {
+    fbAuth.getRedirectResult()
+      .then(async (res) => {
+        if (res?.user && !res.user.isAnonymous) {
+          await fbDb.ref(`users/${res.user.uid}/profile/isAnon`).set(false);
+          toastQueue.push({ type: 'auth', text: 'Google 帳號登入成功！' });
+        }
+      })
+      .catch(async (err) => {
+        if (err?.code === 'auth/credential-already-in-use') {
+          const cred = err.credential || GoogleProviderClass?.credentialFromError?.(err);
+          if (cred) {
+            await fbAuth.signInWithCredential(cred).catch(() => {});
+          }
+        }
+      });
+  }
 
   return new Promise((resolve) => {
     let resolved = false;
@@ -221,7 +263,6 @@ export function initAccount(firebaseServices = null) {
           val.profile.isAnon = false;
         }
 
-        // 自動清除背包內殘留的舊版或預設鍵值
         if (val.wallet && hasDirtyInventoryKeys(val.wallet.inventory)) {
           const cleanInv = sanitizeInventoryObject(val.wallet.inventory);
           val.wallet.inventory = cleanInv;
@@ -242,19 +283,52 @@ export function initAccount(firebaseServices = null) {
   });
 }
 
-export async function linkGoogleAccount() {
-  let reconnectedJustNow = false;
-  if ((!fbAuth || !GoogleProviderClass) && typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
-    reconnectedJustNow = await window.__reconnectFirebase();
-  }
-  if (!fbAuth || !GoogleProviderClass) {
+/**
+ * 直接登入既有的 Google 帳號（適用於換裝置或清除快取後恢復雲端紀錄）
+ */
+export async function signInWithGoogleDirect() {
+  const ready = await ensureFirebaseReady();
+  if (!ready) {
     const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
     return { status: 'error', message: `無法連線至雲端服務，請確認網路後重試${detail}` };
   }
 
-  const provider = new GoogleProviderClass();
+  const provider = buildGoogleProvider();
   try {
-    // 若重連後已自動恢復原本的 Google 登入狀態
+    const res = await fbAuth.signInWithPopup(provider);
+    const uid = res.user.uid;
+    await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
+    const snap = await fbDb.ref(`users/${uid}`).once('value');
+    if (snap.exists()) {
+      const fresh = snap.val();
+      if (fresh.profile) fresh.profile.isAnon = false;
+      if (fresh.wallet) fresh.wallet.inventory = sanitizeInventoryObject(fresh.wallet.inventory);
+      userData = fresh;
+      notifyStore(['*']);
+      await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
+    }
+    return { status: 'switched', uid };
+  } catch (err) {
+    if (isPopupUnsupportedError(err) && typeof fbAuth.signInWithRedirect === 'function') {
+      await fbAuth.signInWithRedirect(provider);
+      return { status: 'redirecting' };
+    }
+    return { status: 'error', message: err?.message || 'Google 登入失敗' };
+  }
+}
+
+/**
+ * 將當前匿名訪客無痛綁定至 Google 帳號；若該 Google 帳號已存在紀錄則回傳衝突提示
+ */
+export async function linkGoogleAccount() {
+  const ready = await ensureFirebaseReady();
+  if (!ready) {
+    const detail = (typeof window !== 'undefined' && window.__firebaseInitError) ? `（${window.__firebaseInitError}）` : '';
+    return { status: 'error', message: `無法連線至雲端服務，請確認網路後重試${detail}` };
+  }
+
+  const provider = buildGoogleProvider();
+  try {
     if (fbAuth.currentUser && !fbAuth.currentUser.isAnonymous) {
       const uid = fbAuth.currentUser.uid;
       await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
@@ -264,12 +338,8 @@ export async function linkGoogleAccount() {
       return { status: 'linked', uid };
     }
 
-    // 若先前匿名登入失敗導致 currentUser 為空，直接以 Google 登入恢復雲端帳號
     if (!fbAuth.currentUser) {
-      const res = await fbAuth.signInWithPopup(provider);
-      const uid = res.user.uid;
-      await fbDb.ref(`users/${uid}/profile/isAnon`).set(false);
-      return { status: 'linked', uid };
+      return await signInWithGoogleDirect();
     }
 
     const result = await fbAuth.currentUser.linkWithPopup(provider);
@@ -284,18 +354,29 @@ export async function linkGoogleAccount() {
     }
     return { status: 'linked', uid };
   } catch (err) {
-    if (err.code === 'auth/credential-already-in-use' && err.credential) {
-      return { status: 'conflict', credential: err.credential };
+    if (err?.code === 'auth/credential-already-in-use') {
+      const cred = err.credential || (GoogleProviderClass?.credentialFromError ? GoogleProviderClass.credentialFromError(err) : null);
+      return { status: 'conflict', credential: cred };
     }
-    if (reconnectedJustNow && (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request')) {
-      return { status: 'error', message: '雲端已重新連線，請再點一次「綁定 Google」開啟登入視窗' };
+    if (isPopupUnsupportedError(err) && fbAuth.currentUser && typeof fbAuth.currentUser.linkWithRedirect === 'function') {
+      await fbAuth.currentUser.linkWithRedirect(provider);
+      return { status: 'redirecting' };
     }
-    return { status: 'error', message: err.message || '綁定失敗' };
+    return { status: 'error', message: err?.message || '綁定失敗' };
   }
 }
 
+/**
+ * 發生帳號衝突時，由玩家確認切換至既有的 Google 帳號
+ */
 export async function switchToExistingGoogleCredential(credential) {
-  if (!fbAuth || !credential) return { status: 'error' };
+  const ready = await ensureFirebaseReady();
+  if (!ready) return { status: 'error', message: '尚未連線至雲端服務' };
+
+  if (!credential) {
+    return await signInWithGoogleDirect();
+  }
+
   try {
     const res = await fbAuth.signInWithCredential(credential);
     const uid = res.user.uid;
@@ -312,8 +393,8 @@ export async function switchToExistingGoogleCredential(credential) {
       await syncLeaderboards(fresh, Object.keys(CONFIG.LEADERBOARDS), Date.now());
     }
     return { status: 'switched', uid };
-  } catch (err) {
-    return { status: 'error', message: err.message };
+  } catch (_) {
+    return await signInWithGoogleDirect();
   }
 }
 
