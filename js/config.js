@@ -17,7 +17,7 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '3.9.0',
+    version: '3.9.1',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
