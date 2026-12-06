@@ -1,7 +1,5 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.9.1
- * - 統一讀取 CONFIG.APP.version，同步 Worker 與 PWA 快取版本
  * - Worker 載入或執行失敗時顯示明確錯誤提示條，杜絕靜默退化
  * - 新增好友房號一鍵複製與可選取樣式、iOS 輸入框屬性優化
  * - 整合管理者觀察中心統一事件埋點（流量、落子耗時、電腦評分、段位移動與系統異常）
@@ -24,7 +22,6 @@ import {
   createInitialState,
   applyMove,
   applyElimination,
-  syncTelemetryNickname,
   getLegalMoves,
   getWinningMoves,
   getDoomedCell,
@@ -96,7 +93,6 @@ import {
 } from './telemetry.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
-const APP_VER = CONFIG.APP.version;
 
 let activeTab = 'play';
 let lobbyModeId = 'classic_1v1';
@@ -248,8 +244,8 @@ async function copyTextToClipboard(text) {
 
 /* ---------- 同步更新頂部狀態列與主題音效 ---------- */
 function syncUserChromeUI(user) {
-  syncTelemetryNickname(user.profile?.name);
   if (!user) return;
+  syncTelemetryNickname(user.profile?.name);
   applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
   setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
 
@@ -828,7 +824,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
 /* ---------- Worker 封裝（支援進度事件自動續期防逾時，失敗時顯性提示） ---------- */
 function initWorker() {
   try {
-    aiWorker = new Worker(`./js/worker.js?v=${APP_VER}`, { type: 'module' });
+    aiWorker = new Worker('./js/worker.js', { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
@@ -2329,7 +2325,7 @@ if (typeof window !== 'undefined') {
 
 function setupPwaInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register(`./sw.js?v=${APP_VER}`)
+    navigator.serviceWorker.register('./sw.js')
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
