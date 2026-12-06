@@ -1,17 +1,18 @@
 /**
  * 部件九：PWA 離線快取與版本同步 Service Worker (sw.js)
- * 版本：v3.9.0
- * - 統一快取版本為 rolling-ttt-v3.9.0，啟用時自動清除所有舊版快取
+ * 版本：v3.9.1
+ * - 統一快取版本為 rolling-ttt-v3.9.1，啟用時自動清除所有舊版快取
+ * - 新增 admin.html 與 js/telemetry.js 至應用程式殼層清單
  * - 針對同源程式碼與樣式採用網路優先（離線自動降級快取），徹底避免更新後載入舊版 JS/Worker
- * - 支援忽略查詢參數（ignoreSearch: true）比對，確保 ?v=3.9.0 與 ES Module 匯入共享同一快取
  */
 
-const APP_VERSION = '3.9.0';
+const APP_VERSION = '3.9.1';
 const CACHE_NAME = `rolling-ttt-v${APP_VERSION}`;
 
 const APP_SHELL = [
   './',
   './index.html',
+  './admin.html',
   './manifest.json',
   './css/style.css',
   './data/puzzles.json',
@@ -25,6 +26,7 @@ const APP_SHELL = [
   './js/cosmetics.js',
   './js/account.js',
   './js/network.js',
+  './js/telemetry.js',
   './js/worker.js',
   './js/hub.js',
   './js/app.js'
