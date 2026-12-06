@@ -814,7 +814,11 @@
         const puz = pNode.puzzle || {};
         const rk = pNode.rank || {};
 
-        const nickname = prof.nickname || uNode.profile?.name || uNode.nickname || `旅人_${uid.slice(0, 5)}`;
+         // 把原本的 const nickname = prof.nickname || ... 換成這段：
+        const realGameName = uNode.profile?.name || uNode.nickname || '';
+        const teleName = (prof.nickname && prof.nickname !== '旅人') ? prof.nickname : '';
+        const nickname = realGameName || teleName || prof.nickname || `旅人_${uid.slice(0, 5)}`;
+
         const coins = typeof uNode.wallet?.coins === 'number'
           ? uNode.wallet.coins
           : (typeof uNode.coins === 'number' ? uNode.coins : ((eco.totalEarned || 0) - (eco.totalSpent || 0)));
@@ -929,7 +933,9 @@
           if (v > maxVal) maxVal = v;
         }
       }
-      maxVal = Math.ceil(maxVal * 1.15);
+      // 把原本的 maxVal = Math.ceil(maxVal * 1.15); 換成這行（確保永遠是 4 的倍數，刻度不重複）：
+      maxVal = Math.max(4, Math.ceil((maxVal * 1.1) / 4) * 4);
+
 
       const gridLines = [];
       for (let i = 0; i <= 4; i++) {
