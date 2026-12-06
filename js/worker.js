@@ -1,10 +1,9 @@
 /**
  * 部件五：非阻塞式極小化極大 / 偏執 Alpha-Beta AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v5.3.0
- * - 統一讀取 CONFIG.AI_PROFILES（lv1~lv6 與 analysis）
- * - 確定性累計節點硬上限（maxNodes）+ 寬鬆防卡死熔斷，避免裝置差異與意外逾時
- * - 修正三人局強制擋殺只針對下一位行動方、循環盤面不汙染置換表
- * - 產出雙路線推演、逐幀盤面與因果評語
+ * 版本：v5.4.0
+ * - 修復 Lv6 在三人混戰（ffa_3p）因偏執假設並列最低分而亂下的致命問題
+ * - 三人局 Lv6 改用「安全濾網 + 順位移轉博弈（不替下家免費擋下下家）+ MaxN 三方求勝深搜」
+ * - 保留雙人局 11 半手確定性 Alpha-Beta 與覆盤一致性防呆
  */
 
 import { CONFIG } from './config.js';
@@ -192,7 +191,7 @@ function getOpponentsInTurnOrder(state, myPlayer) {
 }
 
 /**
- * 強制擋殺分析器（只針對下一位行動方，避免三人局因下下家聽牌誤判必敗）
+ * 強制擋殺分析器（只針對下一位行動方）
  */
 function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ctx = null) {
   const winMoves = getWinningMoves(state, actor).filter(c => legal.includes(c));
@@ -245,7 +244,7 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
 }
 
 /* ==========================================================================
- * 正交五維計分拆解
+ * 正交五維計分拆解（針對三人混戰強化順位移轉與雙線聽牌權重）
  * ========================================================================== */
 function analyzeBoardStructure(state, targetPlayer) {
   const is3p = state.modeId === 'ffa_3p';
@@ -271,8 +270,8 @@ function analyzeBoardStructure(state, targetPlayer) {
       const lifeCoeff = isDoomedNext ? 0.15 : (0.65 + 0.15 * remLife);
       cellLife[cell] = lifeCoeff;
 
-      centerPoints += sign * (CENTER_BONUS[cell] || 0) * 4.5 * lifeCoeff;
-      lifePoints += sign * (isDoomedNext ? -24 : remLife * 14);
+      centerPoints += sign * (CENTER_BONUS[cell] || 0) * (is3p ? 6.5 : 4.5) * lifeCoeff;
+      lifePoints += sign * (isDoomedNext ? -22 : remLife * 14);
     }
   }
 
@@ -305,13 +304,13 @@ function analyzeBoardStructure(state, targetPlayer) {
     }
 
     if (myCount > 0 && oppCount === 0) {
-      if (myCount === winLen - 1) offensePoints += 135 * myWeight;
+      if (myCount === winLen - 1) offensePoints += (is3p ? 165 : 135) * myWeight;
       else if (myCount === winLen - 2) offensePoints += 38 * myWeight;
       else offensePoints += 10 * myWeight;
     }
 
     if (oppCount > 0 && myCount === 0 && !mixedOpp) {
-      if (oppCount === winLen - 1) defensePoints -= 150 * oppWeight;
+      if (oppCount === winLen - 1) defensePoints -= (is3p ? 130 : 150) * oppWeight;
       else if (oppCount === winLen - 2) defensePoints -= 40 * oppWeight;
     }
     if (myCount === 1 && oppCount === winLen - 1 && !mixedOpp) {
@@ -324,22 +323,30 @@ function analyzeBoardStructure(state, targetPlayer) {
   let threatPoints = 0;
   if (myWinMoves.length > 0) {
     if (state.turn === targetPlayer) {
-      threatPoints += 700;
+      threatPoints += 900;
     } else if (is3p) {
-      threatPoints += myWinMoves.length >= 2 ? 220 : 140;
+      // 三人局雙線聽牌幾乎等同必勝（下家與下下家很難同時補兩洞）
+      threatPoints += myWinMoves.length >= 2 ? 420 : 185;
     } else {
       threatPoints += myWinMoves.length >= 2 ? 360 : 220;
     }
   }
 
-  for (let p = 1; p < aliveArr.length; p++) {
-    if (p === targetPlayer || !aliveArr[p]) continue;
+  const oppOrder = getOpponentsInTurnOrder(state, targetPlayer);
+  for (let idx = 0; idx < oppOrder.length; idx++) {
+    const p = oppOrder[idx];
     const oppWins = getWinningMoves(state, p).filter(c => legal.includes(c));
     if (oppWins.length > 0) {
       if (state.turn === p) {
-        threatPoints -= 720;
+        threatPoints -= 920;
       } else if (is3p) {
-        threatPoints -= oppWins.length >= 2 ? 250 : 155;
+        // 下家聽牌極度危險；下下家聽牌則可借下家之手去擋，懲罰大幅減輕
+        const isImmediateNext = idx === 0;
+        if (isImmediateNext) {
+          threatPoints -= oppWins.length >= 2 ? 480 : 290;
+        } else {
+          threatPoints -= oppWins.length >= 2 ? 210 : 85;
+        }
       } else {
         threatPoints -= oppWins.length >= 2 ? 380 : 240;
       }
@@ -447,7 +454,7 @@ function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
 }
 
 /* ==========================================================================
- * 確定性 Alpha-Beta / 偏執搜尋（循環不寫入置換表，避免污染其他分支）
+ * 確定性 Alpha-Beta 搜尋（循環不寫入置換表）
  * ========================================================================== */
 function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
@@ -557,6 +564,9 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   return finalScore;
 }
 
+/* ==========================================================================
+ * 三人混戰專用 MaxN 多方求勝搜尋（每位玩家最大化自身利益，絕不偏執自殺）
+ * ========================================================================== */
 function maxn3p(state, depth, ctx) {
   ctx.nodes++;
   if ((ctx.nodes & 63) === 0 && checkShouldStop(ctx)) {
@@ -571,15 +581,23 @@ function maxn3p(state, depth, ctx) {
   if (legal.length === 0) return [0, 0, 0, 0];
 
   const actor = state.turn;
-  const winNow = getWinningMoves(state, actor).filter(c => legal.includes(c));
-  if (winNow.length > 0) {
+  const tactics = analyzeTacticalResponses(state, actor, legal, ctx);
+
+  // 1. 自己能直接連 3 勝
+  if (tactics.winMoves.length > 0) {
     const winPly = state.ply + 1;
     const vec = [0, -MATE_SCORE + winPly, -MATE_SCORE + winPly, -MATE_SCORE + winPly];
     vec[actor] = MATE_SCORE - winPly;
     return vec;
   }
 
-  const ordered = orderMoves(legal);
+  // 2. 若下家有即時聽牌，只搜尋能擋住下家的安全步（剪掉所有送頭分支，深度穿透力提升 5 倍）
+  let searchMoves = legal;
+  if (tactics.oppImmediateWins.length > 0 && !tactics.unstoppableThreat) {
+    searchMoves = tactics.safeMoves;
+  }
+
+  const ordered = orderMoves(searchMoves);
   let bestVec = null;
 
   for (const cell of ordered) {
@@ -598,9 +616,7 @@ function maxn3p(state, depth, ctx) {
 }
 
 /**
- * 統一搜尋入口：
- * - 若設定 maxNodes > 0，則以累計節點硬上限為主，搭配寬鬆防當機熔斷（watchdogMs）
- * - 若 maxNodes === 0，則依 timeBudgetMs 控制時間
+ * 統一搜尋入口
  */
 function searchBestMove(state, {
   maxDepth = 5,
@@ -654,7 +670,7 @@ function searchBestMove(state, {
   const capDepth = is3p ? maxDepth3p : maxDepth;
 
   let rootMoves = legal;
-  if (strictTacticalPruning) {
+  if (strictTacticalPruning || is3p) {
     const tactics = analyzeTacticalResponses(state, rootPlayer, legal, ctx);
     if (tactics.winMoves.length > 0) {
       return {
@@ -668,6 +684,18 @@ function searchBestMove(state, {
     }
     if (tactics.oppImmediateWins.length > 0 && !tactics.unstoppableThreat) {
       rootMoves = tactics.safeMoves;
+      if (rootMoves.length === 1) {
+        const onlySafe = rootMoves[0];
+        const sim = applyMove(state, onlySafe);
+        return {
+          bestMove: onlySafe,
+          score: sim.valid ? evaluateForPlayer(sim.state, rootPlayer) : 0,
+          mateInPlies: null,
+          depthReached: 1,
+          nodes: ctx.nodes,
+          estimated: false
+        };
+      }
     }
   }
 
@@ -731,6 +759,169 @@ function searchBestMove(state, {
   };
 }
 
+/**
+ * 三人混戰 Lv6 宗師專屬決策器：
+ * 1. 一步必勝直接下
+ * 2. 下家有聽牌必須擋；下家無聽牌但下下家聽牌時，優先讓下家去擋，自己趁機搶攻
+ * 3. 安全濾網排除所有會讓下家一步連 3 勝的自殺步
+ * 4. 採用 MaxN 三方各自求勝搜尋（maxDepth3p: 7, maxNodes: 24000），杜絕偏執並列最低分亂下
+ */
+function solve3pGrandmaster(state, profile, sessionId) {
+  const myPlayer = state.turn;
+  const legal = getLegalMoves(state);
+  if (legal.length === 0) return { bestMove: -1, evalScore: 0, mateInPlies: null };
+
+  const myWinMoves = getWinningMoves(state, myPlayer).filter(c => legal.includes(c));
+  if (myWinMoves.length > 0) {
+    return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
+  }
+
+  const oppOrder = getOpponentsInTurnOrder(state, myPlayer);
+  const nextOpp = oppOrder[0] || 0;
+  const thirdOpp = oppOrder[1] || 0;
+
+  const tactics = analyzeTacticalResponses(state, myPlayer, legal);
+  // 下家有即時聽牌且我方有辦法擋
+  let candidateMoves = legal;
+  if (tactics.oppImmediateWins.length > 0 && !tactics.unstoppableThreat) {
+    candidateMoves = tactics.safeMoves;
+    if (candidateMoves.length === 1) {
+      const only = candidateMoves[0];
+      const sim = applyMove(state, only);
+      return {
+        bestMove: only,
+        evalScore: sim.valid ? evaluateForPlayer(sim.state, myPlayer) : 0,
+        mateInPlies: null
+      };
+    }
+  } else if (thirdOpp) {
+    // 下家沒有聽牌，檢查下下家是否有聽牌：若下家能幫擋，我方保留進攻權；若下家完全無力阻擋（例如雙聽），我方才出手協防
+    const thirdWins = getWinningMoves(state, thirdOpp).filter(c => legal.includes(c));
+    if (thirdWins.length >= 2) {
+      // 下下家雙聽，下家一手擋不完，我方必須先幫忙拔掉其中一顆牙
+      candidateMoves = thirdWins;
+    } else if (thirdWins.length === 1) {
+      // 過濾掉「走完後會讓下家也無力擋下下家」的步法，其餘讓下家去當苦力
+      const smartMoves = legal.filter((c) => {
+        if (thirdWins.includes(c)) return false; // 不替下家免費打工
+        const sim = applyMove(state, c);
+        if (!sim.valid || sim.state.status !== 'playing') return true;
+        const nextLegal = getLegalMoves(sim.state);
+        // 確認下家自己不能一步贏，且下家還有格位能擋下下家
+        const nextOppCanWin = nextOpp && getWinningMoves(sim.state, nextOpp).some(m => nextLegal.includes(m));
+        const remThirdWins = getWinningMoves(sim.state, thirdOpp).filter(m => nextLegal.includes(m));
+        return !nextOppCanWin && remThirdWins.length <= 1;
+      });
+      if (smartMoves.length > 0) {
+        candidateMoves = smartMoves;
+      }
+    }
+  }
+
+  // 安全濾網：確保走完後下家不會一步連 3 勝
+  const safePool = candidateMoves.filter((c) => {
+    const sim = applyMove(state, c);
+    if (!sim.valid) return false;
+    if (sim.state.status === 'won' && sim.state.winner === myPlayer) return true;
+    if (sim.state.status !== 'playing' || !nextOpp) return true;
+    const nextLegal = getLegalMoves(sim.state);
+    return getWinningMoves(sim.state, nextOpp).filter(m => nextLegal.includes(m)).length === 0;
+  });
+
+  const finalPool = safePool.length > 0 ? safePool : candidateMoves;
+
+  // 若只剩一手可走，直接回傳
+  if (finalPool.length === 1) {
+    const only = finalPool[0];
+    const sim = applyMove(state, only);
+    return {
+      bestMove: only,
+      evalScore: sim.valid ? evaluateForPlayer(sim.state, myPlayer) : 0,
+      mateInPlies: null
+    };
+  }
+
+  // 若有能直接造出「雙線聽牌（Fork）」的步法，直接搶攻
+  for (const c of orderMoves(finalPool)) {
+    const sim = applyMove(state, c);
+    if (!sim.valid || sim.state.status !== 'playing') continue;
+    const nextLegal = getLegalMoves(sim.state);
+    const myThreatsAfter = getWinningMoves(sim.state, myPlayer).filter(m => nextLegal.includes(m));
+    if (myThreatsAfter.length >= 2) {
+      return {
+        bestMove: c,
+        evalScore: evaluateForPlayer(sim.state, myPlayer) + 300,
+        mateInPlies: null
+      };
+    }
+  }
+
+  // 使用 MaxN 三方各自求勝搜尋（useParanoid3p: false）在 finalPool 中選出最佳著法
+  const maxNodes = profile.maxNodes ?? 24000;
+  const capDepth = Math.min(profile.maxDepth3p ?? 7, 7);
+  const ctx = {
+    nodes: 0,
+    maxNodes,
+    deadline: 0,
+    watchdogDeadline: performance.now() + 9000,
+    sessionId,
+    stopped: false,
+    estimated: false,
+    strictTacticalPruning: false,
+    quiescenceDepth: 0,
+    pathHashes: new Set(),
+    hitCycle: false
+  };
+
+  let bestMove = orderMoves(finalPool)[0];
+  let bestScore = -Infinity;
+  let depthReached = 0;
+
+  for (let d = 1; d <= capDepth; d++) {
+    if (ctx.nodes >= maxNodes) break;
+    let iterBestMove = bestMove;
+    let iterBestScore = -Infinity;
+    const ordered = orderMoves(finalPool, bestMove);
+
+    for (const cell of ordered) {
+      if (ctx.nodes >= maxNodes) {
+        ctx.stopped = true;
+        break;
+      }
+      const res = applyMove(state, cell);
+      if (!res.valid) continue;
+      let sc = 0;
+      if (res.state.status === 'won') {
+        sc = res.state.winner === myPlayer ? MATE_SCORE - res.state.ply : -MATE_SCORE + res.state.ply;
+      } else if (res.state.status === 'draw') {
+        sc = 0;
+      } else {
+        const vec = maxn3p(res.state, d - 1, ctx);
+        sc = vec[myPlayer];
+      }
+      if (ctx.stopped) break;
+      if (sc > iterBestScore) {
+        iterBestScore = sc;
+        iterBestMove = cell;
+      }
+    }
+
+    if (ctx.stopped) break;
+    bestMove = iterBestMove;
+    bestScore = iterBestScore;
+    depthReached = d;
+    if (bestScore > MATE_BOUND) break;
+  }
+
+  return {
+    bestMove,
+    evalScore: Number.isFinite(bestScore) ? bestScore : 0,
+    mateInPlies: bestScore > MATE_BOUND ? Math.max(1, (MATE_SCORE - bestScore) - state.ply) : null,
+    depthReached,
+    estimated: ctx.estimated
+  };
+}
+
 function handleAiMove(payload) {
   const { state, profileKey = 'lv2', sessionId } = payload;
   const profile = CONFIG.AI_PROFILES?.[profileKey] || CONFIG.AI_PROFILES.lv2;
@@ -744,14 +935,19 @@ function handleAiMove(payload) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
 
+  // 三人混戰高階難度（Lv5 / Lv6）啟用專屬多方理性決策器，徹底解決偏執並列亂下問題
+  if (state.modeId === 'ffa_3p' && (profileKey === 'lv6' || profileKey === 'lv5')) {
+    return solve3pGrandmaster(state, profile, sessionId);
+  }
+
   if (profile.strictTacticalPruning) {
     const searchRes = searchBestMove(state, {
       maxDepth: profile.maxDepth ?? 11,
-      maxDepth3p: profile.maxDepth3p ?? 11,
+      maxDepth3p: profile.maxDepth3p ?? 7,
       maxNodes: profile.maxNodes ?? 24000,
       timeBudgetMs: profile.timeBudgetMs ?? 0,
       watchdogMs: 9000,
-      useParanoid3p: Boolean(profile.useParanoid3p),
+      useParanoid3p: false,
       strictTacticalPruning: true,
       quiescenceDepth: profile.quiescenceDepth ?? 3,
       sessionId
@@ -799,15 +995,16 @@ function handleAiMove(payload) {
     timeBudgetMs: profile.timeBudgetMs ?? 400,
     maxNodes: profile.maxNodes ?? 0,
     watchdogMs: 8000,
-    useParanoid3p: Boolean(profile.useParanoid3p),
+    useParanoid3p: false,
     strictTacticalPruning: false,
     quiescenceDepth: profile.quiescenceDepth ?? 0,
     sessionId
   });
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
+
 /* ==========================================================================
- * 客觀理性雙路線推演器（每位玩家皆以自身最大利益理性應對，不神話好棋、不放水）
+ * 客觀理性雙路線推演器（每位玩家皆以自身最大利益理性應對，與主搜尋同級）
  * ========================================================================== */
 function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
   const actor = curState.turn;
@@ -815,79 +1012,33 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
   if (legal.length === 0) return -1;
   if (legal.length === 1) return legal[0];
 
-  // 1. 自己有一步必勝，直接連線
   const myWins = getWinningMoves(curState, actor).filter(c => legal.includes(c));
   if (myWins.length > 0) return myWins[0];
 
   const is3p = curState.modeId === 'ffa_3p';
-  const oppOrder = getOpponentsInTurnOrder(curState, actor);
-  const allOppWinSet = new Set();
-  for (const opp of oppOrder) {
-    for (const c of getWinningMoves(curState, opp)) {
-      if (legal.includes(c)) allOppWinSet.add(c);
-    }
+  if (is3p) {
+    const res3p = solve3pGrandmaster(curState, { maxDepth3p: 5, maxNodes: Math.max(1800, stepNodeBudget) }, sessionId);
+    if (res3p.bestMove >= 0) return res3p.bestMove;
   }
 
-  let candidatePool = legal;
-  if (allOppWinSet.size > 0) {
-    const blockingMoves = [];
-    for (const cell of legal) {
-      const sim = applyMove(curState, cell);
-      if (!sim.valid) continue;
-      if (sim.state.status === 'won' && sim.state.winner === actor) return cell;
-      if (sim.state.status !== 'playing') {
-        blockingMoves.push(cell);
-        continue;
-      }
-      const nextLegal = getLegalMoves(sim.state);
-      let remainingThreats = 0;
-      for (const opp of oppOrder) {
-        remainingThreats += getWinningMoves(sim.state, opp).filter(c => nextLegal.includes(c)).length;
-      }
-      if (remainingThreats < allOppWinSet.size) {
-        blockingMoves.push(cell);
-      }
-    }
-    if (blockingMoves.length > 0) {
-      candidatePool = blockingMoves;
-    }
-  }
-
-  // 2. 與主評估同級（11 半手 + 強制擋殺剪枝），確保推演路線與評估結果 100% 一致
   const sr = searchBestMove(curState, {
     maxDepth: 11,
-    maxDepth3p: 7,
+    maxDepth3p: 6,
     maxNodes: Math.max(2400, stepNodeBudget),
     timeBudgetMs: 0,
     watchdogMs: 7000,
-    useParanoid3p: !is3p,
+    useParanoid3p: false,
     strictTacticalPruning: !is3p,
-    quiescenceDepth: is3p ? 1 : 3,
+    quiescenceDepth: is3p ? 0 : 3,
     sessionId
   });
 
-  if (sr.bestMove >= 0 && candidatePool.includes(sr.bestMove)) {
-    return sr.bestMove;
-  }
-
-  let bestCand = candidatePool[0];
-  let bestCandScore = -Infinity;
-  for (const cell of candidatePool) {
-    const sim = applyMove(curState, cell);
-    if (!sim.valid) continue;
-    const sc = evaluateForPlayer(sim.state, actor);
-    if (sc > bestCandScore) {
-      bestCandScore = sc;
-      bestCand = cell;
-    }
-  }
-  return bestCand;
+  return sr.bestMove >= 0 ? sr.bestMove : legal[0];
 }
-
 
 function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   maxHalfSteps = 11,
-  maxNodes = 12000,
+  maxNodes = 22000,
   lineRole = 'best',
   sessionId = activeSessionId
 } = {}) {
@@ -899,7 +1050,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   let inflectionStep = 1;
   let maxScoreDrop = 0;
   let prevEval = evaluateForPlayer(stateBefore, targetPlayer);
-  const perStepCap = Math.max(400, Math.floor(maxNodes / Math.max(1, maxHalfSteps)));
+  const perStepCap = Math.max(1800, Math.floor(maxNodes / Math.max(1, maxHalfSteps)));
 
   for (let s = 0; s < maxHalfSteps; s++) {
     if (!curState || curState.status !== 'playing') break;
@@ -1070,7 +1221,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   };
 }
 
-
 /* ==========================================================================
  * 因果歸因與評語綁定引擎
  * ========================================================================== */
@@ -1130,7 +1280,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const bestLoses = bestRoll.endState.status === 'won' && bestRoll.endState.winner !== targetPlayer;
   const playedLoses = playedRoll.endState.status === 'won' && playedRoll.endState.winner !== targetPlayer;
 
-  // 防呆校驗：若展開後的「建議路線」反而落敗、而「實戰路線」未落敗（或建議路線比實戰更早輸），則不採信誤判
+  // 防呆校驗：若建議路線反而落敗、而實戰路線未落敗（或建議路線更早輸），撤銷誤判
   if (bestLoses && !playedLoses) {
     return { ruleId: 'R0', tag: 'good', ratingDetail: 'BEST', reason: '', bestRoll, playedRoll };
   }
@@ -1477,14 +1627,14 @@ function syncWorstCaseOutcomeLabels(bestRoll, playedRoll, fallbackWorstLabel) {
 }
 
 /**
- * 確定性全合法步評估器：以累計節點硬上限（maxNodes）控制所有深度，不以時間決定結果
+ * 確定性全合法步評估器
  */
 function evaluateAllMoves(stateBefore, targetPlayer, {
   maxDepth = 11,
-  maxDepth3p = 11,
+  maxDepth3p = 7,
   maxNodes = 28000,
   watchdogMs = 10000,
-  useParanoid3p = true,
+  useParanoid3p = false,
   strictTacticalPruning = true,
   quiescenceDepth = 3,
   sessionId = activeSessionId
@@ -1506,7 +1656,7 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
   }
 
   const is3p = stateBefore.modeId === 'ffa_3p';
-  const capDepth = is3p ? maxDepth3p : maxDepth;
+  const capDepth = is3p ? Math.min(maxDepth3p, 7) : maxDepth;
   const watchdogDeadline = watchdogMs > 0 ? performance.now() + watchdogMs : 0;
 
   const baseOrder = orderMoves(legal);
@@ -1528,8 +1678,8 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
     sessionId,
     stopped: false,
     estimated: false,
-    strictTacticalPruning,
-    quiescenceDepth,
+    strictTacticalPruning: is3p ? false : strictTacticalPruning,
+    quiescenceDepth: is3p ? 0 : quiescenceDepth,
     pathHashes: new Set(),
     hitCycle: false
   };
@@ -1658,12 +1808,12 @@ function handleAnalyzeGame(reqId, payload) {
     const stateBefore = timeline[i];
     const evalRes = evaluateAllMoves(stateBefore, targetPlayer, {
       maxDepth: cfg.maxDepth ?? 11,
-      maxDepth3p: cfg.maxDepth3p ?? 11,
+      maxDepth3p: 7,
       maxNodes: cfg.maxNodes ?? 28000,
       watchdogMs: 10000,
-      useParanoid3p: cfg.useParanoid3p ?? true,
-      strictTacticalPruning: cfg.strictTacticalPruning ?? true,
-      quiescenceDepth: cfg.quiescenceDepth ?? 3,
+      useParanoid3p: false,
+      strictTacticalPruning: modeId !== 'ffa_3p',
+      quiescenceDepth: modeId !== 'ffa_3p' ? (cfg.quiescenceDepth ?? 3) : 0,
       sessionId
     });
 
@@ -1723,9 +1873,9 @@ function handleAnalyzeGame(reqId, payload) {
           steps: diag.bestRoll.steps
         };
         pvPlayed = {
-          label: modeId === 'ffa_3p' ? '玩家最壞情況（兩家聯手針對）' : '玩家最壞情況（對手最強反擊）',
+          label: modeId === 'ffa_3p' ? '玩家最壞情況（三方理性應對）' : '玩家最壞情況（對手最強反擊）',
           definition: modeId === 'ffa_3p'
-            ? `玩家走出 ${formatCoord(playedCell)} 後，對手依偏執假設（聯手使玩家最差）走出的主線`
+            ? `玩家走出 ${formatCoord(playedCell)} 後，各方依自身最大利益理性應對的主線`
             : `玩家走出 ${formatCoord(playedCell)} 後，對手走出的最強反擊主線`,
           outcome: diag.playedRoll.outcomeLabel,
           depthReached: diag.playedRoll.depthReached,
