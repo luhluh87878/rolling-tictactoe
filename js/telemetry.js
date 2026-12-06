@@ -516,3 +516,15 @@ export function syncTelemetryNickname(nickname) {
   if (!actor.isSignedIn || !clean || clean === '旅人') return;
   fbRef.db.ref(`admin_center/players/${actor.uid}/profile/nickname`).set(clean).catch(() => {});
 }
+export async function trackMatchmaking({ matched = true, waitMs = 0 }) {
+  if (!fbRef?.db) return;
+  const { dateKey } = getTwDateParts();
+  await fbRef.db.ref(`admin_center/daily/${dateKey}/matchmaking`).transaction((cur) => {
+    const m = (cur && typeof cur === 'object') ? cur : { requests: 0, matched: 0, totalWaitMs: 0 };
+    m.requests = (m.requests || 0) + 1;
+    if (matched) m.matched = (m.matched || 0) + 1;
+    m.totalWaitMs = (m.totalWaitMs || 0) + Math.min(waitMs, 300000);
+    return m;
+  }).catch(() => {});
+}
+
