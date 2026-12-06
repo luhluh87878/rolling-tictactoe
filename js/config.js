@@ -76,17 +76,17 @@ const RAW_CONFIG = {
   },
   CLOCKS: {
     clock_1v1: {
-      initialMs: 30_000,
-      incrementMs: 2_000,
-      capMs: 30_000,
+      initialMs: 40_000,
+      incrementMs: 3_000,
+      capMs: 60_000,
       warningMs: 10_000,
       abortMs: 20_000,
       timeoutGraceMs: 500
     },
     clock_3p: {
-      initialMs: 20_000,
-      incrementMs: 1_000,
-      capMs: 20_000,
+      initialMs: 30_000,
+      incrementMs: 2_000,
+      capMs: 40_000,
       warningMs: 5_000,
       abortMs: 15_000,
       timeoutGraceMs: 500
