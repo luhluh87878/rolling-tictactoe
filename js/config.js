@@ -256,8 +256,8 @@ const RAW_CONFIG = {
     }
   },
   AI_PROFILES: {
-    lv1: { id: 'lv1', label: '入門 (Lv1)', maxDepth: 1, maxDepth3p: 1, timeBudgetMs: 120, blunderRate: 0.65, mustBlockImmediate: false, thinkDelayMs: [280, 480] },
-    lv2: { id: 'lv2', label: '初階 (Lv2)', maxDepth: 2, maxDepth3p: 2, timeBudgetMs: 220, blunderRate: 0.28, mustBlockImmediate: false, thinkDelayMs: [320, 560] },
+    lv1: { id: 'lv1', label: '入門 (Lv1)', maxDepth: 1, maxDepth3p: 1, timeBudgetMs: 120, blunderRate: 0.4, mustBlockImmediate: false, thinkDelayMs: [280, 480] },
+    lv2: { id: 'lv2', label: '初階 (Lv2)', maxDepth: 2, maxDepth3p: 2, timeBudgetMs: 220, blunderRate: 0.2, mustBlockImmediate: false, thinkDelayMs: [320, 560] },
     lv3: { id: 'lv3', label: '進階 (Lv3)', maxDepth: 4, maxDepth3p: 3, timeBudgetMs: 450, blunderRate: 0.06, mustBlockImmediate: true, thinkDelayMs: [380, 680] },
     lv4: { id: 'lv4', label: '專家 (Lv4)', maxDepth: 6, maxDepth3p: 4, timeBudgetMs: 700, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [420, 780] },
     lv5: { id: 'lv5', label: '大師 (Lv5)', maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [480, 880] },
