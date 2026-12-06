@@ -172,28 +172,39 @@ async function startOrRefreshSession() {
     return data;
   });
 
-  // 5. 若為已登入玩家，更新個人「首次遊玩、最近上線、活躍日期（供 D1/D7/D30 留存計算）」
   if (actor.isSignedIn) {
-    await db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
-      const p = (cur && typeof cur === 'object') ? cur : {
-        uid: actor.uid,
-        nickname: actor.displayName,
-        firstSeenTs: sessionStartTime,
-        firstSeenDate: dateKey,
-        lastSeenTs: sessionStartTime,
-        totalPlayMs: 0,
-        activeDays: {}
-      };
-      p.nickname = actor.displayName;
-      p.lastSeenTs = sessionStartTime;
-      if (!p.firstSeenTs) p.firstSeenTs = sessionStartTime;
-      if (!p.firstSeenDate) p.firstSeenDate = dateKey;
-      p.activeDays = p.activeDays || {};
-      p.activeDays[dateKey] = (p.activeDays[dateKey] || 0) + 1;
-      return p;
-    });
-  }
+  let resolvedName = actor.displayName;
+  try {
+    const nameSnap = await db.ref(`users/${actor.uid}/profile/name`).once('value');
+    if (nameSnap.exists() && nameSnap.val()) {
+      resolvedName = String(nameSnap.val());
+    }
+  } catch (_) {}
+
+  await db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
+    const p = (cur && typeof cur === 'object') ? cur : {
+      uid: actor.uid,
+      nickname: resolvedName,
+      firstSeenTs: sessionStartTime,
+      firstSeenDate: dateKey,
+      lastSeenTs: sessionStartTime,
+      totalPlayMs: 0,
+      activeDays: {}
+    };
+    if (resolvedName && resolvedName !== '旅人') {
+      p.nickname = resolvedName;
+    } else if (!p.nickname) {
+      p.nickname = resolvedName || '旅人';
+    }
+    p.lastSeenTs = sessionStartTime;
+    if (!p.firstSeenTs) p.firstSeenTs = sessionStartTime;
+    if (!p.firstSeenDate) p.firstSeenDate = dateKey;
+    p.activeDays = p.activeDays || {};
+    p.activeDays[dateKey] = (p.activeDays[dateKey] || 0) + 1;
+    return p;
+  });
 }
+
 
 function flushStayDuration() {
   if (!fbRef?.db) return;
@@ -496,3 +507,11 @@ export async function trackSystemAnomaly({ category, detail = '', modeId = '' })
     detail: String(detail).slice(0, 300)
   }).catch(() => {});
 }
+export function syncTelemetryNickname(nickname) {
+  if (!fbRef?.db) return;
+  const actor = getCurrentActor();
+  const clean = String(nickname || '').trim();
+  if (!actor.isSignedIn || !clean || clean === '旅人') return;
+  fbRef.db.ref(`admin_center/players/${actor.uid}/profile/nickname`).set(clean).catch(() => {});
+}
+
