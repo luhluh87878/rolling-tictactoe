@@ -113,6 +113,11 @@
       border-radius: 8px;
       font-size: 13px;
       outline: none;
+      color-scheme: dark;
+    }
+    input[type="date"] {
+      min-height: 34px;
+      min-width: 126px;
     }
     input:focus, select:focus { border-color: var(--accent); }
 
@@ -205,6 +210,7 @@
     }
     .page-heading h2 { font-size: 18px; font-weight: 700; }
     .page-heading .meta { font-size: 12px; color: var(--text-muted); }
+    .page-heading .meta.err { color: #fca5a5; }
 
     .controls-bar {
       display: flex;
@@ -240,6 +246,7 @@
       display: none;
       align-items: center;
       gap: 6px;
+      flex-wrap: wrap;
     }
     #custom-date-box.show { display: inline-flex; }
 
@@ -475,7 +482,7 @@
     </div>
   </div>
 
-  <!-- 第二層：管理員專屬 7 頁觀察中心 -->
+  <!-- 第二層：管理員專屬 7 頁觀察中心（純真實雲端數據） -->
   <div id="app-shell">
     <aside class="sidebar">
       <div class="brand">
@@ -493,7 +500,6 @@
       </nav>
       <div class="sidebar-footer">
         <div>管理員 UID 已驗證</div>
-        <button class="btn" id="btn-demo-toggle" style="width:100%;">載入模擬展示數據</button>
         <button class="btn" onclick="location.href='index.html'" style="width:100%;">返回遊戲大廳</button>
       </div>
     </aside>
@@ -537,7 +543,6 @@
   <script type="module">
     import { CONFIG } from './js/config.js';
 
-    // 專屬管理員 UID（與 Firebase Realtime Database Rules 雙重鎖定）
     const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
 
     const state = {
@@ -551,7 +556,6 @@
       drawerUid: null,
       drawerTab: 'economy',
       hourlySeriesVisible: { visitors: true, onlinePeak: true, gamesStarted: true, gamesCompleted: true },
-      useDemoData: false,
       liveOnlineCount: 0,
       raw: {
         daily: {},
@@ -566,7 +570,6 @@
     let fbAuth = null;
     let fbDb = null;
 
-    /* ---------- 動態載入 Firebase Compat SDK（與 app.js 完全一致） ---------- */
     function loadScript(src) {
       return new Promise((resolve, reject) => {
         const s = document.createElement('script');
@@ -696,7 +699,6 @@
           return;
         }
 
-        // 向伺服器確認 Realtime Database Rules 放行
         try {
           await fbDb.ref('admin_center/daily/_probe').once('value');
         } catch (err) {
@@ -724,32 +726,38 @@
     }
 
     async function loadAllData() {
-      document.getElementById('last-updated').textContent = '正在從雲端同步最新數據...';
-      if (state.useDemoData) {
-        state.raw = buildDemoDataset();
-        document.getElementById('last-updated').textContent = `資料更新時間：${fmtTime(Date.now())}（目前為模擬展示數據）`;
-        renderCurrentPage();
-        return;
-      }
+      const statusEl = document.getElementById('last-updated');
+      statusEl.classList.remove('err');
+      statusEl.textContent = '正在從雲端同步最新數據...';
 
-      try {
-        const [dailySnap, hourlySnap, playersSnap, usersSnap, eventsSnap] = await Promise.all([
-          fbDb.ref('admin_center/daily').once('value'),
-          fbDb.ref('admin_center/hourly').once('value'),
-          fbDb.ref('admin_center/players').once('value'),
-          fbDb.ref('users').once('value'),
-          fbDb.ref('admin_center/events').once('value')
-        ]);
-        state.raw = {
-          daily: dailySnap.val() || {},
-          hourly: hourlySnap.val() || {},
-          players: playersSnap.val() || {},
-          users: usersSnap.val() || {},
-          events: eventsSnap.val() || {}
-        };
-        document.getElementById('last-updated').textContent = `資料更新時間：${fmtTime(Date.now())}（即時雲端數據）`;
-      } catch (e) {
-        document.getElementById('last-updated').textContent = `同步失敗：${e.message}`;
+      const paths = [
+        ['daily', 'admin_center/daily'],
+        ['hourly', 'admin_center/hourly'],
+        ['players', 'admin_center/players'],
+        ['users', 'users'],
+        ['events', 'admin_center/events']
+      ];
+
+      const results = await Promise.allSettled(
+        paths.map(([, path]) => fbDb.ref(path).once('value'))
+      );
+
+      const errors = [];
+      results.forEach((res, idx) => {
+        const [key, path] = paths[idx];
+        if (res.status === 'fulfilled') {
+          state.raw[key] = res.value.val() || {};
+        } else {
+          state.raw[key] = {};
+          errors.push(`${path}: ${res.reason?.message || '讀取失敗'}`);
+        }
+      });
+
+      if (errors.length > 0) {
+        statusEl.classList.add('err');
+        statusEl.textContent = `部分節點讀取受限（${errors.join('；')}）`;
+      } else {
+        statusEl.textContent = `資料更新時間：${fmtTime(Date.now())}（即時雲端數據）`;
       }
       renderCurrentPage();
     }
@@ -787,7 +795,7 @@
         .sort(([a], [b]) => a.localeCompare(b));
     }
 
-    /* ---------- 整合已登入玩家資料（對齊 app.js 的 users 結構與 admin_center/players） ---------- */
+    /* ---------- 整合已登入玩家資料（排除匿名帳號，合併 admin_center/players 與 users） ---------- */
     function getMergedPlayers() {
       const uids = new Set([
         ...Object.keys(state.raw.players || {}),
@@ -798,6 +806,8 @@
       for (const uid of uids) {
         const pNode = state.raw.players[uid] || {};
         const uNode = state.raw.users[uid] || {};
+        if (uNode.isAnonymous === true) continue;
+
         const prof = pNode.profile || {};
         const st = pNode.stats || {};
         const eco = pNode.economy || {};
@@ -809,13 +819,12 @@
           ? uNode.wallet.coins
           : (typeof uNode.coins === 'number' ? uNode.coins : ((eco.totalEarned || 0) - (eco.totalSpent || 0)));
 
-        const totalGames = st.totalGames || 0;
         const wins = st.wins || 0;
         const losses = st.losses || 0;
         const draws = st.draws || 0;
+        const totalGames = st.totalGames || (wins + losses + draws);
         const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
 
-        // 對齊 CONFIG.MODES 的 ratingKey（例如 classic_1v1 / ffa_3p）
         const k1 = CONFIG.MODES?.classic_1v1?.ratingKey || 'classic_1v1';
         const k3 = CONFIG.MODES?.ffa_3p?.ratingKey || 'ffa_3p';
         const s1 = uNode.ratings?.[k1]?.score ?? CONFIG.RATING?.initialScore ?? 1000;
@@ -878,13 +887,39 @@
       return list;
     }
 
-    /* ---------- SVG 折線圖產生器 ---------- */
+    function countOwnedForCategory(ownedCosmetics, equippedCosmetics, prefixes, defaultId) {
+      const found = new Set();
+      if (defaultId) found.add(defaultId);
+
+      for (const p of prefixes) {
+        const eq = equippedCosmetics?.[p];
+        if (eq) found.add(eq);
+
+        const sub = ownedCosmetics?.[p];
+        if (Array.isArray(sub)) sub.forEach((id) => found.add(id));
+        else if (sub && typeof sub === 'object') Object.keys(sub).forEach((id) => { if (sub[id]) found.add(id); });
+      }
+
+      // 相容扁平 inventory 結構（例如 ['piece_default', 'piece_neon'] 或 { piece_neon: true }）
+      const flatIds = Array.isArray(ownedCosmetics)
+        ? ownedCosmetics
+        : (ownedCosmetics && typeof ownedCosmetics === 'object' ? Object.keys(ownedCosmetics).filter((k) => ownedCosmetics[k] === true) : []);
+
+      for (const id of flatIds) {
+        if (prefixes.some((p) => id.startsWith(`${p}_`))) {
+          found.add(id);
+        }
+      }
+      return found.size;
+    }
+
+    /* ---------- SVG 折線圖產生器（自動避開 X 軸標籤重疊） ---------- */
     function renderSvgLineChart(labels, seriesList, height = 230) {
       if (!labels.length) {
         return `<div style="padding:36px;text-align:center;color:var(--text-muted);">目前選定區間尚無時序數據</div>`;
       }
-      const w = Math.max(640, labels.length * 36);
-      const padL = 44, padR = 20, padT = 18, padB = 34;
+      const w = Math.max(640, labels.length * 52);
+      const padL = 44, padR = 24, padT = 18, padB = 34;
       const plotW = w - padL - padR;
       const plotH = height - padT - padB;
 
@@ -906,9 +941,12 @@
         `);
       }
 
+      const maxTicks = Math.max(2, Math.floor(plotW / 76));
+      const stride = Math.max(1, Math.ceil(labels.length / maxTicks));
       const xStep = labels.length > 1 ? plotW / (labels.length - 1) : plotW / 2;
+
       const xLabels = labels.map((lbl, idx) => {
-        if (labels.length > 16 && idx % Math.ceil(labels.length / 12) !== 0 && idx !== labels.length - 1) return '';
+        if (idx % stride !== 0 && idx !== labels.length - 1) return '';
         const x = padL + (labels.length > 1 ? idx * xStep : plotW / 2);
         return `<text x="${x}" y="${height - 10}" fill="#64748b" font-size="10.5" text-anchor="middle">${esc(lbl)}</text>`;
       }).join('');
@@ -961,6 +999,14 @@
       `;
     }
 
+    function formatHourlyLabels(hourlyEntries) {
+      const singleDay = state.range === 'today' || state.range === 'yesterday';
+      return hourlyEntries.map(([k]) => {
+        const hh = k.slice(11, 13);
+        return singleDay ? `${hh}:00` : `${k.slice(5, 10)} ${hh}h`;
+      });
+    }
+
     /* ---------- 01. 總覽 (Overview) ---------- */
     function renderOverview() {
       const daily = filterDailyEntries();
@@ -989,7 +1035,7 @@
         sysSyncFails += sys.cloud_sync_fail || 0;
       }
 
-      const labels = hourly.map(([k]) => k.slice(5).replace('_', ' ') + 'h');
+      const labels = formatHourlyLabels(hourly);
       const vData = hourly.map(([, h]) => h.visitors || 0);
       const gData = hourly.map(([, h]) => h.gamesCompleted || 0);
 
@@ -1040,7 +1086,7 @@
           </div>
           <div class="kpi-card">
             <div class="kpi-label">即時在線人數 <span class="live-dot"></span></div>
-            <div class="kpi-val">${state.useDemoData ? 14 : state.liveOnlineCount}</div>
+            <div class="kpi-val">${state.liveOnlineCount}</div>
             <div class="kpi-sub">即時連線活躍工作階段</div>
           </div>
           <div class="kpi-card">
@@ -1150,7 +1196,7 @@
                 </tr>
               </thead>
               <tbody>
-                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">尚無符合條件的已登入玩家紀錄</td></tr>` : players.map((p) => `
+                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">尚無已登入玩家紀錄</td></tr>` : players.map((p) => `
                   <tr class="clickable" data-uid="${esc(p.uid)}">
                     <td>
                       <div style="font-weight:600;">${esc(p.nickname)}</div>
@@ -1191,13 +1237,10 @@
       ];
 
       const cosmeticSummary = catDefs.map((c) => {
-        let owned = 0;
+        const owned = countOwnedForCategory(p.ownedCosmetics, p.equippedCosmetics, c.keys, c.def);
         let eq = c.def;
         for (const k of c.keys) {
           if (p.equippedCosmetics?.[k]) eq = p.equippedCosmetics[k];
-          const val = p.ownedCosmetics?.[k];
-          if (Array.isArray(val)) owned = Math.max(owned, val.length);
-          else if (val && typeof val === 'object') owned = Math.max(owned, Object.keys(val).length);
         }
         return `<div class="mini-stat"><div class="lbl">${c.label}</div><div class="val">${owned} 件</div><div style="font-size:11px;color:var(--text-muted);">裝備：${esc(eq)}</div></div>`;
       }).join('');
@@ -1350,7 +1393,7 @@
         }
       }
 
-      const hLabels = hourly.map(([k]) => k.slice(5).replace('_', ' ') + 'h');
+      const hLabels = formatHourlyLabels(hourly);
       const allSeries = [
         { key: 'visitors', name: '每小時訪客數', color: '#38bdf8', data: hourly.map(([, h]) => h.visitors || 0) },
         { key: 'onlinePeak', name: '每小時在線人數', color: '#a78bfa', data: hourly.map(([, h]) => h.onlinePeak || 0) },
@@ -1385,7 +1428,7 @@
           </div>
           <div class="kpi-card">
             <div class="kpi-label">即時在線 / 區間最高在線</div>
-            <div class="kpi-val">${state.useDemoData ? 14 : state.liveOnlineCount} / ${peakOnline}</div>
+            <div class="kpi-val">${state.liveOnlineCount} / ${peakOnline}</div>
             <div class="kpi-sub">同時在線人數峰值</div>
           </div>
           <div class="kpi-card">
@@ -1435,6 +1478,7 @@
       const modeAgg = {};
       const aiAgg = {};
       let puzzleAttempts = 0, puzzleCompletions = 0;
+      let matchWaitSum = 0, matchReqCount = 0, matchSuccessCount = 0;
 
       for (const [, d] of daily) {
         const g = d.gameplay || {};
@@ -1453,6 +1497,11 @@
         const puz = d.puzzle || {};
         puzzleAttempts += puz.attempts || 0;
         puzzleCompletions += puz.completions || 0;
+
+        const mm = d.matchmaking || {};
+        matchWaitSum += mm.totalWaitMs || 0;
+        matchReqCount += mm.requests || 0;
+        matchSuccessCount += mm.matched || 0;
       }
 
       const modeLabels = {
@@ -1514,8 +1563,8 @@
           </div>
           <div class="kpi-card">
             <div class="kpi-label">線上配對平均等待時間</div>
-            <div class="kpi-val">${state.useDemoData ? '4.8 秒' : '—'}</div>
-            <div class="kpi-sub">配對成功率 ${state.useDemoData ? '96.4%' : '依實際對局統計'}</div>
+            <div class="kpi-val">${matchReqCount > 0 ? `${(matchWaitSum / matchReqCount / 1000).toFixed(1)} 秒` : '尚無數據'}</div>
+            <div class="kpi-sub">配對成功率 ${matchReqCount > 0 ? pct(matchSuccessCount, matchReqCount) : '0.0%'}（共 ${matchReqCount} 次排隊）</div>
           </div>
         </div>
       `;
@@ -1873,7 +1922,14 @@
         state.range = pill.dataset.range;
         const box = document.getElementById('custom-date-box');
         if (state.range === 'custom') {
+          const sInput = document.getElementById('date-start');
+          const eInput = document.getElementById('date-end');
+          if (!sInput.value) sInput.value = getTwDateStr(-6);
+          if (!eInput.value) eInput.value = getTwDateStr(0);
+          state.customStart = sInput.value;
+          state.customEnd = eInput.value;
           box.classList.add('show');
+          renderCurrentPage();
         } else {
           box.classList.remove('show');
           renderCurrentPage();
@@ -1888,13 +1944,6 @@
     };
 
     document.getElementById('btn-refresh').onclick = () => loadAllData();
-
-    document.getElementById('btn-demo-toggle').onclick = (e) => {
-      state.useDemoData = !state.useDemoData;
-      e.target.textContent = state.useDemoData ? '切回真實雲端數據' : '載入模擬展示數據';
-      e.target.classList.toggle('btn-active', state.useDemoData);
-      loadAllData();
-    };
 
     document.getElementById('btn-export-csv').onclick = () => {
       const rows = state.lastCsvRows || [];
@@ -1917,66 +1966,6 @@
         state.drawerUid = null;
       }
     };
-
-    /* ---------- 模擬展示數據產生器 ---------- */
-    function buildDemoDataset() {
-      const today = getTwDateStr(0);
-      const yest = getTwDateStr(-1);
-      const hourly = {};
-      for (let h = 8; h <= 22; h++) {
-        const hh = String(h).padStart(2, '0');
-        hourly[`${today}_${hh}`] = {
-          visitors: 12 + (h % 5) * 7,
-          onlinePeak: 6 + (h % 4) * 3,
-          gamesStarted: 18 + (h % 6) * 8,
-          gamesCompleted: 15 + (h % 6) * 7
-        };
-      }
-      return {
-        daily: {
-          [yest]: {
-            traffic: { uniqueVisitors: 84, signedInVisitors: 39, anonVisitors: 45, sessions: 132, newVisitors: 22, returningVisitors: 62, totalStayMs: 49200000, gameStartedSessions: 108 },
-            gameplay: { modes: { classic_1v1: { started: 95, completed: 88, totalDurationMs: 14200000, totalPlies: 1580 }, ffa_3p: { started: 64, completed: 59, totalDurationMs: 11800000, totalPlies: 1240 } }, ai: { lv1: { games: 15, playerWins: 14 }, lv4: { games: 28, playerWins: 16 }, lv6: { games: 34, playerWins: 7 } } },
-            puzzle: { attempts: 46, completions: 33 },
-            rankFlow: { classic_1v1: { '白銀_to_黃金': 6, '黃金_to_白金': 3, '黃金_to_白銀': 2 }, ffa_3p: { '青銅_to_白銀': 8, '白銀_to_黃金': 4 } },
-            shop: { totalEarned: 8400, totalSpend: 5200, items: { 'neon_cyan_piece': { previews: 42, purchases: 11 }, 'galaxy_board': { previews: 31, purchases: 6 } } },
-            system: { disconnect: 3, reconnect_success: 2, reconnect_fail: 1, cloud_sync_fail: 0 }
-          },
-          [today]: {
-            traffic: { uniqueVisitors: 96, signedInVisitors: 44, anonVisitors: 52, sessions: 158, newVisitors: 27, returningVisitors: 69, totalStayMs: 58400000, gameStartedSessions: 131 },
-            gameplay: { modes: { classic_1v1: { started: 112, completed: 104, totalDurationMs: 16800000, totalPlies: 1890 }, ffa_3p: { started: 78, completed: 72, totalDurationMs: 14100000, totalPlies: 1510 }, ai: { started: 54, completed: 51, totalDurationMs: 6100000, totalPlies: 820 } }, ai: { lv1: { games: 12, playerWins: 11 }, lv2: { games: 18, playerWins: 14 }, lv3: { games: 22, playerWins: 13 }, lv4: { games: 31, playerWins: 15 }, lv5: { games: 26, playerWins: 8 }, lv6: { games: 41, playerWins: 6 } } },
-            puzzle: { attempts: 58, completions: 41 },
-            rankFlow: { classic_1v1: { '白銀_to_黃金': 9, '黃金_to_白金': 4, '白金_to_鑽石': 1 }, ffa_3p: { '白銀_to_黃金': 7, '黃金_to_白銀': 3 } },
-            shop: { totalEarned: 9650, totalSpend: 6800, items: { 'neon_cyan_piece': { previews: 55, purchases: 16 }, 'galaxy_board': { previews: 38, purchases: 9 }, 'laser_win_beam': { previews: 29, purchases: 5 } } },
-            system: { disconnect: 2, reconnect_success: 2, reconnect_fail: 0, cloud_sync_fail: 0 }
-          }
-        },
-        hourly,
-        players: {
-          '9iYNXC2kZhRp6NV6PrKD7I9Hdr32': {
-            profile: { nickname: '主辦者 (Admin)', firstSeenDate: yest, lastSeenTs: Date.now() - 120000, totalPlayMs: 14400000, activeDays: { [yest]: 3, [today]: 4 } },
-            stats: { totalGames: 48, wins: 34, losses: 11, draws: 3, totalDurationMs: 7800000, totalPlies: 860, totalMoveMs: 1420000, totalMoveCount: 430, currentStreak: 4, maxStreak: 9, aiScoreSum: 2560, aiScoreCount: 30, aiMaxScore: 94.5, byMode: { classic_1v1: { games: 30, wins: 22 }, ffa_3p: { games: 18, wins: 12 } } },
-            rank: { classic_1v1: { currentTier: '鑽石', peakTier: '鑽石', currentScore: 1680 }, ffa_3p: { currentTier: '白金', peakTier: '鑽石', currentScore: 1520 } },
-            economy: { totalEarned: 4200, totalSpent: 1800, purchasedItems: { neon_cyan_piece: 1, galaxy_board: 1 } },
-            puzzle: { attempts: 12, completions: 11 }
-          },
-          'demo_player_002': {
-            profile: { nickname: '棋盤魔術師', firstSeenDate: yest, lastSeenTs: Date.now() - 900000, totalPlayMs: 9200000, activeDays: { [yest]: 2, [today]: 2 } },
-            stats: { totalGames: 32, wins: 18, losses: 12, draws: 2, totalDurationMs: 5100000, totalPlies: 540, totalMoveMs: 1100000, totalMoveCount: 270, currentStreak: 2, maxStreak: 5, aiScoreSum: 1580, aiScoreCount: 20, aiMaxScore: 88.0, byMode: { classic_1v1: { games: 20, wins: 12 }, ffa_3p: { games: 12, wins: 6 } } },
-            rank: { classic_1v1: { currentTier: '黃金', peakTier: '白金', currentScore: 1390 }, ffa_3p: { currentTier: '白銀', peakTier: '黃金', currentScore: 1240 } },
-            economy: { totalEarned: 2600, totalSpent: 1200, purchasedItems: { laser_win_beam: 1 } },
-            puzzle: { attempts: 8, completions: 5 }
-          }
-        },
-        users: {
-          '9iYNXC2kZhRp6NV6PrKD7I9Hdr32': { wallet: { coins: 2400 }, profile: { equipped: { piece: 'neon_cyan_piece', theme: 'galaxy_board' } }, inventory: { piece: ['piece_default', 'neon_cyan_piece'], theme: ['theme_obsidian', 'galaxy_board'] } },
-          'demo_player_002': { wallet: { coins: 1400 }, profile: { equipped: { line: 'laser_win_beam' } }, inventory: { line: ['line_default', 'laser_win_beam'] } }
-        },
-        events: {
-          ev1: { type: 'sys_disconnect', ts: Date.now() - 3600000, modeId: 'ffa_3p', uid: 'demo_player_002', detail: '行動網路切換導致 WebSocket 短暫中斷，已於 3.2 秒內自動重連' }
-        }
-      };
-    }
 
     bootAdminCenter();
   </script>
