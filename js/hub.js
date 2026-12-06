@@ -46,6 +46,8 @@ import {
   setMuted,
   setMasterVolume
 } from './audio.js';
+import { trackShopAction } from './telemetry.js';
+
 
 let fbDb = null;
 let deps = {
@@ -462,9 +464,11 @@ function renderShopView() {
     btn.addEventListener('click', () => {
       playSfx('ui_click');
       selectedShopItemId = btn.dataset.item;
+      trackShopAction({ action: 'preview', itemId: selectedShopItemId }).catch(() => {});
       renderShopView();
     });
   });
+
 
   renderShopPreviewStage(selectedItem, user, coins, equippedId);
 }
@@ -622,11 +626,12 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
       } else {
         const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
         if (res.ok) {
-          playSfx('ui_click');
-          if (item.slot === 'theme') previewingThemeId = null;
-          if (item.slot === 'frame') boardCache.clear();
-          deps.onToast(`已裝備【${item.name}】`);
+          trackShopAction({ action: 'purchase', itemId: item.id, price: item.price }).catch(() => {});
+          boardCache.delete('wealth');
+          playSfx('win');
+          deps.onToast(`成功購買【${item.name}】！`);
         }
+
       }
     } finally {
       shopTxBusy = false;
