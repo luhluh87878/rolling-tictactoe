@@ -806,10 +806,86 @@ function handleAiMove(payload) {
   });
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
-
 /* ==========================================================================
- * 確定性雙路線推演器（依 maxNodes 累計硬上限運作）
+ * 客觀理性雙路線推演器（每位玩家皆以自身最大利益理性應對，不神話好棋、不放水）
  * ========================================================================== */
+function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
+  const actor = curState.turn;
+  const legal = getLegalMoves(curState);
+  if (legal.length === 0) return -1;
+  if (legal.length === 1) return legal[0];
+
+  // 1. 自己有一步必勝，直接連線
+  const myWins = getWinningMoves(curState, actor).filter(c => legal.includes(c));
+  if (myWins.length > 0) return myWins[0];
+
+  // 2. 檢查場上所有對手的即時聽牌（三人局中，若任一對手已聽牌且我方能擋，必須優先考慮擋點）
+  const oppOrder = getOpponentsInTurnOrder(curState, actor);
+  const allOppWinSet = new Set();
+  for (const opp of oppOrder) {
+    for (const c of getWinningMoves(curState, opp)) {
+      if (legal.includes(c)) allOppWinSet.add(c);
+    }
+  }
+
+  // 若場上有對手聽牌，優先從能消除最多聽牌的合法步中挑最高分（避免算輸就放推亂走）
+  let candidatePool = legal;
+  if (allOppWinSet.size > 0) {
+    const blockingMoves = [];
+    for (const cell of legal) {
+      const sim = applyMove(curState, cell);
+      if (!sim.valid) continue;
+      if (sim.state.status === 'won' && sim.state.winner === actor) return cell;
+      if (sim.state.status !== 'playing') {
+        blockingMoves.push(cell);
+        continue;
+      }
+      const nextLegal = getLegalMoves(sim.state);
+      let remainingThreats = 0;
+      for (const opp of oppOrder) {
+        remainingThreats += getWinningMoves(sim.state, opp).filter(c => nextLegal.includes(c)).length;
+      }
+      if (remainingThreats < allOppWinSet.size) {
+        blockingMoves.push(cell);
+      }
+    }
+    if (blockingMoves.length > 0) {
+      candidatePool = blockingMoves;
+    }
+  }
+
+  // 3. 以「當下行動者 (actor) 自身視角」進行理性搜尋（3人局採用 MaxN 多方各自求勝模型）
+  const sr = searchBestMove(curState, {
+    maxDepth: 6,
+    maxDepth3p: 5,
+    maxNodes: stepNodeBudget,
+    timeBudgetMs: 0,
+    watchdogMs: 7000,
+    useParanoid3p: false,
+    strictTacticalPruning: false,
+    quiescenceDepth: 1,
+    sessionId
+  });
+
+  if (sr.bestMove >= 0 && candidatePool.includes(sr.bestMove)) {
+    return sr.bestMove;
+  }
+
+  // 若主搜尋回傳非擋殺格，從有效擋殺格中挑選 actor 自身結構分最高者
+  let bestCand = candidatePool[0];
+  let bestCandScore = -Infinity;
+  for (const cell of candidatePool) {
+    const sim = applyMove(curState, cell);
+    if (!sim.valid) continue;
+    const sc = evaluateForPlayer(sim.state, actor);
+    if (sc > bestCandScore) {
+      bestCandScore = sc;
+      bestCand = cell;
+    }
+  }
+  return bestCand;
+}
+
 function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   maxHalfSteps = 11,
   maxNodes = 12000,
@@ -839,30 +915,18 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     const legal = getLegalMoves(curState);
     if (legal.length === 0) break;
 
-    const tacticsBefore = analyzeTacticalResponses(curState, actor, legal);
+    const oppOrder = getOpponentsInTurnOrder(curState, actor);
+    const allOppWinsBefore = new Set();
+    for (const opp of oppOrder) {
+      for (const c of getWinningMoves(curState, opp)) {
+        if (legal.includes(c)) allOppWinsBefore.add(c);
+      }
+    }
     const selfThreatsBefore = computeAllThreats(curState, actor).self;
 
     if (s > 0) {
-      if (tacticsBefore.winMoves.length > 0) {
-        nextMove = tacticsBefore.winMoves[0];
-      } else if (tacticsBefore.oppImmediateWins.length > 0 && !tacticsBefore.unstoppableThreat && tacticsBefore.safeMoves.length === 1) {
-        nextMove = tacticsBefore.safeMoves[0];
-      } else {
-        const sr = searchBestMove(curState, {
-          maxDepth: 6,
-          maxDepth3p: 6,
-          maxNodes: perStepCap,
-          timeBudgetMs: 0,
-          watchdogMs: 7000,
-          useParanoid3p: true,
-          strictTacticalPruning: true,
-          quiescenceDepth: 2,
-          sessionId
-        });
-        totalNodes += sr.nodes;
-        if (sr.estimated) estimated = true;
-        nextMove = sr.bestMove >= 0 ? sr.bestMove : (tacticsBefore.safeMoves[0] ?? legal[0]);
-      }
+      nextMove = pickRationalMoveForActor(curState, perStepCap, sessionId);
+      totalNodes += perStepCap;
     }
 
     const res = applyMove(curState, nextMove);
@@ -876,9 +940,17 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       ? getWinningMoves(nextState, actor).filter(c => getLegalMoves(nextState).includes(c))
       : [];
 
+    let allOppWinsAfterCount = 0;
+    if (nextState.status === 'playing') {
+      const nextLegal = getLegalMoves(nextState);
+      for (const opp of oppOrder) {
+        allOppWinsAfterCount += getWinningMoves(nextState, opp).filter(c => nextLegal.includes(c)).length;
+      }
+    }
+
     const stepEvents = [];
-    const isForcedBlock = tacticsBefore.oppImmediateWins.length > 0 && tacticsBefore.directBlocks.includes(nextMove);
-    const isMissedBlock = tacticsBefore.oppImmediateWins.length > 0 && !tacticsBefore.safeMoves.includes(nextMove);
+    const isForcedBlock = allOppWinsBefore.size > 0 && allOppWinsBefore.has(nextMove) && allOppWinsAfterCount < allOppWinsBefore.size;
+    const isMissedBlock = allOppWinsBefore.size > 0 && allOppWinsAfterCount >= allOppWinsBefore.size && nextState.status === 'playing';
     const isSelfLineBreak = expiredOwner === actor && selfThreatsBefore.length > 0 && actorWinsAfter.length < selfThreatsBefore.length && nextState.status !== 'won';
 
     if (nextState.status === 'won') {
@@ -897,9 +969,9 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (nextState.status === 'won') {
       noteParts.push(`${actorLabel} 落子 ${moveCoord} 完成連線獲勝`);
     } else if (isForcedBlock) {
-      noteParts.push(`${actorLabel} 落子 ${moveCoord} 被迫擋殺`);
+      noteParts.push(`${actorLabel} 落子 ${moveCoord} 擋住聽牌`);
     } else if (isMissedBlock) {
-      noteParts.push(`${actorLabel} 落子 ${moveCoord} 漏擋對手聽牌`);
+      noteParts.push(`${actorLabel} 落子 ${moveCoord} 漏擋聽牌`);
     } else {
       noteParts.push(`${actorLabel} 落子 ${moveCoord}`);
     }
@@ -920,7 +992,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (nextState.status === 'won') {
       eventTag = nextState.winner === targetPlayer ? '連成必勝' : '對手連線';
     } else if (isForcedBlock) {
-      eventTag = '被迫擋殺';
+      eventTag = '擋牌';
     } else if (actorWinsAfter.length >= 2) {
       eventTag = '雙線聽牌';
     } else if (actorWinsAfter.length === 1) {
@@ -998,6 +1070,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     depthNote
   };
 }
+
 
 /* ==========================================================================
  * 因果歸因與評語綁定引擎
