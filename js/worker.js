@@ -1,9 +1,10 @@
 /**
  * 部件五：非阻塞式極小化極大 / 偏執 Alpha-Beta AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v5.2.0
- * - 強化 Lv6 宗師算力：同時監控所有對手即時聽牌（三人局零漏防）、65,000 節點深搜、雙殺快速剪枝
- * - 確定性節點上限 + 單手安全熔斷保護，確保跨裝置一致且永不逾時
- * - 保留十維度因果歸因評語與雙路線 11 半手推演
+ * 版本：v5.3.0
+ * - 統一讀取 CONFIG.AI_PROFILES（lv1~lv6 與 analysis）
+ * - 確定性累計節點硬上限（maxNodes）+ 寬鬆防卡死熔斷，避免裝置差異與意外逾時
+ * - 修正三人局強制擋殺只針對下一位行動方、循環盤面不汙染置換表
+ * - 產出雙路線推演、逐幀盤面與因果評語
  */
 
 import { CONFIG } from './config.js';
@@ -191,21 +192,15 @@ function getOpponentsInTurnOrder(state, myPlayer) {
 }
 
 /**
- * 高速強制擋殺分析器
- * 同時檢查所有對手的即時聽牌格（三人局不再漏看第三順位的威脅），僅驗證聽牌相關格不耗費節點
+ * 強制擋殺分析器（只針對下一位行動方，避免三人局因下下家聽牌誤判必敗）
  */
 function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ctx = null) {
   const winMoves = getWinningMoves(state, actor).filter(c => legal.includes(c));
   const oppOrder = getOpponentsInTurnOrder(state, actor);
-
-  const oppWinSet = new Set();
-  for (const opp of oppOrder) {
-    const wins = getWinningMoves(state, opp);
-    for (const c of wins) {
-      if (legal.includes(c)) oppWinSet.add(c);
-    }
-  }
-  const oppImmediateWins = Array.from(oppWinSet);
+  const nextOpp = oppOrder[0] || 0;
+  const oppImmediateWins = nextOpp
+    ? getWinningMoves(state, nextOpp).filter(c => legal.includes(c))
+    : [];
 
   if (winMoves.length > 0 || oppImmediateWins.length === 0) {
     return {
@@ -213,7 +208,6 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
       oppImmediateWins,
       safeMoves: winMoves.length > 0 ? winMoves : legal,
       directBlocks: [],
-      vanishDefenseMoves: [],
       unstoppableThreat: false
     };
   }
@@ -221,30 +215,23 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
   const safeMoves = [];
   const directBlocks = [];
 
-  for (const cell of oppImmediateWins) {
+  for (const cell of legal) {
     if (ctx) ctx.nodes++;
     const res = applyMove(state, cell);
     if (!res.valid) continue;
-    if (res.state.status === 'won' && res.state.winner === actor) {
-      safeMoves.push(cell);
-      continue;
-    }
     if (res.state.status !== 'playing') {
       safeMoves.push(cell);
       continue;
     }
-    const nextLegal = getLegalMoves(res.state);
-    let anyOppCanWin = false;
-    for (const opp of oppOrder) {
-      const remWins = getWinningMoves(res.state, opp).filter(c => nextLegal.includes(c));
-      if (remWins.length > 0) {
-        anyOppCanWin = true;
-        break;
-      }
-    }
-    if (!anyOppCanWin) {
+    if (res.state.turn !== nextOpp) {
       safeMoves.push(cell);
-      directBlocks.push(cell);
+      continue;
+    }
+    const nextLegal = getLegalMoves(res.state);
+    const lethalNext = getWinningMoves(res.state, nextOpp).filter(c => nextLegal.includes(c));
+    if (lethalNext.length === 0) {
+      safeMoves.push(cell);
+      if (oppImmediateWins.includes(cell)) directBlocks.push(cell);
     }
   }
 
@@ -253,7 +240,6 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
     oppImmediateWins,
     safeMoves,
     directBlocks,
-    vanishDefenseMoves: [],
     unstoppableThreat: safeMoves.length === 0 && legal.length > 0
   };
 }
@@ -380,15 +366,10 @@ function evaluateForPlayer(state, targetPlayer) {
   return analyzeBoardStructure(state, targetPlayer).total;
 }
 
-function orderMoves(moves, ttBestMove = -1, prioritySet = null) {
+function orderMoves(moves, ttBestMove = -1) {
   return moves.slice().sort((a, b) => {
     if (a === ttBestMove) return -1;
     if (b === ttBestMove) return 1;
-    if (prioritySet) {
-      const pa = prioritySet.has(a) ? 0 : 1;
-      const pb = prioritySet.has(b) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-    }
     return MOVE_RANK_MAP[a] - MOVE_RANK_MAP[b];
   });
 }
@@ -403,7 +384,7 @@ function checkShouldStop(ctx) {
     ctx.estimated = true;
     return true;
   }
-  if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
+  if (ctx.watchdogDeadline > 0 && performance.now() >= ctx.watchdogDeadline) {
     ctx.stopped = true;
     ctx.estimated = true;
     return true;
@@ -466,7 +447,7 @@ function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
 }
 
 /* ==========================================================================
- * 確定性 Alpha-Beta / 偏執 3 人搜尋
+ * 確定性 Alpha-Beta / 偏執搜尋（循環不寫入置換表，避免污染其他分支）
  * ========================================================================== */
 function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
@@ -490,6 +471,7 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
 
   const stateHash = computeZobristHash(state);
   if (ctx.pathHashes && ctx.pathHashes.has(stateHash)) {
+    ctx.hitCycle = true;
     return 0;
   }
 
@@ -497,7 +479,6 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   const isMax = actor === rootPlayer;
 
   let searchMoves = legal;
-  let vanishPrioritySet = null;
   if (ctx.strictTacticalPruning) {
     const tactics = analyzeTacticalResponses(state, actor, legal, ctx);
     if (tactics.winMoves.length > 0) {
@@ -508,9 +489,6 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
         return isMax ? -MATE_SCORE + (state.ply + 2) : MATE_SCORE - (state.ply + 2);
       }
       searchMoves = tactics.safeMoves;
-      if (tactics.vanishDefenseMoves.length > 0) {
-        vanishPrioritySet = new Set(tactics.vanishDefenseMoves);
-      }
     }
   } else {
     const winNow = getWinningMoves(state, actor).filter(c => legal.includes(c));
@@ -521,7 +499,8 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
 
   const alphaOrig = alpha;
   const modeTag = ctx.strictTacticalPruning ? 'S' : 'N';
-  const ttKey = `${modeTag}_${rootPlayer}_${stateHash}`;
+  const modeIdTag = state.modeId || 'default';
+  const ttKey = `${modeIdTag}_${modeTag}_${rootPlayer}_${stateHash}`;
   const cached = ttGet(ttKey);
   let ttMove = -1;
   if (cached) {
@@ -534,16 +513,22 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
     }
   }
 
-  const ordered = orderMoves(searchMoves, ttMove, vanishPrioritySet);
+  const ordered = orderMoves(searchMoves, ttMove);
   let bestScore = isMax ? -Infinity : Infinity;
   let bestMove = ordered[0];
+  let childHadCycle = false;
 
   if (ctx.pathHashes) ctx.pathHashes.add(stateHash);
 
   for (const cell of ordered) {
     const res = applyMove(state, cell);
     if (!res.valid) continue;
-    const childScore = alphabeta(res.state, depth - 1, alpha, beta, rootPlayer, ctx);
+    const childCtx = { ...ctx, hitCycle: false };
+    const childScore = alphabeta(res.state, depth - 1, alpha, beta, rootPlayer, childCtx);
+    ctx.nodes = childCtx.nodes;
+    ctx.stopped = childCtx.stopped;
+    ctx.estimated = childCtx.estimated;
+    if (childCtx.hitCycle) childHadCycle = true;
     if (ctx.stopped) break;
 
     if (isMax) {
@@ -565,7 +550,7 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   if (ctx.pathHashes) ctx.pathHashes.delete(stateHash);
 
   const finalScore = Number.isFinite(bestScore) ? bestScore : evaluateForPlayer(state, rootPlayer);
-  if (!ctx.stopped) {
+  if (!ctx.stopped && !childHadCycle) {
     const flag = finalScore <= alphaOrig ? 1 : (finalScore >= beta ? -1 : 0);
     ttSet(ttKey, { depth, score: finalScore, flag, bestMove });
   }
@@ -612,11 +597,17 @@ function maxn3p(state, depth, ctx) {
   return bestVec || [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
 }
 
+/**
+ * 統一搜尋入口：
+ * - 若設定 maxNodes > 0，則以累計節點硬上限為主，搭配寬鬆防當機熔斷（watchdogMs）
+ * - 若 maxNodes === 0，則依 timeBudgetMs 控制時間
+ */
 function searchBestMove(state, {
   maxDepth = 5,
   maxDepth3p = 4,
   timeBudgetMs = 400,
   maxNodes = 0,
+  watchdogMs = 8000,
   useParanoid3p = false,
   strictTacticalPruning = false,
   quiescenceDepth = 0,
@@ -640,17 +631,22 @@ function searchBestMove(state, {
   }
 
   const rootPlayer = state.turn;
-  const deadline = timeBudgetMs > 0 ? performance.now() + timeBudgetMs : 0;
+  const useNodeBudget = maxNodes > 0;
+  const deadline = (!useNodeBudget && timeBudgetMs > 0) ? performance.now() + timeBudgetMs : 0;
+  const watchdogDeadline = watchdogMs > 0 ? performance.now() + watchdogMs : 0;
+
   const ctx = {
     nodes: 0,
     maxNodes,
     deadline,
+    watchdogDeadline,
     sessionId,
     stopped: false,
     estimated: false,
     strictTacticalPruning,
     quiescenceDepth,
-    pathHashes: new Set()
+    pathHashes: new Set(),
+    hitCycle: false
   };
 
   const is3p = state.modeId === 'ffa_3p';
@@ -658,7 +654,6 @@ function searchBestMove(state, {
   const capDepth = is3p ? maxDepth3p : maxDepth;
 
   let rootMoves = legal;
-  let vanishPrioritySet = null;
   if (strictTacticalPruning) {
     const tactics = analyzeTacticalResponses(state, rootPlayer, legal, ctx);
     if (tactics.winMoves.length > 0) {
@@ -673,9 +668,6 @@ function searchBestMove(state, {
     }
     if (tactics.oppImmediateWins.length > 0 && !tactics.unstoppableThreat) {
       rootMoves = tactics.safeMoves;
-      if (tactics.vanishDefenseMoves.length > 0) {
-        vanishPrioritySet = new Set(tactics.vanishDefenseMoves);
-      }
     }
   }
 
@@ -684,15 +676,24 @@ function searchBestMove(state, {
   let depthReached = 0;
 
   for (let d = 1; d <= capDepth; d++) {
+    if (useNodeBudget && ctx.nodes >= maxNodes) {
+      ctx.estimated = true;
+      break;
+    }
     let iterBestMove = bestMove;
     let iterBestScore = -Infinity;
     const winNow = getWinningMoves(state, rootPlayer).filter(c => rootMoves.includes(c));
-    const baseOrder = orderMoves(rootMoves, bestMove, vanishPrioritySet);
+    const baseOrder = orderMoves(rootMoves, bestMove);
     const ordered = winNow.length
       ? [...winNow, ...baseOrder.filter(c => !winNow.includes(c))]
       : baseOrder;
 
     for (const cell of ordered) {
+      if (useNodeBudget && ctx.nodes >= maxNodes) {
+        ctx.stopped = true;
+        ctx.estimated = true;
+        break;
+      }
       const res = applyMove(state, cell);
       if (!res.valid) continue;
       let sc = 0;
@@ -726,31 +727,13 @@ function searchBestMove(state, {
     mateInPlies,
     depthReached,
     nodes: ctx.nodes,
-    estimated: ctx.estimated
+    estimated: ctx.estimated || (depthReached < capDepth && bestScore <= MATE_BOUND)
   };
 }
 
 function handleAiMove(payload) {
   const { state, profileKey = 'lv2', sessionId } = payload;
-  const fallbackProfiles = {
-    lv1: { maxDepth: 1, maxDepth3p: 1, timeBudgetMs: 120, blunderRate: 0.65, mustBlockImmediate: false },
-    lv2: { maxDepth: 2, maxDepth3p: 2, timeBudgetMs: 220, blunderRate: 0.28, mustBlockImmediate: false },
-    lv3: { maxDepth: 4, maxDepth3p: 3, timeBudgetMs: 450, blunderRate: 0.06, mustBlockImmediate: true },
-    lv4: { maxDepth: 6, maxDepth3p: 4, timeBudgetMs: 700, blunderRate: 0, mustBlockImmediate: true },
-    lv5: { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100, blunderRate: 0, mustBlockImmediate: true },
-    lv6: {
-      maxDepth: 11,
-      maxDepth3p: 9,
-      maxNodes: 65000,
-      timeBudgetMs: 1800,
-      blunderRate: 0,
-      mustBlockImmediate: true,
-      useParanoid3p: true,
-      strictTacticalPruning: true,
-      quiescenceDepth: 2
-    }
-  };
-  const profile = CONFIG?.AI_PROFILES?.[profileKey] || fallbackProfiles[profileKey] || fallbackProfiles.lv2;
+  const profile = CONFIG.AI_PROFILES?.[profileKey] || CONFIG.AI_PROFILES.lv2;
 
   const legal = getLegalMoves(state);
   if (legal.length === 0) return { bestMove: -1, evalScore: 0, mateInPlies: null };
@@ -761,15 +744,16 @@ function handleAiMove(payload) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
 
-  if (profileKey === 'lv6' || profile.strictTacticalPruning) {
+  if (profile.strictTacticalPruning) {
     const searchRes = searchBestMove(state, {
-      maxDepth: 11,
-      maxDepth3p: 9,
-      maxNodes: 65000,
-      timeBudgetMs: 1800,
-      useParanoid3p: true,
+      maxDepth: profile.maxDepth ?? 11,
+      maxDepth3p: profile.maxDepth3p ?? 11,
+      maxNodes: profile.maxNodes ?? 24000,
+      timeBudgetMs: profile.timeBudgetMs ?? 0,
+      watchdogMs: 9000,
+      useParanoid3p: Boolean(profile.useParanoid3p),
       strictTacticalPruning: true,
-      quiescenceDepth: 2,
+      quiescenceDepth: profile.quiescenceDepth ?? 3,
       sessionId
     });
     return {
@@ -791,10 +775,13 @@ function handleAiMove(payload) {
     }
   }
 
-  const seed = (state.ply * 1315423911 + legal.length * 2654435761) >>> 0;
-  const rand = ((seed ^ (seed >>> 16)) % 1000) / 1000;
-  if (profile.blunderRate > 0 && rand < profile.blunderRate) {
-    return { bestMove: legal[seed % legal.length], evalScore: 0, mateInPlies: null };
+  const blunderRate = profile.blunderRate ?? 0;
+  if (blunderRate > 0) {
+    const seed = (state.ply * 1315423911 + legal.length * 2654435761) >>> 0;
+    const rand = ((seed ^ (seed >>> 16)) % 1000) / 1000;
+    if (rand < blunderRate) {
+      return { bestMove: legal[seed % legal.length], evalScore: 0, mateInPlies: null };
+    }
   }
 
   if (!profile.mustBlockImmediate) {
@@ -807,20 +794,25 @@ function handleAiMove(payload) {
   }
 
   const searchRes = searchBestMove(state, {
-    maxDepth: profile.maxDepth,
-    maxDepth3p: profile.maxDepth3p ?? Math.min(profile.maxDepth, 4),
-    timeBudgetMs: profile.timeBudgetMs,
+    maxDepth: profile.maxDepth ?? 5,
+    maxDepth3p: profile.maxDepth3p ?? Math.min(profile.maxDepth ?? 5, 4),
+    timeBudgetMs: profile.timeBudgetMs ?? 400,
+    maxNodes: profile.maxNodes ?? 0,
+    watchdogMs: 8000,
+    useParanoid3p: Boolean(profile.useParanoid3p),
+    strictTacticalPruning: false,
+    quiescenceDepth: profile.quiescenceDepth ?? 0,
     sessionId
   });
   return { bestMove: searchRes.bestMove, evalScore: searchRes.score, mateInPlies: searchRes.mateInPlies };
 }
 
 /* ==========================================================================
- * 確定性 11 半手雙路線推演器（輕量高效，保證不逾時）
+ * 確定性雙路線推演器（依 maxNodes 累計硬上限運作）
  * ========================================================================== */
 function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   maxHalfSteps = 11,
-  stepNodeBudget = 900,
+  maxNodes = 12000,
   lineRole = 'best',
   sessionId = activeSessionId
 } = {}) {
@@ -832,10 +824,15 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   let inflectionStep = 1;
   let maxScoreDrop = 0;
   let prevEval = evaluateForPlayer(stateBefore, targetPlayer);
+  const perStepCap = Math.max(400, Math.floor(maxNodes / Math.max(1, maxHalfSteps)));
 
   for (let s = 0; s < maxHalfSteps; s++) {
     if (!curState || curState.status !== 'playing') break;
     if (abortRequested || sessionId !== activeSessionId) break;
+    if (maxNodes > 0 && totalNodes >= maxNodes) {
+      estimated = true;
+      break;
+    }
 
     const actor = curState.turn;
     const isSelf = actor === targetPlayer;
@@ -848,30 +845,15 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (s > 0) {
       if (tacticsBefore.winMoves.length > 0) {
         nextMove = tacticsBefore.winMoves[0];
-      } else if (tacticsBefore.oppImmediateWins.length > 0 && !tacticsBefore.unstoppableThreat) {
-        if (tacticsBefore.safeMoves.length === 1) {
-          nextMove = tacticsBefore.safeMoves[0];
-        } else {
-          const sr = searchBestMove(curState, {
-            maxDepth: 5,
-            maxDepth3p: 5,
-            maxNodes: stepNodeBudget,
-            timeBudgetMs: 90,
-            useParanoid3p: true,
-            strictTacticalPruning: true,
-            quiescenceDepth: 2,
-            sessionId
-          });
-          totalNodes += sr.nodes;
-          if (sr.estimated) estimated = true;
-          nextMove = sr.bestMove >= 0 ? sr.bestMove : tacticsBefore.safeMoves[0];
-        }
+      } else if (tacticsBefore.oppImmediateWins.length > 0 && !tacticsBefore.unstoppableThreat && tacticsBefore.safeMoves.length === 1) {
+        nextMove = tacticsBefore.safeMoves[0];
       } else {
         const sr = searchBestMove(curState, {
-          maxDepth: 5,
-          maxDepth3p: 5,
-          maxNodes: stepNodeBudget,
-          timeBudgetMs: 90,
+          maxDepth: 6,
+          maxDepth3p: 6,
+          maxNodes: perStepCap,
+          timeBudgetMs: 0,
+          watchdogMs: 7000,
           useParanoid3p: true,
           strictTacticalPruning: true,
           quiescenceDepth: 2,
@@ -879,7 +861,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
         });
         totalNodes += sr.nodes;
         if (sr.estimated) estimated = true;
-        nextMove = sr.bestMove >= 0 ? sr.bestMove : legal[0];
+        nextMove = sr.bestMove >= 0 ? sr.bestMove : (tacticsBefore.safeMoves[0] ?? legal[0]);
       }
     }
 
@@ -896,7 +878,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
 
     const stepEvents = [];
     const isForcedBlock = tacticsBefore.oppImmediateWins.length > 0 && tacticsBefore.directBlocks.includes(nextMove);
-    const isVanishDefense = tacticsBefore.oppImmediateWins.length > 0 && tacticsBefore.vanishDefenseMoves.includes(nextMove);
     const isMissedBlock = tacticsBefore.oppImmediateWins.length > 0 && !tacticsBefore.safeMoves.includes(nextMove);
     const isSelfLineBreak = expiredOwner === actor && selfThreatsBefore.length > 0 && actorWinsAfter.length < selfThreatsBefore.length && nextState.status !== 'won';
 
@@ -904,7 +885,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       stepEvents.push(nextState.winner === targetPlayer ? 'WIN_IN_1' : 'OPP_WIN');
     }
     if (isForcedBlock) stepEvents.push('FORCED_BLOCK');
-    if (isVanishDefense) stepEvents.push('VANISH_DEFENSE');
     if (isMissedBlock) stepEvents.push('MISSED_BLOCK');
     if (isSelfLineBreak) stepEvents.push('SELF_LINE_BREAK');
     if (actorWinsAfter.length >= 2) stepEvents.push('FORK_CREATED');
@@ -916,8 +896,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
 
     if (nextState.status === 'won') {
       noteParts.push(`${actorLabel} 落子 ${moveCoord} 完成連線獲勝`);
-    } else if (isVanishDefense) {
-      noteParts.push(`${actorLabel} 落子 ${moveCoord} 觸發 ${expCoord} 消失，解除對手聽牌`);
     } else if (isForcedBlock) {
       noteParts.push(`${actorLabel} 落子 ${moveCoord} 被迫擋殺`);
     } else if (isMissedBlock) {
@@ -926,7 +904,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       noteParts.push(`${actorLabel} 落子 ${moveCoord}`);
     }
 
-    if (expCoord && !isVanishDefense) {
+    if (expCoord) {
       noteParts.push(isSelfLineBreak
         ? `${expCoord} 消失導致原聽牌失效`
         : `${expCoord} 達到上限消失`);
@@ -941,8 +919,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     let eventTag = '';
     if (nextState.status === 'won') {
       eventTag = nextState.winner === targetPlayer ? '連成必勝' : '對手連線';
-    } else if (isVanishDefense) {
-      eventTag = '消子解殺';
     } else if (isForcedBlock) {
       eventTag = '被迫擋殺';
     } else if (actorWinsAfter.length >= 2) {
@@ -958,7 +934,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (lineRole === 'worst' && (stepDelta < maxScoreDrop || nextState.status === 'won' || isSelfLineBreak || isMissedBlock)) {
       if (stepDelta < maxScoreDrop) maxScoreDrop = stepDelta;
       inflectionStep = s + 1;
-    } else if (lineRole === 'best' && (nextState.status === 'won' || isVanishDefense || actorWinsAfter.length >= 2)) {
+    } else if (lineRole === 'best' && (nextState.status === 'won' || actorWinsAfter.length >= 2)) {
       inflectionStep = s + 1;
     }
     prevEval = curEval;
@@ -974,7 +950,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       event: eventTag,
       events: stepEvents,
       isForcedBlock,
-      isVanishDefense,
       threatCount: actorWinsAfter.length,
       threats: threatsAfter,
       orders: computePieceOrders(nextState),
@@ -1007,7 +982,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   }
 
   const depthNote = estimated
-    ? `推演至第 ${steps.length} 手（達上限，後續為估計）`
+    ? `推演至第 ${steps.length} 手（達節點上限，後續為估計）`
     : `完整推演至第 ${steps.length} 手`;
 
   return {
@@ -1025,7 +1000,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
 }
 
 /* ==========================================================================
- * 十維度因果歸因與評語 1:1 嚴格綁定引擎
+ * 因果歸因與評語綁定引擎
  * ========================================================================== */
 function buildStructuredCommentary({
   ratingCode,
@@ -1039,7 +1014,7 @@ function buildStructuredCommentary({
   playedRoll
 }) {
   const confidenceBadge = (bestRoll.estimated || playedRoll.estimated)
-    ? `推演至第 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 手（達上限，後續為估計）`
+    ? `推演至第 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 手（達節點上限，後續為估計）`
     : `完整推演 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 半手（確定性結論）`;
 
   return {
@@ -1054,16 +1029,22 @@ function buildStructuredCommentary({
   };
 }
 
+function formatRatingPrefix(ratingDetail) {
+  if (ratingDetail === 'BLUNDER') return '大漏著 (??)';
+  if (ratingDetail === 'MISTAKE') return '失誤 (?)';
+  return '緩手 (?!)';
+}
+
 function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immediateWins, targetPlayer, sessionId = activeSessionId) {
   const bestRoll = rolloutVariation(stateBefore, bestCell, targetPlayer, {
     maxHalfSteps: 11,
-    stepNodeBudget: 900,
+    maxNodes: 10000,
     lineRole: 'best',
     sessionId
   });
   const playedRoll = rolloutVariation(stateBefore, playedCell, targetPlayer, {
     maxHalfSteps: 11,
-    stepNodeBudget: 900,
+    maxNodes: 10000,
     lineRole: 'worst',
     sessionId
   });
@@ -1071,7 +1052,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const bestCoord = formatCoord(bestCell);
   const playedCoord = formatCoord(playedCell);
   const step1Played = playedRoll.steps[0];
-  const step1Best = bestRoll.steps[0];
 
   const bestWins = bestRoll.endState.status === 'won' && bestRoll.endState.winner === targetPlayer;
   const playedWins = playedRoll.endState.status === 'won' && playedRoll.endState.winner === targetPlayer;
@@ -1181,7 +1161,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     const oppWinLine = Array.isArray(playedRoll.endState.winLine) ? playedRoll.endState.winLine : [];
     const winStep = playedRoll.steps.length;
     const isSelfLineBreak = step1Played?.events?.includes('SELF_LINE_BREAK');
-    const isVanishBest = step1Best?.events?.includes('VANISH_DEFENSE');
 
     if (isSelfLineBreak || (expiredCell >= 0 && oppWinLine.includes(expiredCell))) {
       const expCoord = formatCoord(expiredCell);
@@ -1196,9 +1175,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
           headline: `大漏著 (??)：忽略 {{cell:${expCoord}|${expCoord}}} 達到上限消失，防線出現致命缺口。`,
           immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 推進了棋子淘汰序列，導致你原本在 {{cell:${expCoord}|${expCoord}}} 的關鍵棋子消失。`,
           deepConsequence: `失去 {{cell:${expCoord}|${expCoord}}} 支撐後，對手在最壞路線的{{step:worst:${winStep}|第 ${winStep} 步}}趁虛而入連成一線獲勝。`,
-          actionableAdvice: isVanishBest
-            ? `應改下 {{cell:${bestCoord}|${bestCoord}}}（消子解殺妙手），利用輪轉規則反過來讓對手的關鍵子消失。`
-            : `應優先落子 {{cell:${bestCoord}|${bestCoord}}} 填補防線要點，避免被對手在{{step:worst:${winStep}|第 ${winStep} 步}}擊穿。`,
+          actionableAdvice: `應優先落子 {{cell:${bestCoord}|${bestCoord}}} 填補防線要點，避免被對手在{{step:worst:${winStep}|第 ${winStep} 步}}擊穿。`,
           causalTags: isSelfLineBreak ? ['SELF_LINE_BREAK', 'ALLOW_WIN_IN_1'] : ['FUTURE_COLLAPSE', 'ALLOW_WIN_IN_1'],
           inflectionTarget: { line: 'worst', step: winStep },
           bestRoll,
@@ -1209,9 +1186,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
       };
     }
 
-    const reason = isVanishBest
-      ? `漏擋對手連線，改下 ${bestCoord} 可觸發對手舊子消失解圍`
-      : `漏擋對手即將成形的致命連線，改下 ${bestCoord} 可化解危機`;
+    const reason = `漏擋對手即將成形的致命連線，改下 ${bestCoord} 可化解危機`;
     return {
       ruleId: 'R5',
       tag: 'blunder',
@@ -1222,9 +1197,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
         headline: `大漏著 (??)：未能解除對手聽牌威脅，將於{{step:worst:${winStep}|第 ${winStep} 步}}遭連線擊敗。`,
         immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 後，對手在最壞路線中仍保有致命連線通道。`,
         deepConsequence: `在最壞路線的{{step:worst:${winStep}|第 ${winStep} 步}}，對手直接搶佔關鍵格完成連線獲勝。`,
-        actionableAdvice: isVanishBest
-          ? `應改下 {{cell:${bestCoord}|${bestCoord}}}，透過觸發對手最舊棋子消失來解除聽牌危機。`
-          : `應優先落子 {{cell:${bestCoord}|${bestCoord}}} 進行被迫擋殺，穩住防線。`,
+        actionableAdvice: `應優先落子 {{cell:${bestCoord}|${bestCoord}}} 進行被迫擋殺，穩住防線。`,
         causalTags: ['MISSED_BLOCK', 'ALLOW_WIN_IN_1'],
         inflectionTarget: { line: 'worst', step: winStep },
         bestRoll,
@@ -1268,7 +1241,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
       reason,
       commentary: buildStructuredCommentary({
         ratingCode: ratingDetail,
-        headline: `${ratingDetail === 'BLUNDER' ? '大漏著 (??)' : '失誤 (?)'}：錯失雙線聽牌良機，改下 {{cell:${bestCoord}|${bestCoord}}} 可同時製造兩處致命威脅。`,
+        headline: `${formatRatingPrefix(ratingDetail)}：錯失雙線聽牌良機，改下 {{cell:${bestCoord}|${bestCoord}}} 可同時製造兩處致命威脅。`,
         immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 僅形成單一方向牽制，對手只需一手即可輕鬆化解。`,
         deepConsequence: `錯過雙聽後，在最壞路線的{{step:worst:${playedRoll.inflectionStep}|第 ${playedRoll.inflectionStep} 步}}主動權被對手奪走。`,
         actionableAdvice: `應改下 {{cell:${bestCoord}|${bestCoord}}} 建立雙線聽牌，讓對手無法同時兼顧兩條連線。`,
@@ -1294,7 +1267,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
       reason,
       commentary: buildStructuredCommentary({
         ratingCode: ratingDetail,
-        headline: `${ratingDetail === 'BLUNDER' ? '大漏著 (??)' : '緩手 (?!)'}：錯失聽牌先手，改下 {{cell:${bestCoord}|${bestCoord}}} 可逼迫對手被動應戰。`,
+        headline: `${formatRatingPrefix(ratingDetail)}：錯失聽牌先手，改下 {{cell:${bestCoord}|${bestCoord}}} 可逼迫對手被動應戰。`,
         immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 未能直接叫殺，讓對手獲得自由佈局的回合。`,
         deepConsequence: `在最壞路線的{{step:worst:${playedRoll.inflectionStep}|第 ${playedRoll.inflectionStep} 步}}，對手趁機搶先建立攻勢陣型。`,
         actionableAdvice: `應改下 {{cell:${bestCoord}|${bestCoord}}} 搶佔聽牌先手，掌握節奏主導權。`,
@@ -1397,7 +1370,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     reason: top.reason,
     commentary: buildStructuredCommentary({
       ratingCode: ratingDetail,
-      headline: `${ratingDetail === 'BLUNDER' ? '大漏著 (??)' : (ratingDetail === 'MISTAKE' ? '失誤 (?)' : '緩手 (?!)'）}：${top.reason}。`,
+      headline: `${formatRatingPrefix(ratingDetail)}：${top.reason}。`,
       immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 雖未立即敗北，但在盤面結構與子力輪轉效率上落後於最佳解。`,
       deepConsequence: `在最壞路線推進至{{step:worst:${playedRoll.inflectionStep}|第 ${playedRoll.inflectionStep} 步}}時，${top.worstOutcome}。`,
       actionableAdvice: top.advice,
@@ -1424,14 +1397,16 @@ function syncWorstCaseOutcomeLabels(bestRoll, playedRoll, fallbackWorstLabel) {
 }
 
 /**
- * 確定性全合法步評估器（11 半手深搜 + 強制擋殺剪枝 + 單手 900ms 熔斷保護，永不逾時）
+ * 確定性全合法步評估器：以累計節點硬上限（maxNodes）控制所有深度，不以時間決定結果
  */
 function evaluateAllMoves(stateBefore, targetPlayer, {
   maxDepth = 11,
   maxDepth3p = 11,
-  maxNodes = 9000,
-  perMoveTimeCapMs = 900,
-  quiescenceDepth = 2,
+  maxNodes = 28000,
+  watchdogMs = 10000,
+  useParanoid3p = true,
+  strictTacticalPruning = true,
+  quiescenceDepth = 3,
   sessionId = activeSessionId
 } = {}) {
   const legal = getLegalMoves(stateBefore);
@@ -1452,7 +1427,7 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
 
   const is3p = stateBefore.modeId === 'ffa_3p';
   const capDepth = is3p ? maxDepth3p : maxDepth;
-  const moveDeadline = perMoveTimeCapMs > 0 ? performance.now() + perMoveTimeCapMs : 0;
+  const watchdogDeadline = watchdogMs > 0 ? performance.now() + watchdogMs : 0;
 
   const baseOrder = orderMoves(legal);
   const orderedRoot = immediateWins.length
@@ -1465,27 +1440,38 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
   let totalNodes = 0;
   let estimated = false;
 
+  const sharedCtx = {
+    nodes: 0,
+    maxNodes,
+    deadline: 0,
+    watchdogDeadline,
+    sessionId,
+    stopped: false,
+    estimated: false,
+    strictTacticalPruning,
+    quiescenceDepth,
+    pathHashes: new Set(),
+    hitCycle: false
+  };
+
   for (let d = 1; d <= capDepth; d++) {
-    const iterBudget = d <= 3 ? 0 : Math.max(1500, maxNodes - totalNodes);
-    const iterDeadline = d <= 3 ? 0 : moveDeadline;
-    const ctx = {
-      nodes: 0,
-      maxNodes: iterBudget,
-      deadline: iterDeadline,
-      sessionId,
-      stopped: false,
-      estimated: false,
-      strictTacticalPruning: true,
-      quiescenceDepth: d >= 5 ? quiescenceDepth : 0,
-      pathHashes: new Set()
-    };
+    if (maxNodes > 0 && sharedCtx.nodes >= maxNodes) {
+      estimated = true;
+      break;
+    }
     const iterScores = new Map();
     let iterBestCell = orderedRoot[0];
     let iterBestEval = -Infinity;
 
     for (const cell of orderedRoot) {
       if (abortRequested || sessionId !== activeSessionId) {
-        ctx.stopped = true;
+        sharedCtx.stopped = true;
+        break;
+      }
+      if (maxNodes > 0 && sharedCtx.nodes >= maxNodes) {
+        sharedCtx.stopped = true;
+        sharedCtx.estimated = true;
+        estimated = true;
         break;
       }
 
@@ -1518,11 +1504,14 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
         sc = 0;
       } else if (d === 1) {
         sc = evaluateForPlayer(res.state, targetPlayer);
+      } else if (is3p && !useParanoid3p) {
+        const vec = maxn3p(res.state, d - 1, sharedCtx);
+        sc = vec[targetPlayer];
       } else {
-        sc = alphabeta(res.state, d - 1, -Infinity, Infinity, targetPlayer, ctx);
+        sc = alphabeta(res.state, d - 1, -Infinity, Infinity, targetPlayer, sharedCtx);
       }
 
-      if (ctx.stopped) break;
+      if (sharedCtx.stopped) break;
       iterScores.set(cell, sc);
       if (sc > iterBestEval) {
         iterBestEval = sc;
@@ -1530,20 +1519,15 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
       }
     }
 
-    totalNodes += ctx.nodes;
-    if (ctx.stopped) {
-      if (ctx.estimated) estimated = true;
+    totalNodes = sharedCtx.nodes;
+    if (sharedCtx.stopped) {
+      if (sharedCtx.estimated) estimated = true;
       break;
     }
 
     committedScores = iterScores;
     committedBestCell = iterBestCell;
     committedBestEval = iterBestEval;
-
-    if ((maxNodes > 0 && totalNodes >= maxNodes) || (moveDeadline > 0 && performance.now() >= moveDeadline)) {
-      estimated = d < capDepth;
-      break;
-    }
   }
 
   const finalScores = committedScores || scores;
@@ -1556,7 +1540,7 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
     secondEval,
     scores: finalScores,
     immediateWins,
-    estimated,
+    estimated: estimated || sharedCtx.estimated,
     nodes: totalNodes
   };
 }
@@ -1568,6 +1552,7 @@ function handleAnalyzeGame(reqId, payload) {
     return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, slowerWins: 0, accuracy: 0 } };
   }
 
+  const cfg = CONFIG.AI_PROFILES?.analysis || {};
   const timeline = replay.timeline;
   const deltas = replay.deltas;
   const analyzedMoves = [];
@@ -1592,11 +1577,13 @@ function handleAnalyzeGame(reqId, payload) {
     totalTargetMoves++;
     const stateBefore = timeline[i];
     const evalRes = evaluateAllMoves(stateBefore, targetPlayer, {
-      maxDepth: 11,
-      maxDepth3p: 11,
-      maxNodes: 9000,
-      perMoveTimeCapMs: 900,
-      quiescenceDepth: 2,
+      maxDepth: cfg.maxDepth ?? 11,
+      maxDepth3p: cfg.maxDepth3p ?? 11,
+      maxNodes: cfg.maxNodes ?? 28000,
+      watchdogMs: 10000,
+      useParanoid3p: cfg.useParanoid3p ?? true,
+      strictTacticalPruning: cfg.strictTacticalPruning ?? true,
+      quiescenceDepth: cfg.quiescenceDepth ?? 3,
       sessionId
     });
 
@@ -1618,14 +1605,11 @@ function handleAnalyzeGame(reqId, payload) {
     let pvPlayed = null;
 
     const isUniqueBest = (bestEval - evalRes.secondEval) >= 120;
-    const tacticsBefore = analyzeTacticalResponses(stateBefore, targetPlayer);
-    const playedVanishDef = tacticsBefore.vanishDefenseMoves.includes(playedCell);
 
     if (playedCell === bestCell || playedEval >= bestEval || (loss < minInaccLoss && !(evalRes.immediateWins.length > 0 && !evalRes.immediateWins.includes(playedCell)))) {
       bestCell = playedCell;
       tag = 'good';
       if (bestEval <= -MATE_BOUND) ratingDetail = 'DOOMED_BEST';
-      else if (playedVanishDef && isUniqueBest) ratingDetail = 'BRILLIANT';
       else if (isUniqueBest) ratingDetail = 'GREAT';
       else ratingDetail = 'BEST';
       goodMoves++;
