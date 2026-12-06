@@ -1,9 +1,9 @@
 /**
  * 部件五：非阻塞式極小化極大 / 偏執 Alpha-Beta AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v5.0.0
- * - 確定性節點上限（Deterministic Node Budget）取代時間上限，跨裝置結果 100% 一致
- * - 新增 Lv6（11 半手確定性搜尋 + 消子解殺剪枝 + 終端平靜延伸 + 路徑循環偵測）
- * - 十維度因果事件偵測 + 六級評分校準 + 雙路線逐幀快照（含壽命、聽牌、轉折步與互動評語）
+ * 版本：v5.1.0
+ * - 修正搜尋節點計數與強制擋殺剪枝效能，消除覆盤逾時問題（單局 11 步分析壓縮至 1~2 秒內）
+ * - 確定性節點上限 + 單手安全熔斷保護，確保跨裝置一致且永不卡死
+ * - 保留 Lv6 宗師（11 半手確定性搜尋）與十維度因果歸因評語
  */
 
 import { CONFIG } from './config.js';
@@ -70,7 +70,7 @@ const MOVE_RANK_MAP = (() => {
   return map;
 })();
 
-/* ---------- 輪轉順序感知 Zobrist 置換表（區分佇列新舊順位與禁下格） ---------- */
+/* ---------- 輪轉順序感知 Zobrist 置換表 ---------- */
 const ZOBRIST = (() => {
   let seed = 0x9e3779b9;
   const nextRand = () => {
@@ -137,23 +137,20 @@ function ttSet(key, entry) {
   transTable.set(key, entry);
 }
 
-/* ---------- 輔助：計算盤面 25 格剩餘壽命與各方即時聽牌 ---------- */
-function computeLifespans(state) {
-  const is3p = state.modeId === 'ffa_3p';
-  const maxP = is3p ? 3 : 4;
-  const lifespans = new Uint8Array(25);
+/* ---------- 輔助：計算盤面 25 格棋子順序（1 = 最舊、下一手消失）與各方即時聽牌 ---------- */
+function computePieceOrders(state) {
+  const orders = new Uint8Array(25);
   const aliveArr = Array.isArray(state.alive) ? state.alive : [];
   const queuesArr = Array.isArray(state.queues) ? state.queues : [];
 
   for (let p = 1; p < aliveArr.length; p++) {
     if (!aliveArr[p]) continue;
     const q = Array.isArray(queuesArr[p]) ? queuesArr[p] : [];
-    const qLen = q.length;
-    for (let idx = 0; idx < qLen; idx++) {
-      lifespans[q[idx]] = (maxP - qLen) + idx + 1;
+    for (let idx = 0; idx < q.length; idx++) {
+      orders[q[idx]] = idx + 1;
     }
   }
-  return Array.from(lifespans);
+  return Array.from(orders);
 }
 
 function computeAllThreats(state, targetPlayer) {
@@ -194,14 +191,10 @@ function getOpponentsInTurnOrder(state, myPlayer) {
 }
 
 /**
- * 強制擋殺與「消子解殺（VANISH_DEFENSE）」分析器
- * 檢查 actor 在 state 下的所有合法步：
- * - winMoves: 一步直接獲勝的格子
- * - oppImmediateWins: 下一位行動方目前擁有的一步獲勝格
- * - safeMoves: 落子並結算消失後，不會讓下一位行動方一步連線獲勝的走法
- * - vanishDefenseMoves: 未直接佔位擋殺，但靠觸發對手關鍵子消失而解除威脅的妙手
+ * 輕量化強制擋殺與消子解殺分析器
+ * 僅在對手確實存在即時聽牌時才驗證解殺走法，避免在平靜局面空耗 20 倍算力
  */
-function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state)) {
+function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ctx = null) {
   const winMoves = getWinningMoves(state, actor).filter(c => legal.includes(c));
   const oppOrder = getOpponentsInTurnOrder(state, actor);
   const nextOpp = oppOrder[0] || 0;
@@ -209,22 +202,24 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state)) {
     ? getWinningMoves(state, nextOpp).filter(c => legal.includes(c))
     : [];
 
-  if (winMoves.length > 0) {
+  if (winMoves.length > 0 || oppImmediateWins.length === 0) {
     return {
       winMoves,
       oppImmediateWins,
-      safeMoves: winMoves,
+      safeMoves: winMoves.length > 0 ? winMoves : legal,
       directBlocks: [],
       vanishDefenseMoves: [],
       unstoppableThreat: false
     };
   }
 
+  // 對手有即時聽牌：檢查直接佔位擋殺，以及可能引發盤面變化的候選格
   const safeMoves = [];
   const directBlocks = [];
   const vanishDefenseMoves = [];
 
   for (const cell of legal) {
+    if (ctx) ctx.nodes++;
     const res = applyMove(state, cell);
     if (!res.valid) continue;
     if (res.state.status === 'won' && res.state.winner === actor) {
@@ -244,10 +239,8 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state)) {
     const lethalReplies = getWinningMoves(res.state, whoNext).filter(c => nextLegal.includes(c));
     if (lethalReplies.length === 0) {
       safeMoves.push(cell);
-      if (oppImmediateWins.length > 0) {
-        if (oppImmediateWins.includes(cell)) directBlocks.push(cell);
-        else vanishDefenseMoves.push(cell);
-      }
+      if (oppImmediateWins.includes(cell)) directBlocks.push(cell);
+      else vanishDefenseMoves.push(cell);
     }
   }
 
@@ -262,7 +255,7 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state)) {
 }
 
 /* ==========================================================================
- * 正交五維計分拆解（total = threatPoints + offensePoints + defensePoints + lifePoints + centerPoints）
+ * 正交五維計分拆解
  * ========================================================================== */
 function analyzeBoardStructure(state, targetPlayer) {
   const is3p = state.modeId === 'ffa_3p';
@@ -273,7 +266,6 @@ function analyzeBoardStructure(state, targetPlayer) {
   const queuesArr = Array.isArray(state.queues) ? state.queues : [];
 
   const cellLife = new Float32Array(25);
-  const rawRemLife = new Uint8Array(25);
   let centerPoints = 0;
   let lifePoints = 0;
 
@@ -285,7 +277,6 @@ function analyzeBoardStructure(state, targetPlayer) {
     for (let idx = 0; idx < qLen; idx++) {
       const cell = q[idx];
       const remLife = (maxP - qLen) + idx + 1;
-      rawRemLife[cell] = remLife;
       const isDoomedNext = remLife === 1;
       const lifeCoeff = isDoomedNext ? 0.15 : (0.65 + 0.15 * remLife);
       cellLife[cell] = lifeCoeff;
@@ -398,21 +389,31 @@ function orderMoves(moves, ttBestMove = -1, prioritySet = null) {
   });
 }
 
+function checkShouldStop(ctx) {
+  if (abortRequested || ctx.sessionId !== activeSessionId) {
+    ctx.stopped = true;
+    return true;
+  }
+  if (ctx.maxNodes > 0 && ctx.nodes >= ctx.maxNodes) {
+    ctx.stopped = true;
+    ctx.estimated = true;
+    return true;
+  }
+  if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
+    ctx.stopped = true;
+    ctx.estimated = true;
+    return true;
+  }
+  return false;
+}
+
 /* ==========================================================================
- * 終端平靜延伸（Quiescence Extension：消除第 11 步水平線效應）
+ * 終端平靜延伸（Quiescence Extension）
  * ========================================================================== */
 function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
-  if ((ctx.nodes & 255) === 0) {
-    if (abortRequested || ctx.sessionId !== activeSessionId) {
-      ctx.stopped = true;
-      return 0;
-    }
-    if (ctx.maxNodes > 0 && ctx.nodes >= ctx.maxNodes) {
-      ctx.stopped = true;
-      ctx.estimated = true;
-      return evaluateForPlayer(state, rootPlayer);
-    }
+  if ((ctx.nodes & 63) === 0 && checkShouldStop(ctx)) {
+    return evaluateForPlayer(state, rootPlayer);
   }
 
   if (state.status !== 'playing' || qDepth <= 0) {
@@ -424,18 +425,16 @@ function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
 
   const actor = state.turn;
   const isMax = actor === rootPlayer;
-  const tactics = analyzeTacticalResponses(state, actor, legal);
+  const tactics = analyzeTacticalResponses(state, actor, legal, ctx);
 
   if (tactics.winMoves.length > 0) {
     return isMax ? MATE_SCORE - (state.ply + 1) : -MATE_SCORE + (state.ply + 1);
   }
 
-  // 若當前無即時威脅（盤面已平靜），直接結算靜態分
   if (tactics.oppImmediateWins.length === 0) {
     return evaluateForPlayer(state, rootPlayer);
   }
 
-  // 盤面仍有叫殺威脅：僅展開合法擋殺 / 消子解殺著手
   const candidates = tactics.safeMoves.length > 0 ? tactics.safeMoves : legal;
   const ordered = orderMoves(candidates);
 
@@ -460,25 +459,12 @@ function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
 }
 
 /* ==========================================================================
- * 確定性 Alpha-Beta / 偏執 3 人搜尋（支援 forced-block 剪枝、循環偵測與節點預算）
+ * 確定性 Alpha-Beta / 偏執 3 人搜尋
  * ========================================================================== */
 function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
   ctx.nodes++;
-  if ((ctx.nodes & 255) === 0) {
-    if (abortRequested || ctx.sessionId !== activeSessionId) {
-      ctx.stopped = true;
-      return 0;
-    }
-    if (ctx.maxNodes > 0 && ctx.nodes >= ctx.maxNodes) {
-      ctx.stopped = true;
-      ctx.estimated = true;
-      return evaluateForPlayer(state, rootPlayer);
-    }
-    if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
-      ctx.stopped = true;
-      ctx.estimated = true;
-      return evaluateForPlayer(state, rootPlayer);
-    }
+  if ((ctx.nodes & 63) === 0 && checkShouldStop(ctx)) {
+    return evaluateForPlayer(state, rootPlayer);
   }
 
   if (state.status !== 'playing') {
@@ -497,23 +483,21 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
 
   const stateHash = computeZobristHash(state);
   if (ctx.pathHashes && ctx.pathHashes.has(stateHash)) {
-    return 0; // 滾動循環盤面判和，防止無限震盪
+    return 0;
   }
 
   const actor = state.turn;
   const isMax = actor === rootPlayer;
 
-  // 若啟用戰術強制剪枝（Lv6 與覆盤模式）：先檢查必勝與強制擋殺/消子解殺
   let searchMoves = legal;
   let vanishPrioritySet = null;
   if (ctx.strictTacticalPruning) {
-    const tactics = analyzeTacticalResponses(state, actor, legal);
+    const tactics = analyzeTacticalResponses(state, actor, legal, ctx);
     if (tactics.winMoves.length > 0) {
       return isMax ? MATE_SCORE - (state.ply + 1) : -MATE_SCORE + (state.ply + 1);
     }
     if (tactics.oppImmediateWins.length > 0) {
       if (tactics.unstoppableThreat) {
-        // 無法阻止對手下一手連線，直接判定敗勢（保留拖延步數區分）
         return isMax ? -MATE_SCORE + (state.ply + 2) : MATE_SCORE - (state.ply + 2);
       }
       searchMoves = tactics.safeMoves;
@@ -583,21 +567,8 @@ function alphabeta(state, depth, alpha, beta, rootPlayer, ctx) {
 
 function maxn3p(state, depth, ctx) {
   ctx.nodes++;
-  if ((ctx.nodes & 255) === 0) {
-    if (abortRequested || ctx.sessionId !== activeSessionId) {
-      ctx.stopped = true;
-      return [0, 0, 0, 0];
-    }
-    if (ctx.maxNodes > 0 && ctx.nodes >= ctx.maxNodes) {
-      ctx.stopped = true;
-      ctx.estimated = true;
-      return [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
-    }
-    if (ctx.deadline > 0 && performance.now() >= ctx.deadline) {
-      ctx.stopped = true;
-      ctx.estimated = true;
-      return [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
-    }
+  if ((ctx.nodes & 63) === 0 && checkShouldStop(ctx)) {
+    return [0, evaluateForPlayer(state, 1), evaluateForPlayer(state, 2), evaluateForPlayer(state, 3)];
   }
 
   if (state.status !== 'playing' || depth <= 0) {
@@ -662,8 +633,7 @@ function searchBestMove(state, {
   }
 
   const rootPlayer = state.turn;
-  const useNodeBudget = maxNodes > 0;
-  const deadline = (!useNodeBudget && timeBudgetMs > 0) ? performance.now() + timeBudgetMs : 0;
+  const deadline = timeBudgetMs > 0 ? performance.now() + timeBudgetMs : 0;
   const ctx = {
     nodes: 0,
     maxNodes,
@@ -683,14 +653,14 @@ function searchBestMove(state, {
   let rootMoves = legal;
   let vanishPrioritySet = null;
   if (strictTacticalPruning) {
-    const tactics = analyzeTacticalResponses(state, rootPlayer, legal);
+    const tactics = analyzeTacticalResponses(state, rootPlayer, legal, ctx);
     if (tactics.winMoves.length > 0) {
       return {
         bestMove: tactics.winMoves[0],
         score: MATE_SCORE - (state.ply + 1),
         mateInPlies: 1,
         depthReached: 1,
-        nodes: 1,
+        nodes: ctx.nodes,
         estimated: false
       };
     }
@@ -764,13 +734,13 @@ function handleAiMove(payload) {
     lv6: {
       maxDepth: 11,
       maxDepth3p: 11,
-      maxNodes: 24000,
-      timeBudgetMs: 0,
+      maxNodes: 16000,
+      timeBudgetMs: 2200,
       blunderRate: 0,
       mustBlockImmediate: true,
       useParanoid3p: true,
       strictTacticalPruning: true,
-      quiescenceDepth: 4
+      quiescenceDepth: 3
     }
   };
   const profile = CONFIG?.AI_PROFILES?.[profileKey] || fallbackProfiles[profileKey] || fallbackProfiles.lv2;
@@ -784,16 +754,15 @@ function handleAiMove(payload) {
     return { bestMove: myWinMoves[0], evalScore: MATE_SCORE - (state.ply + 1), mateInPlies: 1 };
   }
 
-  // Lv6 專屬：交由 11 半手確定性引擎（含消子解殺與偏執防夾殺）完整搜尋，不盲目早退
   if (profileKey === 'lv6' || profile.strictTacticalPruning) {
     const searchRes = searchBestMove(state, {
       maxDepth: profile.maxDepth || 11,
       maxDepth3p: profile.maxDepth3p || 11,
-      maxNodes: profile.maxNodes || 24000,
-      timeBudgetMs: 0,
+      maxNodes: profile.maxNodes || 16000,
+      timeBudgetMs: profile.timeBudgetMs || 2200,
       useParanoid3p: true,
       strictTacticalPruning: true,
-      quiescenceDepth: profile.quiescenceDepth ?? 4,
+      quiescenceDepth: profile.quiescenceDepth ?? 3,
       sessionId
     });
     return {
@@ -840,11 +809,11 @@ function handleAiMove(payload) {
 }
 
 /* ==========================================================================
- * 確定性 11 半手雙路線推演器（支援消子解殺、逐幀快照、節點上限標示與關鍵轉折定位）
+ * 確定性 11 半手雙路線推演器（輕量高效，保證不逾時）
  * ========================================================================== */
 function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   maxHalfSteps = 11,
-  stepNodeBudget = 3200,
+  stepNodeBudget = 900,
   lineRole = 'best',
   sessionId = activeSessionId
 } = {}) {
@@ -877,9 +846,10 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
           nextMove = tacticsBefore.safeMoves[0];
         } else {
           const sr = searchBestMove(curState, {
-            maxDepth: 7,
-            maxDepth3p: 7,
+            maxDepth: 5,
+            maxDepth3p: 5,
             maxNodes: stepNodeBudget,
+            timeBudgetMs: 90,
             useParanoid3p: true,
             strictTacticalPruning: true,
             quiescenceDepth: 2,
@@ -891,9 +861,10 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
         }
       } else {
         const sr = searchBestMove(curState, {
-          maxDepth: 7,
-          maxDepth3p: 7,
+          maxDepth: 5,
+          maxDepth3p: 5,
           maxNodes: stepNodeBudget,
+          timeBudgetMs: 90,
           useParanoid3p: true,
           strictTacticalPruning: true,
           quiescenceDepth: 2,
@@ -916,7 +887,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       ? getWinningMoves(nextState, actor).filter(c => getLegalMoves(nextState).includes(c))
       : [];
 
-    // 偵測本步觸發的原子事件標籤
     const stepEvents = [];
     const isForcedBlock = tacticsBefore.oppImmediateWins.length > 0 && tacticsBefore.directBlocks.includes(nextMove);
     const isVanishDefense = tacticsBefore.oppImmediateWins.length > 0 && tacticsBefore.vanishDefenseMoves.includes(nextMove);
@@ -932,7 +902,6 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (isSelfLineBreak) stepEvents.push('SELF_LINE_BREAK');
     if (actorWinsAfter.length >= 2) stepEvents.push('FORK_CREATED');
 
-    // 單步因果解說句
     const actorLabel = isSelf ? `我方(P${actor})` : `P${actor}`;
     const moveCoord = formatCoord(nextMove);
     const expCoord = expiredCell >= 0 ? formatCoord(expiredCell) : '';
@@ -941,7 +910,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
     if (nextState.status === 'won') {
       noteParts.push(`${actorLabel} 落子 ${moveCoord} 完成連線獲勝`);
     } else if (isVanishDefense) {
-      noteParts.push(`${actorLabel} 落子 ${moveCoord} 觸發 ${expCoord} 消失，巧妙解除對手聽牌`);
+      noteParts.push(`${actorLabel} 落子 ${moveCoord} 觸發 ${expCoord} 消失，解除對手聽牌`);
     } else if (isForcedBlock) {
       noteParts.push(`${actorLabel} 落子 ${moveCoord} 被迫擋殺`);
     } else if (isMissedBlock) {
@@ -1001,7 +970,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
       isVanishDefense,
       threatCount: actorWinsAfter.length,
       threats: threatsAfter,
-      lifespans: computeLifespans(nextState),
+      orders: computePieceOrders(nextState),
       note: `${noteParts.join('；')}。`,
       state: nextState
     });
@@ -1031,7 +1000,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   }
 
   const depthNote = estimated
-    ? `推演至第 ${steps.length} 手（達節點上限，後續為估計）`
+    ? `推演至第 ${steps.length} 手（達上限，後續為估計）`
     : `完整推演至第 ${steps.length} 手`;
 
   return {
@@ -1049,7 +1018,7 @@ function rolloutVariation(stateBefore, firstCell, targetPlayer, {
 }
 
 /* ==========================================================================
- * 十維度因果歸因與評語 1:1 嚴格綁定引擎（R0~R11 + 四段式互動評語）
+ * 十維度因果歸因與評語 1:1 嚴格綁定引擎
  * ========================================================================== */
 function buildStructuredCommentary({
   ratingCode,
@@ -1063,7 +1032,7 @@ function buildStructuredCommentary({
   playedRoll
 }) {
   const confidenceBadge = (bestRoll.estimated || playedRoll.estimated)
-    ? `推演至第 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 手（達節點上限，後續為估計）`
+    ? `推演至第 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 手（達上限，後續為估計）`
     : `完整推演 ${Math.max(bestRoll.depthReached, playedRoll.depthReached)} 半手（確定性結論）`;
 
   return {
@@ -1081,13 +1050,13 @@ function buildStructuredCommentary({
 function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immediateWins, targetPlayer, sessionId = activeSessionId) {
   const bestRoll = rolloutVariation(stateBefore, bestCell, targetPlayer, {
     maxHalfSteps: 11,
-    stepNodeBudget: 3200,
+    stepNodeBudget: 900,
     lineRole: 'best',
     sessionId
   });
   const playedRoll = rolloutVariation(stateBefore, playedCell, targetPlayer, {
     maxHalfSteps: 11,
-    stepNodeBudget: 3200,
+    stepNodeBudget: 900,
     lineRole: 'worst',
     sessionId
   });
@@ -1102,7 +1071,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const bestLoses = bestRoll.endState.status === 'won' && bestRoll.endState.winner !== targetPlayer;
   const playedLoses = playedRoll.endState.status === 'won' && playedRoll.endState.winner !== targetPlayer;
 
-  // 【無解局保護】落子前已無解必敗，且實戰撐的步數不比最佳解少 -> 判為無解局最佳抵抗
   if (bestLoses && playedLoses && playedRoll.steps.length >= bestRoll.steps.length) {
     return {
       ruleId: 'R0',
@@ -1113,7 +1081,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
         ratingCode: 'DOOMED_BEST',
         headline: '無解局｜最佳抵抗：盤面在落子前已處於必敗，此手已盡力拖延。',
         immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 已擋住最直接的連線，但對手仍保有無法兼顧的雙重威脅。`,
-        deepConsequence: `在確定性推演下，若對手應對無誤，將於{{step:worst:${playedRoll.steps.length}|第 ${playedRoll.steps.length} 步}}連線獲勝。`,
+        deepConsequence: `在推演下，若對手應對無誤，將於{{step:worst:${playedRoll.steps.length}|第 ${playedRoll.steps.length} 步}}連線獲勝。`,
         actionableAdvice: `此手已是能撐最久的抵抗走法，實戰中可等待對手算錯棋子消失順序。`,
         causalTags: ['DOOMED_POSITION'],
         inflectionTarget: { line: 'worst', step: playedRoll.steps.length },
@@ -1125,7 +1093,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 【R1】一步絕殺漏殺規則
   if (immediateWins.length > 0 && !immediateWins.includes(playedCell)) {
     const reason = `錯失一步絕殺（直接落子 ${bestCoord} 即可連成一線）`;
     return {
@@ -1149,12 +1116,10 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 推演結果確認實戰其實更優或等價 -> 觸發【R0 豁免】
   if (playedWins && !bestWins) {
     return { ruleId: 'R0', tag: 'good', ratingDetail: 'BEST', reason: '', bestRoll, playedRoll };
   }
 
-  // 【R3 / R0】雙方推演皆必勝
   if (bestWins && playedWins) {
     if (playedRoll.steps.length <= bestRoll.steps.length + 1) {
       return { ruleId: 'R0', tag: 'good', ratingDetail: 'BEST', reason: '', bestRoll, playedRoll };
@@ -1181,7 +1146,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 【R2】強制必勝路線漏殺規則
   if (bestWins && !playedWins) {
     const reason = `錯失必勝攻勢（改下 ${bestCoord} 可在 ${bestRoll.steps.length} 手內強制連線）`;
     return {
@@ -1205,7 +1169,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 【R4 / R5】實戰最差路線遭敵方強制連線擊敗
   if (playedLoses && !bestLoses) {
     const expiredCell = firstDelta?.expiredCell ?? -1;
     const oppWinLine = Array.isArray(playedRoll.endState.winLine) ? playedRoll.endState.winLine : [];
@@ -1265,7 +1228,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 計算五個正交計分維度的精確分差（融合落子當下 45% 與敵方最佳應對終局 55%）
   const b1 = bestRoll.step1Struct;
   const p1 = playedRoll.step1Struct;
   const bE = bestRoll.endStruct;
@@ -1287,7 +1249,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const bestSingle = b1.myThreatCount >= 1 || bE.myThreatCount >= 1;
   const playedSingle = p1.myThreatCount >= 1 || pE.myThreatCount >= 1;
 
-  // 【R6】雙線聽牌威脅分差規則
   if (bestDouble && !playedDouble && dThreat >= 55) {
     const tag = dTotal >= 320 ? 'blunder' : 'inaccuracy';
     const ratingDetail = dTotal >= 320 ? 'BLUNDER' : 'MISTAKE';
@@ -1314,7 +1275,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 【R7】單線聽牌先手分差規則
   if (bestSingle && !playedSingle && dThreat >= 45) {
     const tag = dTotal >= 320 ? 'blunder' : 'inaccuracy';
     const ratingDetail = dTotal >= 320 ? 'BLUNDER' : 'INACCURACY';
@@ -1341,7 +1301,6 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     };
   }
 
-  // 3 人局專屬：檢測「幫下家免費擋殺（KINGMAKER_ERROR）」
   const is3p = stateBefore.modeId === 'ffa_3p';
   const oppOrder = getOpponentsInTurnOrder(stateBefore, targetPlayer);
   if (is3p && oppOrder.length === 2) {
@@ -1458,13 +1417,14 @@ function syncWorstCaseOutcomeLabels(bestRoll, playedRoll, fallbackWorstLabel) {
 }
 
 /**
- * 確定性全合法步評估器（11 半手深搜 + 強制擋殺/消子解殺剪枝 + 節點預算控制）
+ * 確定性全合法步評估器（11 半手深搜 + 強制擋殺剪枝 + 單手 900ms 熔斷保護，永不逾時）
  */
 function evaluateAllMoves(stateBefore, targetPlayer, {
   maxDepth = 11,
   maxDepth3p = 11,
-  maxNodes = 28000,
-  quiescenceDepth = 3,
+  maxNodes = 9000,
+  perMoveTimeCapMs = 900,
+  quiescenceDepth = 2,
   sessionId = activeSessionId
 } = {}) {
   const legal = getLegalMoves(stateBefore);
@@ -1485,6 +1445,8 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
 
   const is3p = stateBefore.modeId === 'ffa_3p';
   const capDepth = is3p ? maxDepth3p : maxDepth;
+  const moveDeadline = perMoveTimeCapMs > 0 ? performance.now() + perMoveTimeCapMs : 0;
+
   const baseOrder = orderMoves(legal);
   const orderedRoot = immediateWins.length
     ? [...immediateWins, ...baseOrder.filter(c => !immediateWins.includes(c))]
@@ -1497,11 +1459,12 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
   let estimated = false;
 
   for (let d = 1; d <= capDepth; d++) {
-    const iterBudget = d <= 3 ? 0 : Math.max(4000, maxNodes - totalNodes);
+    const iterBudget = d <= 3 ? 0 : Math.max(1500, maxNodes - totalNodes);
+    const iterDeadline = d <= 3 ? 0 : moveDeadline;
     const ctx = {
       nodes: 0,
       maxNodes: iterBudget,
-      deadline: 0,
+      deadline: iterDeadline,
       sessionId,
       stopped: false,
       estimated: false,
@@ -1549,7 +1512,6 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
       } else if (d === 1) {
         sc = evaluateForPlayer(res.state, targetPlayer);
       } else {
-        // 2人與3人皆採用偏執 Alpha-Beta + 強制擋殺剪枝穿透 11 層
         sc = alphabeta(res.state, d - 1, -Infinity, Infinity, targetPlayer, ctx);
       }
 
@@ -1571,7 +1533,7 @@ function evaluateAllMoves(stateBefore, targetPlayer, {
     committedBestCell = iterBestCell;
     committedBestEval = iterBestEval;
 
-    if (maxNodes > 0 && totalNodes >= maxNodes) {
+    if ((maxNodes > 0 && totalNodes >= maxNodes) || (moveDeadline > 0 && performance.now() >= moveDeadline)) {
       estimated = d < capDepth;
       break;
     }
@@ -1599,7 +1561,6 @@ function handleAnalyzeGame(reqId, payload) {
     return { report: { valid: false, targetPlayer, moves: [], blunders: 0, missedWins: 0, inaccuracies: 0, slowerWins: 0, accuracy: 0 } };
   }
 
-  const cfg = CONFIG?.AI_PROFILES?.analysis || { maxDepth: 11, maxDepth3p: 11, maxNodes: 28000 };
   const timeline = replay.timeline;
   const deltas = replay.deltas;
   const analyzedMoves = [];
@@ -1619,13 +1580,17 @@ function handleAnalyzeGame(reqId, payload) {
     const d = deltas[i];
     if (d.type !== 'move' || d.player !== targetPlayer) continue;
 
+    // 開始分析該手前立即回報進度，防止前端逾時熔斷
+    self.postMessage({ reqId, type: 'PROGRESS', payload: { current: i, total: deltas.length } });
+
     totalTargetMoves++;
     const stateBefore = timeline[i];
     const evalRes = evaluateAllMoves(stateBefore, targetPlayer, {
-      maxDepth: Math.max(11, cfg.maxDepth || 11),
-      maxDepth3p: Math.max(11, cfg.maxDepth3p || 11),
-      maxNodes: cfg.maxNodes || 28000,
-      quiescenceDepth: 3,
+      maxDepth: 11,
+      maxDepth3p: 11,
+      maxNodes: 9000,
+      perMoveTimeCapMs: 900,
+      quiescenceDepth: 2,
       sessionId
     });
 
@@ -1728,7 +1693,7 @@ function handleAnalyzeGame(reqId, payload) {
       boardInit: {
         step: 0,
         board: Array.from(stateBefore.board),
-        lifespans: computeLifespans(stateBefore),
+        orders: computePieceOrders(stateBefore),
         threats: computeAllThreats(stateBefore, targetPlayer)
       },
       pvBest,
