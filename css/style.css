@@ -1238,18 +1238,21 @@ body:has(#replay-drawer.open) #main-stage {
 .drawer-backdrop {
   position: absolute;
   inset: 0;
+  z-index: 1;
   background: rgba(4, 7, 13, 0.84);
   backdrop-filter: blur(2px);
 }
 
+
 .drawer-sheet {
   position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 520px;
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);
   border-radius: 18px 18px 0 0;
-  padding: 0 14px calc(24px + var(--safe-bottom));
+  padding: 0 14px calc(64px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1962,4 +1965,19 @@ body:has(#replay-drawer.open) #main-stage {
 .scrubber-mark.mark-win { background: #facc15; }
 .scrubber-mark.mark-loss { background: var(--danger); }
 .scrubber-mark.mark-tactical { background: #4ade80; }
+/* 附加在 css/style.css 最底部：消除手機觸控延遲並確保按鈕可點 */
+.history-row,
+.replay-start-btn,
+.replay-controls button,
+.replay-seat-tab,
+.replay-jump-pill,
+.pv-tab-btn,
+.pv-step-chip,
+.token-cell-btn,
+.token-step-btn,
+.btn-jump-inflection {
+  touch-action: manipulation;
+  position: relative;
+  z-index: 3;
+}
 
