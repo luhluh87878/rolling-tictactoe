@@ -1397,7 +1397,7 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
     reason: top.reason,
     commentary: buildStructuredCommentary({
       ratingCode: ratingDetail,
-      headline: `${ratingDetail === 'BLUNDER' ? '大漏著 (??)' : (ratingDetail === 'MISTAKE' ? '失誤 (?)' : '緩手 (?!)'}：${top.reason}。`,
+      headline: `${ratingDetail === 'BLUNDER' ? '大漏著 (??)' : (ratingDetail === 'MISTAKE' ? '失誤 (?)' : '緩手 (?!)'）}：${top.reason}。`,
       immediateImpact: `落子 {{cell:${playedCoord}|${playedCoord}}} 雖未立即敗北，但在盤面結構與子力輪轉效率上落後於最佳解。`,
       deepConsequence: `在最壞路線推進至{{step:worst:${playedRoll.inflectionStep}|第 ${playedRoll.inflectionStep} 步}}時，${top.worstOutcome}。`,
       actionableAdvice: top.advice,
