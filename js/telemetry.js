@@ -20,7 +20,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // ⚠️ 請將此處替換為你在 Firebase Authentication 複製的 28 碼專屬管理員 UID
-export const ADMIN_UID = 'YOUR_ADMIN_UID_HERE';
+export const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
 
 const ANON_ID_KEY = 'rtt_anon_visitor_id_v1';
 const LAST_VISIT_DATE_KEY = 'rtt_last_visit_date_v1';
