@@ -1,6 +1,6 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.8.0（貝氏先驗平滑勝率曲線動態指派 AI 難度、10% 鄰近探針抽樣、連敗保護與 Lv3 保底）
+ * 版本：v3.8.1（整合宗師 Lv6 確定性搜尋逾時保護、貝氏先驗平滑勝率曲線與完整覆盤對接）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -79,7 +79,7 @@ import {
 import { initHub, mountHub, unmountHub } from './hub.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
-const APP_VER = '3.8.0';
+const APP_VER = '3.8.1';
 
 let activeTab = 'play';
 let lobbyModeId = 'classic_1v1';
@@ -1281,7 +1281,8 @@ async function triggerLocalAiTurnIfNeeded() {
   const expectedTurn = currentSessionRef.state.turn;
   const expectedPly = currentSessionRef.state.ply;
   const profileCfg = CONFIG.AI_PROFILES?.[session.aiProfile] || CONFIG.AI_PROFILES.lv2;
-  const aiBudget = profileCfg.timeBudgetMs || 500;
+  // 宗師 Lv6 採用固定節點上限（maxNodes: 24000），給予充足熔斷時間避免在低速裝置提前降級
+  const aiBudget = profileCfg.maxNodes > 0 ? 4600 : (profileCfg.timeBudgetMs || 500);
   const timeoutLimit = Math.max(1800, aiBudget + 900);
   const thinkStartAt = performance.now();
   let chosenMove = -1;
@@ -1636,7 +1637,7 @@ function openRuleCornerModal() {
       <li><strong>輪轉消失規則</strong>：每人場上的棋子有數量上限；放滿後再下新一顆時，<strong>最舊的那顆棋子會先消失</strong>，且<strong>當回合不能立刻重下剛消失的那一格</strong>。</li>
       <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆</strong>棋子，先連成 <strong>4 顆</strong>獲勝（初始 30 秒，每步加 2 秒）。</li>
       <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆</strong>棋子，先連成 <strong>3 顆</strong>獲勝（初始 20 秒，每步加 1 秒）；超時者棋子清空淘汰，剩下兩人繼續對決。</li>
-      <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 5 級 AI 練習，以及限定步數通關的每日殘局。</li>
+      <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 6 級 AI 練習（含 11 步零失誤宗師 Lv6），以及限定步數通關的每日殘局。</li>
     </ul>
     <h4 style="font-size:13px;margin-bottom:8px;">畫面提示圖例（點擊可重播動畫）</h4>
     <div class="legend-list" id="rule-legend-list">
