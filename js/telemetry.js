@@ -1,10 +1,10 @@
 /**
  * 管理者觀察中心 - 統一事件埋點與數據聚合引擎 (js/telemetry.js)
- * 版本：v1.1.0 (Firebase Compat SDK 適配版)
+ * 版本：v1.2.0 (Firebase Compat SDK 適配版)
  * 職責：
  * 1. 透過 initTelemetry(fb) 接收 app.js 的 Firebase 實例，避免重複載入 SDK
  * 2. 單一事件寫入，同時衍生「個人資料（僅限已正式登入玩家）」與「全體統計（含匿名去重估計）」
- * 3. 支援即時接收覆盤評分，或背景呼叫 Worker 自動計算電腦評分
+ * 3. 自動同步遊戲內真實暱稱，並支援即時接收覆盤評分或背景呼叫 Worker 自動計算電腦評分
  */
 
 export const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
@@ -172,39 +172,40 @@ async function startOrRefreshSession() {
     return data;
   });
 
+  // 5. 若為已登入玩家，優先讀取遊戲內真實暱稱並更新個人檔案
   if (actor.isSignedIn) {
-  let resolvedName = actor.displayName;
-  try {
-    const nameSnap = await db.ref(`users/${actor.uid}/profile/name`).once('value');
-    if (nameSnap.exists() && nameSnap.val()) {
-      resolvedName = String(nameSnap.val());
-    }
-  } catch (_) {}
+    let resolvedName = actor.displayName;
+    try {
+      const nameSnap = await db.ref(`users/${actor.uid}/profile/name`).once('value');
+      if (nameSnap.exists() && nameSnap.val()) {
+        resolvedName = String(nameSnap.val());
+      }
+    } catch (_) {}
 
-  await db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
-    const p = (cur && typeof cur === 'object') ? cur : {
-      uid: actor.uid,
-      nickname: resolvedName,
-      firstSeenTs: sessionStartTime,
-      firstSeenDate: dateKey,
-      lastSeenTs: sessionStartTime,
-      totalPlayMs: 0,
-      activeDays: {}
-    };
-    if (resolvedName && resolvedName !== '旅人') {
-      p.nickname = resolvedName;
-    } else if (!p.nickname) {
-      p.nickname = resolvedName || '旅人';
-    }
-    p.lastSeenTs = sessionStartTime;
-    if (!p.firstSeenTs) p.firstSeenTs = sessionStartTime;
-    if (!p.firstSeenDate) p.firstSeenDate = dateKey;
-    p.activeDays = p.activeDays || {};
-    p.activeDays[dateKey] = (p.activeDays[dateKey] || 0) + 1;
-    return p;
-  });
+    await db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
+      const p = (cur && typeof cur === 'object') ? cur : {
+        uid: actor.uid,
+        nickname: resolvedName,
+        firstSeenTs: sessionStartTime,
+        firstSeenDate: dateKey,
+        lastSeenTs: sessionStartTime,
+        totalPlayMs: 0,
+        activeDays: {}
+      };
+      if (resolvedName && resolvedName !== '旅人') {
+        p.nickname = resolvedName;
+      } else if (!p.nickname) {
+        p.nickname = resolvedName || '旅人';
+      }
+      p.lastSeenTs = sessionStartTime;
+      if (!p.firstSeenTs) p.firstSeenTs = sessionStartTime;
+      if (!p.firstSeenDate) p.firstSeenDate = dateKey;
+      p.activeDays = p.activeDays || {};
+      p.activeDays[dateKey] = (p.activeDays[dateKey] || 0) + 1;
+      return p;
+    });
+  }
 }
-
 
 function flushStayDuration() {
   if (!fbRef?.db) return;
@@ -243,6 +244,7 @@ export function trackGameStart(modeId) {
       sessionStorage.setItem('rtt_session_game_started', '1');
       fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/gameStartedSessions`)
         .transaction((cur) => (cur || 0) + 1).catch(() => {});
+    }
   } catch (_) {}
 }
 
@@ -506,6 +508,7 @@ export async function trackSystemAnomaly({ category, detail = '', modeId = '' })
     detail: String(detail).slice(0, 300)
   }).catch(() => {});
 }
+
 export function syncTelemetryNickname(nickname) {
   if (!fbRef?.db) return;
   const actor = getCurrentActor();
@@ -513,4 +516,3 @@ export function syncTelemetryNickname(nickname) {
   if (!actor.isSignedIn || !clean || clean === '旅人') return;
   fbRef.db.ref(`admin_center/players/${actor.uid}/profile/nickname`).set(clean).catch(() => {});
 }
-
