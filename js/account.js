@@ -901,7 +901,7 @@ export async function settleMatch(payload) {
  * 六、 每日難題紀錄、階梯冷卻、商店交易與個人設定
  * ========================================================================== */
 
-export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNowMs = Date.now()) {
+export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNowMs = Date.now(), usedHint = false) {
   const dateKey = getTaiwanDateKey(serverNowMs);
   const yesterdayKey = getTaiwanDateKey(serverNowMs - 86_400_000);
   let grantedCoins = 0;
@@ -925,20 +925,25 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
     const dp = user.stats.dailyPuzzle || {
       currentStreak: 0, maxStreak: 0, totalSolved: 0, totalClearTimeMs: 0, avgClearTimeMs: 0, lastSolvedDate: ''
     };
-
+    
     const nextStreak = dp.lastSolvedDate === yesterdayKey ? dp.currentStreak + 1 : 1;
     finalStreak = nextStreak;
     const nextTotal = dp.totalSolved + 1;
-    const nextTotalMs = dp.totalClearTimeMs + Math.max(100, Math.floor(clearTimeMs));
+    const validClearMs = usedHint ? 0 : Math.max(100, Math.floor(clearTimeMs));
+    const nextTotalMs = (dp.totalClearTimeMs || 0) + validClearMs;
+    const prevTimedCount = dp.timedSolved ?? (dp.totalClearTimeMs > 0 ? dp.totalSolved : 0);
+    const nextTimedCount = prevTimedCount + (usedHint ? 0 : 1);
 
     user.stats.dailyPuzzle = {
       currentStreak: nextStreak,
       maxStreak: Math.max(dp.maxStreak || 0, nextStreak),
       totalSolved: nextTotal,
+      timedSolved: nextTimedCount,
       totalClearTimeMs: nextTotalMs,
-      avgClearTimeMs: Math.round(nextTotalMs / nextTotal),
+      avgClearTimeMs: nextTimedCount > 0 ? Math.round(nextTotalMs / nextTimedCount) : (dp.avgClearTimeMs || 0),
       lastSolvedDate: dateKey
     };
+
 
     const rw = CONFIG.ECONOMY.rewards;
     const reward = rw.dailyPuzzleClear + (attempts <= 1 ? rw.dailyPuzzleFlawlessBonus : 0);
