@@ -819,7 +819,7 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
   const myWins = getWinningMoves(curState, actor).filter(c => legal.includes(c));
   if (myWins.length > 0) return myWins[0];
 
-  // 2. 檢查場上所有對手的即時聽牌（三人局中，若任一對手已聽牌且我方能擋，必須優先考慮擋點）
+  const is3p = curState.modeId === 'ffa_3p';
   const oppOrder = getOpponentsInTurnOrder(curState, actor);
   const allOppWinSet = new Set();
   for (const opp of oppOrder) {
@@ -828,7 +828,6 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
     }
   }
 
-  // 若場上有對手聽牌，優先從能消除最多聽牌的合法步中挑最高分（避免算輸就放推亂走）
   let candidatePool = legal;
   if (allOppWinSet.size > 0) {
     const blockingMoves = [];
@@ -854,16 +853,16 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
     }
   }
 
-  // 3. 以「當下行動者 (actor) 自身視角」進行理性搜尋（3人局採用 MaxN 多方各自求勝模型）
+  // 2. 與主評估同級（11 半手 + 強制擋殺剪枝），確保推演路線與評估結果 100% 一致
   const sr = searchBestMove(curState, {
-    maxDepth: 6,
-    maxDepth3p: 5,
-    maxNodes: stepNodeBudget,
+    maxDepth: 11,
+    maxDepth3p: 7,
+    maxNodes: Math.max(2400, stepNodeBudget),
     timeBudgetMs: 0,
     watchdogMs: 7000,
-    useParanoid3p: false,
-    strictTacticalPruning: false,
-    quiescenceDepth: 1,
+    useParanoid3p: !is3p,
+    strictTacticalPruning: !is3p,
+    quiescenceDepth: is3p ? 1 : 3,
     sessionId
   });
 
@@ -871,7 +870,6 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
     return sr.bestMove;
   }
 
-  // 若主搜尋回傳非擋殺格，從有效擋殺格中挑選 actor 自身結構分最高者
   let bestCand = candidatePool[0];
   let bestCandScore = -Infinity;
   for (const cell of candidatePool) {
@@ -885,6 +883,7 @@ function pickRationalMoveForActor(curState, stepNodeBudget, sessionId) {
   }
   return bestCand;
 }
+
 
 function rolloutVariation(stateBefore, firstCell, targetPlayer, {
   maxHalfSteps = 11,
@@ -1111,13 +1110,13 @@ function formatRatingPrefix(ratingDetail) {
 function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immediateWins, targetPlayer, sessionId = activeSessionId) {
   const bestRoll = rolloutVariation(stateBefore, bestCell, targetPlayer, {
     maxHalfSteps: 11,
-    maxNodes: 10000,
+    maxNodes: 22000,
     lineRole: 'best',
     sessionId
   });
   const playedRoll = rolloutVariation(stateBefore, playedCell, targetPlayer, {
     maxHalfSteps: 11,
-    maxNodes: 10000,
+    maxNodes: 22000,
     lineRole: 'worst',
     sessionId
   });
@@ -1130,6 +1129,14 @@ function diagnoseMoveCausal(stateBefore, firstDelta, bestCell, playedCell, immed
   const playedWins = playedRoll.endState.status === 'won' && playedRoll.endState.winner === targetPlayer;
   const bestLoses = bestRoll.endState.status === 'won' && bestRoll.endState.winner !== targetPlayer;
   const playedLoses = playedRoll.endState.status === 'won' && playedRoll.endState.winner !== targetPlayer;
+
+  // 防呆校驗：若展開後的「建議路線」反而落敗、而「實戰路線」未落敗（或建議路線比實戰更早輸），則不採信誤判
+  if (bestLoses && !playedLoses) {
+    return { ruleId: 'R0', tag: 'good', ratingDetail: 'BEST', reason: '', bestRoll, playedRoll };
+  }
+  if (bestLoses && playedLoses && playedRoll.steps.length > bestRoll.steps.length) {
+    return { ruleId: 'R0', tag: 'good', ratingDetail: 'BEST', reason: '', bestRoll, playedRoll };
+  }
 
   if (bestLoses && playedLoses && playedRoll.steps.length >= bestRoll.steps.length) {
     return {
