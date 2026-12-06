@@ -1,10 +1,10 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.9.0
+ * 版本：v3.9.1
  * - 統一讀取 CONFIG.APP.version，同步 Worker 與 PWA 快取版本
  * - Worker 載入或執行失敗時顯示明確錯誤提示條，杜絕靜默退化
  * - 新增好友房號一鍵複製與可選取樣式、iOS 輸入框屬性優化
- * - 放寬 Lv6 確定性節點搜尋熔斷時間，確保完整算滿 11 半手
+ * - 整合管理者觀察中心統一事件埋點（流量、落子耗時、電腦評分、段位移動與系統異常）
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -81,6 +81,17 @@ import {
   setMuted
 } from './audio.js';
 import { initHub, mountHub, unmountHub } from './hub.js';
+import {
+  initTelemetry,
+  verifyAdminPermission,
+  trackGameStart,
+  trackGameComplete,
+  recordOrComputeAiScore,
+  trackRankTransition,
+  trackShopAction,
+  trackDailyPuzzle,
+  trackSystemAnomaly
+} from './telemetry.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
 const APP_VER = CONFIG.APP.version;
@@ -113,6 +124,81 @@ let clockRafId = null;
 const lastClockStr = [];
 let roomSyncProcessing = false;
 let latestRoomPayload = null;
+let lastOnlineState = true;
+
+/* ---------- 觀察中心對局計時與防重複寫入追蹤器 ---------- */
+const scoredHistoryKeys = new Set();
+const teleMatch = {
+  active: false,
+  key: '',
+  modeId: 'classic_1v1',
+  aiProfile: null,
+  gameStartTs: 0,
+  turnStartTs: 0,
+  turnPly: -1,
+  moveDurationsMs: []
+};
+
+function beginTeleMatch(key, modeId, aiProfile = null, isMyTurnNow = false) {
+  if (!key || teleMatch.key === key) return;
+  teleMatch.active = true;
+  teleMatch.key = key;
+  teleMatch.modeId = modeId;
+  teleMatch.aiProfile = aiProfile;
+  teleMatch.gameStartTs = Date.now();
+  teleMatch.turnStartTs = isMyTurnNow ? Date.now() : 0;
+  teleMatch.turnPly = isMyTurnNow ? 0 : -1;
+  teleMatch.moveDurationsMs = [];
+  trackGameStart(modeId);
+}
+
+function markTeleTurnStart(ply) {
+  if (!teleMatch.active) return;
+  if (teleMatch.turnPly === ply && teleMatch.turnStartTs > 0) return;
+  teleMatch.turnPly = ply;
+  teleMatch.turnStartTs = Date.now();
+}
+
+function recordTeleMoveDuration() {
+  if (!teleMatch.active || teleMatch.turnStartTs <= 0) return;
+  const elapsed = Date.now() - teleMatch.turnStartTs;
+  if (elapsed > 0 && elapsed < 120000) {
+    teleMatch.moveDurationsMs.push(elapsed);
+  }
+  teleMatch.turnStartTs = 0;
+  teleMatch.turnPly = -1;
+}
+
+function finalizeTeleMatch({ result, totalPlies = 0, engineModeId = 'classic_1v1', h = '', targetPlayer = 1 }) {
+  if (!teleMatch.active) return;
+  teleMatch.active = false;
+  const durationMs = Math.max(0, Date.now() - teleMatch.gameStartTs);
+  const modeId = teleMatch.modeId;
+  const aiProfile = teleMatch.aiProfile;
+  const moveDurationsMs = teleMatch.moveDurationsMs.slice();
+
+  trackGameComplete({
+    modeId,
+    result,
+    durationMs,
+    totalPlies,
+    moveDurationsMs,
+    aiProfile,
+    aiAccuracy: null
+  }).catch(() => {});
+
+  // 有效對局（至少 4 手且具備棋譜字串）於背景靜默呼叫 Worker 計算電腦評分
+  if (totalPlies >= 4 && typeof h === 'string' && h.length >= 4 && aiWorker && workerHealthy) {
+    const scoreKey = `${engineModeId}_${h}_${targetPlayer}`;
+    if (!scoredHistoryKeys.has(scoreKey)) {
+      scoredHistoryKeys.add(scoreKey);
+      recordOrComputeAiScore({
+        worker: aiWorker,
+        gameData: { modeId: engineModeId, h, targetPlayer }
+      }).catch(() => {});
+    }
+  }
+}
 
 function renderStarsText(stars) {
   const s = Math.max(1, Math.min(5, Number(stars) || 1));
@@ -660,6 +746,13 @@ async function triggerLocalMatchSummary(extraReason = '') {
     const aiLabel = CONFIG.AI_PROFILES?.[session.aiProfile]?.label || session.aiProfile.toUpperCase();
 
     recordAiMatchTelemetry(session.modeId, session.aiProfile, isWin, isDraw);
+    finalizeTeleMatch({
+      result: isWin ? 'win' : isDraw ? 'draw' : 'loss',
+      totalPlies: st.ply || 0,
+      engineModeId: session.modeId,
+      h: st.h || '',
+      targetPlayer: myPlayer
+    });
 
     let aiFillCoins = 0;
     if (isAiFill) {
@@ -677,6 +770,9 @@ async function triggerLocalMatchSummary(extraReason = '') {
         serverNowMs: getServerNow()
       }).catch(() => null);
       aiFillCoins = settleRes?.grantedCoins || 0;
+      if (aiFillCoins > 0) {
+        trackShopAction({ action: 'earn', itemId: 'ai_fill', price: aiFillCoins }).catch(() => {});
+      }
     }
 
     showMatchSummaryModal({
@@ -695,6 +791,13 @@ async function triggerLocalMatchSummary(extraReason = '') {
   } else if (session.type === 'local_passplay') {
     const isDraw = st.status === 'draw';
     const winnerName = !isDraw ? (session.seats[st.winner - 1]?.name || `玩家 ${st.winner}`) : '';
+    finalizeTeleMatch({
+      result: isDraw ? 'draw' : 'win',
+      totalPlies: st.ply || 0,
+      engineModeId: session.modeId,
+      h: st.h || '',
+      targetPlayer: 1
+    });
     showMatchSummaryModal({
       outcomeType: isDraw ? 'draw' : 'win',
       headline: isDraw ? '雙方和局' : `${winnerName} 獲勝！`,
@@ -935,6 +1038,8 @@ async function handleLocalTimeout(timedOutSeat) {
   if (session.type === 'local_ai' && session.state.turn !== session.mySeat + 1) {
     inputLocked = true;
     setTimeout(() => triggerLocalAiTurnIfNeeded(), 300);
+  } else if (session.type === 'local_ai') {
+    markTeleTurnStart(session.state.ply);
   }
 }
 
@@ -1100,6 +1205,8 @@ function exitCurrentSession() {
   cancelWorkerAll();
   detachRoomListeners();
   leaveQueue();
+  teleMatch.active = false;
+  teleMatch.key = '';
   session = null;
   latestRoomPayload = null;
   roomSyncProcessing = false;
@@ -1303,6 +1410,8 @@ function startLocalAiSession(modeId, aiProfile = 'lv2', preferredMySeat = 0, { i
   };
 
   const isPlayerFirst = session.state.turn === mySeat + 1;
+  beginTeleMatch(`ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, 'ai', aiProfile, isPlayerFirst);
+
   enterArenaUI(isAiFill ? `${modeCfg.label} · 排位補位 (${aiProfile.toUpperCase()})` : `${modeCfg.label} · 單機 AI`);
   renderSeatPlaques();
   renderArenaControls();
@@ -1377,7 +1486,8 @@ async function triggerLocalAiTurnIfNeeded() {
       renderSeatPlaques();
       updateArenaStatusText();
       renderArenaControls();
-      BoardPool.sync(session.state, session.appearances, { interactable: session.state.turn === session.mySeat + 1 });
+      const isPlayerTurnNow = session.state.turn === session.mySeat + 1;
+      BoardPool.sync(session.state, session.appearances, { interactable: isPlayerTurnNow });
 
       if (session.state.status !== 'playing') {
         await triggerLocalMatchSummary();
@@ -1385,9 +1495,11 @@ async function triggerLocalAiTurnIfNeeded() {
         return;
       }
 
-      if (session.state.turn !== session.mySeat + 1) {
+      if (!isPlayerTurnNow) {
         inputLocked = true;
         setTimeout(() => triggerLocalAiTurnIfNeeded(), 260);
+      } else {
+        markTeleTurnStart(session.state.ply);
       }
       return;
     }
@@ -1422,6 +1534,8 @@ function startPassPlaySession(modeId) {
     lastClockTickAt: performance.now(),
     timeoutHandling: false
   };
+  beginTeleMatch(`pp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, modeId, null, true);
+
   enterArenaUI(`${modeCfg.label} · 抽籤同機`);
   renderSeatPlaques();
   renderArenaControls();
@@ -1527,7 +1641,8 @@ async function onBoardCellClick(cell) {
     inputLocked = true;
     const res = await submitMove(cell);
     inputLocked = false;
-    if (!res.ok) showToast('落子無效或已超時');
+    if (res.ok) recordTeleMoveDuration();
+    else showToast('落子無效或已超時');
     return;
   }
 
@@ -1536,6 +1651,7 @@ async function onBoardCellClick(cell) {
     const moverSeat = session.state.turn - 1;
     const moveRes = applyMove(session.state, cell);
     if (!moveRes.valid) return;
+    recordTeleMoveDuration();
     commitLocalClockOnMove(moverSeat);
     session.state = moveRes.state;
     await BoardPool.playDeltaTransition(moveRes.delta, session.state, session.appearances);
@@ -1553,6 +1669,8 @@ async function onBoardCellClick(cell) {
     if (session.type === 'local_ai') {
       inputLocked = true;
       setTimeout(() => triggerLocalAiTurnIfNeeded(), 240);
+    } else {
+      markTeleTurnStart(session.state.ply);
     }
     return;
   }
@@ -1575,6 +1693,7 @@ async function onBoardCellClick(cell) {
         inputLocked = false;
         playSfx('blunder');
         session.attempts += 1;
+        trackDailyPuzzle({ completed: false }).catch(() => {});
         showToast('這步無法在剩餘手數內必勝，再想想看（或點下方查看提示）！');
         BoardPool.sync(session.state, session.appearances, {
           interactable: true,
@@ -1594,6 +1713,10 @@ async function onBoardCellClick(cell) {
         const clearMs = Math.round(performance.now() - session.startedAt);
         const effectiveAttempts = session.usedHint ? Math.max(2, session.attempts) : session.attempts;
         const rec = await recordDailyPuzzleClear(clearMs, effectiveAttempts, getServerNow(), Boolean(session.usedHint));
+        trackDailyPuzzle({ completed: true }).catch(() => {});
+        if (rec?.ok && (rec.grantedCoins || 0) > 0) {
+          trackShopAction({ action: 'earn', itemId: 'daily_puzzle', price: rec.grantedCoins }).catch(() => {});
+        }
         const trophies = await collectAndAutoClaimNewTrophies();
 
         BoardPool.sync(session.state, session.appearances, { interactable: false, showOrder: true });
@@ -1941,6 +2064,16 @@ async function applySingleRoomSnapshot({ roomType, roomId, modeId, mySeat, roomD
     lastSummary: isFirstEnter ? null : session?.lastSummary
   };
 
+  if (roomData.meta?.status === 'playing') {
+    const roundTag = roomData.meta?.round || 1;
+    const matchKey = `${roomType}_${roomId}_${roundTag}`;
+    const teleMode = roomType === 'ranked' ? modeId : 'custom_room';
+    beginTeleMatch(matchKey, teleMode, null, canAct);
+    if (canAct) {
+      markTeleTurnStart(engineState.ply);
+    }
+  }
+
   if (isFirstEnter) {
     playSfx('match_found');
     enterArenaUI(`${modeCfg.label} · ${roomType === 'ranked' ? '排位賽' : '好友房'}`);
@@ -1974,10 +2107,34 @@ async function applySingleRoomSnapshot({ roomType, roomId, modeId, mySeat, roomD
   }
 }
 
+function injectAdminCenterButtonIfAuthorized() {
+  verifyAdminPermission().then((isAdmin) => {
+    if (!isAdmin) return;
+    const topRight = document.querySelector('.top-bar .top-right');
+    if (topRight && !document.getElementById('btn-admin-center')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'btn-admin-center';
+      btn.className = 'icon-btn';
+      btn.title = '管理者觀察中心';
+      btn.textContent = '⚙';
+      btn.onclick = () => {
+        playSfx('ui_click');
+        window.location.href = 'admin.html';
+      };
+      topRight.prepend(btn);
+    }
+  }).catch(() => {});
+}
+
 function bindFirebaseServices(fb, isReconnect = false) {
   if (!fb || firebaseBound) return;
   firebaseBound = true;
   activeFirebase = fb;
+
+  // 啟動觀察中心統一事件埋點與管理員入口檢查
+  initTelemetry(fb);
+  injectAdminCenterButtonIfAuthorized();
 
   fb.db.ref('config/aiThresholds').once('value').then((snap) => {
     if (snap.exists() && typeof snap.val() === 'object') {
@@ -1989,7 +2146,15 @@ function bindFirebaseServices(fb, isReconnect = false) {
   refreshAiWinratesCache('ffa_3p');
 
   initNetwork(fb, {
-    onConnectionChange: (online) => { document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`; },
+    onConnectionChange: (online) => {
+      document.getElementById('conn-dot').className = `conn-dot ${online ? 'online' : 'offline'}`;
+      if (lastOnlineState && !online && session && (session.type === 'ranked_online' || session.type === 'custom_online') && session.state?.status === 'playing') {
+        trackSystemAnomaly({ category: 'disconnect', modeId: session.modeId, detail: '對局中偵測到網路連線中斷' }).catch(() => {});
+      } else if (!lastOnlineState && online && session && (session.type === 'ranked_online' || session.type === 'custom_online') && session.state?.status === 'playing') {
+        trackSystemAnomaly({ category: 'reconnect_success', modeId: session.modeId }).catch(() => {});
+      }
+      lastOnlineState = online;
+    },
     onQueueUpdate: (q) => {
       if (q.active) {
         const showAiBtn = Boolean(q.aiFillReady || document.getElementById('btn-accept-ai-fill'));
@@ -2037,6 +2202,28 @@ function bindFirebaseServices(fb, isReconnect = false) {
       const trophies = await collectAndAutoClaimNewTrophies();
       const modeId = session?.modeId || lobbyModeId;
 
+      finalizeTeleMatch({
+        result: report.result || 'draw',
+        totalPlies: session?.state?.ply ?? 0,
+        engineModeId: modeId,
+        h: session?.roomData?.state?.h || session?.state?.h || '',
+        targetPlayer: (session?.mySeat ?? 0) + 1
+      });
+
+      if ((report.grantedCoins || 0) > 0) {
+        trackShopAction({ action: 'earn', itemId: report.matchType || 'match', price: report.grantedCoins }).catch(() => {});
+      }
+
+      if (report.matchType === 'ranked' && report.tierRes) {
+        trackRankTransition({
+          modeId,
+          oldTier: report.tierRes.prevTier?.name || '',
+          newTier: report.tierRes.nextTier?.name || '',
+          newScore: report.tierRes.nextScore ?? CONFIG.RATING.initialScore,
+          peakTier: report.tierRes.peakTier?.name || report.tierRes.nextTier?.name || ''
+        }).catch(() => {});
+      }
+
       if (session) session.summaryShown = true;
       await new Promise(r => setTimeout(r, 850));
 
@@ -2071,13 +2258,27 @@ function bindFirebaseServices(fb, isReconnect = false) {
       }
       renderArenaControls();
     },
-    onRoomError: (msg) => { showToast(msg); exitCurrentSession(); }
+    onRoomError: (msg) => {
+      trackSystemAnomaly({ category: 'cloud_sync_fail', modeId: session?.modeId || lobbyModeId, detail: msg }).catch(() => {});
+      showToast(msg);
+      exitCurrentSession();
+    }
   });
 
   initHub(fb, {
     getServerNow,
-    requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 25000).then(r => r?.report),
+    requestPostAnalysis: async ({ modeId, h, targetPlayer, onProgress }) => {
+      const res = await sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 25000);
+      const report = res?.report;
+      if (report?.valid && typeof report.accuracy === 'number' && typeof h === 'string') {
+        const scoreKey = `${modeId}_${h}_${targetPlayer}`;
+        if (!scoredHistoryKeys.has(scoreKey)) {
+          scoredHistoryKeys.add(scoreKey);
+          recordOrComputeAiScore({ accuracy: report.accuracy }).catch(() => {});
+        }
+      }
+      return report;
+    },
     cancelPostAnalysis: cancelWorkerAll,
     getCleanView: () => cleanView,
     onCleanViewChange: (val) => {
@@ -2251,6 +2452,7 @@ async function bootstrap() {
 
   subscribeAccount((user) => {
     syncUserChromeUI(user);
+    if (firebaseBound) injectAdminCenterButtonIfAuthorized();
   });
 
   const fb = await lazyInitFirebase();
