@@ -23,7 +23,6 @@ import { CONFIG, getTaiwanDateKey } from './config.js';
 import {
   createInitialState,
   applyMove,
-  syncTelemetryNickname,
   applyElimination,
   getLegalMoves,
   getWinningMoves,
@@ -91,7 +90,8 @@ import {
   trackRankTransition,
   trackShopAction,
   trackDailyPuzzle,
-  trackSystemAnomaly
+  trackSystemAnomaly,
+  syncTelemetryNickname
 } from './telemetry.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
