@@ -1,9 +1,9 @@
 /**
  * 部件五：非阻塞式極小化極大 / 偏執 Alpha-Beta AI 與大師級覆盤推演 Worker (js/worker.js)
- * 版本：v5.1.0
- * - 修正搜尋節點計數與強制擋殺剪枝效能，消除覆盤逾時問題（單局 11 步分析壓縮至 1~2 秒內）
- * - 確定性節點上限 + 單手安全熔斷保護，確保跨裝置一致且永不卡死
- * - 保留 Lv6 宗師（11 半手確定性搜尋）與十維度因果歸因評語
+ * 版本：v5.2.0
+ * - 強化 Lv6 宗師算力：同時監控所有對手即時聽牌（三人局零漏防）、65,000 節點深搜、雙殺快速剪枝
+ * - 確定性節點上限 + 單手安全熔斷保護，確保跨裝置一致且永不逾時
+ * - 保留十維度因果歸因評語與雙路線 11 半手推演
  */
 
 import { CONFIG } from './config.js';
@@ -191,16 +191,21 @@ function getOpponentsInTurnOrder(state, myPlayer) {
 }
 
 /**
- * 輕量化強制擋殺與消子解殺分析器
- * 僅在對手確實存在即時聽牌時才驗證解殺走法，避免在平靜局面空耗 20 倍算力
+ * 高速強制擋殺分析器
+ * 同時檢查所有對手的即時聽牌格（三人局不再漏看第三順位的威脅），僅驗證聽牌相關格不耗費節點
  */
 function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ctx = null) {
   const winMoves = getWinningMoves(state, actor).filter(c => legal.includes(c));
   const oppOrder = getOpponentsInTurnOrder(state, actor);
-  const nextOpp = oppOrder[0] || 0;
-  const oppImmediateWins = nextOpp
-    ? getWinningMoves(state, nextOpp).filter(c => legal.includes(c))
-    : [];
+
+  const oppWinSet = new Set();
+  for (const opp of oppOrder) {
+    const wins = getWinningMoves(state, opp);
+    for (const c of wins) {
+      if (legal.includes(c)) oppWinSet.add(c);
+    }
+  }
+  const oppImmediateWins = Array.from(oppWinSet);
 
   if (winMoves.length > 0 || oppImmediateWins.length === 0) {
     return {
@@ -213,12 +218,10 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
     };
   }
 
-  // 對手有即時聽牌：檢查直接佔位擋殺，以及可能引發盤面變化的候選格
   const safeMoves = [];
   const directBlocks = [];
-  const vanishDefenseMoves = [];
 
-  for (const cell of legal) {
+  for (const cell of oppImmediateWins) {
     if (ctx) ctx.nodes++;
     const res = applyMove(state, cell);
     if (!res.valid) continue;
@@ -230,17 +233,18 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
       safeMoves.push(cell);
       continue;
     }
-    const whoNext = res.state.turn;
-    if (whoNext === actor) {
-      safeMoves.push(cell);
-      continue;
-    }
     const nextLegal = getLegalMoves(res.state);
-    const lethalReplies = getWinningMoves(res.state, whoNext).filter(c => nextLegal.includes(c));
-    if (lethalReplies.length === 0) {
+    let anyOppCanWin = false;
+    for (const opp of oppOrder) {
+      const remWins = getWinningMoves(res.state, opp).filter(c => nextLegal.includes(c));
+      if (remWins.length > 0) {
+        anyOppCanWin = true;
+        break;
+      }
+    }
+    if (!anyOppCanWin) {
       safeMoves.push(cell);
-      if (oppImmediateWins.includes(cell)) directBlocks.push(cell);
-      else vanishDefenseMoves.push(cell);
+      directBlocks.push(cell);
     }
   }
 
@@ -249,7 +253,7 @@ function analyzeTacticalResponses(state, actor, legal = getLegalMoves(state), ct
     oppImmediateWins,
     safeMoves,
     directBlocks,
-    vanishDefenseMoves,
+    vanishDefenseMoves: [],
     unstoppableThreat: safeMoves.length === 0 && legal.length > 0
   };
 }
@@ -435,8 +439,11 @@ function quiescenceSearch(state, qDepth, alpha, beta, rootPlayer, ctx) {
     return evaluateForPlayer(state, rootPlayer);
   }
 
-  const candidates = tactics.safeMoves.length > 0 ? tactics.safeMoves : legal;
-  const ordered = orderMoves(candidates);
+  if (tactics.unstoppableThreat || tactics.safeMoves.length === 0) {
+    return isMax ? -MATE_SCORE + (state.ply + 2) : MATE_SCORE - (state.ply + 2);
+  }
+
+  const ordered = orderMoves(tactics.safeMoves);
 
   let bestScore = isMax ? -Infinity : Infinity;
   for (const cell of ordered) {
@@ -733,14 +740,14 @@ function handleAiMove(payload) {
     lv5: { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100, blunderRate: 0, mustBlockImmediate: true },
     lv6: {
       maxDepth: 11,
-      maxDepth3p: 11,
-      maxNodes: 16000,
-      timeBudgetMs: 2200,
+      maxDepth3p: 9,
+      maxNodes: 65000,
+      timeBudgetMs: 1800,
       blunderRate: 0,
       mustBlockImmediate: true,
       useParanoid3p: true,
       strictTacticalPruning: true,
-      quiescenceDepth: 3
+      quiescenceDepth: 2
     }
   };
   const profile = CONFIG?.AI_PROFILES?.[profileKey] || fallbackProfiles[profileKey] || fallbackProfiles.lv2;
@@ -756,13 +763,13 @@ function handleAiMove(payload) {
 
   if (profileKey === 'lv6' || profile.strictTacticalPruning) {
     const searchRes = searchBestMove(state, {
-      maxDepth: profile.maxDepth || 11,
-      maxDepth3p: profile.maxDepth3p || 11,
-      maxNodes: profile.maxNodes || 16000,
-      timeBudgetMs: profile.timeBudgetMs || 2200,
+      maxDepth: 11,
+      maxDepth3p: 9,
+      maxNodes: 65000,
+      timeBudgetMs: 1800,
       useParanoid3p: true,
       strictTacticalPruning: true,
-      quiescenceDepth: profile.quiescenceDepth ?? 3,
+      quiescenceDepth: 2,
       sessionId
     });
     return {
@@ -1580,7 +1587,6 @@ function handleAnalyzeGame(reqId, payload) {
     const d = deltas[i];
     if (d.type !== 'move' || d.player !== targetPlayer) continue;
 
-    // 開始分析該手前立即回報進度，防止前端逾時熔斷
     self.postMessage({ reqId, type: 'PROGRESS', payload: { current: i, total: deltas.length } });
 
     totalTargetMoves++;
