@@ -1,9 +1,9 @@
 /**
  * 部件七：多系統即時排行榜、社群商店與大師級完整棋盤覆盤中心 (js/hub.js)
- * 版本：v5.2.0
+ * 版本：v5.3.0
  * - 完整匯出 initHub / mountHub / unmountHub / getUnclaimedRewardCount
  * - 修正消失棋子殘影圖示與顏色（精準顯示 P1 ✕ / P2 ○ / P3 △）
- * - 雙路線同步滑杆 + 簡潔角落順序標示 + 手機觸控安全層級
+ * - 統一事件委派綁定覆盤抽屜所有互動按鈕，解決行動裝置觸控失效與重繪掉監聽問題
  */
 
 import { CONFIG, getTaiwanDateKey } from './config.js';
@@ -729,7 +729,7 @@ function renderProfileOverview(container, user) {
         <span style="font-size:11px;color:var(--text-muted);">${isAnon ? '匿名訪客' : 'Google 已綁定'}</span>
       </div>
       <div class="nickname-form">
-        <input type="text" id="input-nickname" maxlength="16" value="${escapeHtml(user.profile?.name || '')}" placeholder="輸入 1~16 字暱稱"/>
+        <input type="text" id="input-nickname" maxlength="16" autocomplete="off" value="${escapeHtml(user.profile?.name || '')}" placeholder="輸入 1~16 字暱稱"/>
         <button class="btn-secondary btn-sm" id="btn-save-nickname">更新暱稱</button>
       </div>
       ${isAnon ? `
@@ -988,7 +988,7 @@ function renderHistoryPanel(container, user) {
     const dateStr = new Date(item.ts || Date.now()).toLocaleDateString('zh-TW');
     const oppText = Array.isArray(item.oppNames) ? item.oppNames.join(' / ') : '對手';
     return `
-      <button type="button" class="history-row" data-replay-id="${escapeHtml(item.id)}" style="touch-action:manipulation;">
+      <button type="button" class="history-row" data-replay-id="${escapeHtml(item.id)}">
         <strong>${resLabel}</strong>
         <div style="flex:1;">
           <div><strong>[${modeLabel}]</strong> vs ${escapeHtml(oppText)}</div>
@@ -1009,7 +1009,7 @@ function renderHistoryPanel(container, user) {
 }
 
 /* ==========================================================================
- * 歷史棋譜重播與宗師級完整棋盤覆盤抽屜（雙路線同步滑杆 + 簡潔順序標示 + 四段互動評語）
+ * 歷史棋譜重播與宗師級完整棋盤覆盤抽屜（雙路線同步滑杆 + 簡潔順序標示 + 統一事件委派）
  * ========================================================================== */
 const REPLAY_PLAYER_THEMES = {
   1: { name: '玩家 1', color: 'var(--p1-color)', bg: 'rgba(56, 189, 248, 0.13)', border: 'rgba(56, 189, 248, 0.55)' },
@@ -1196,6 +1196,52 @@ function closeReplayDrawer(rerender = true) {
   }
 }
 
+function setReplayActiveStep(n) {
+  if (replayState.branch.active) {
+    const maxB = replayState.branch.steps.length;
+    replayState.branch.step = Math.max(0, Math.min(maxB, n));
+  } else {
+    const maxS = Math.max(0, replayState.timeline.length - 1);
+    replayState.step = Math.max(0, Math.min(maxS, n));
+  }
+  updateReplayDrawerUI();
+}
+
+function toggleReplayAutoPlay() {
+  if (replayState.branch.active) {
+    const maxB = replayState.branch.steps.length;
+    if (replayState.playing) {
+      stopReplayAuto();
+      updateReplayDrawerUI();
+    } else {
+      if (replayState.branch.step >= maxB) replayState.branch.step = 0;
+      replayState.playing = true;
+      replayState.playTimer = setInterval(() => {
+        if (!replayState.branch.active || replayState.branch.step >= maxB) stopReplayAuto();
+        else replayState.branch.step += 1;
+        updateReplayDrawerUI();
+      }, 950);
+      updateReplayDrawerUI();
+    }
+    return;
+  }
+
+  const maxS = Math.max(0, replayState.timeline.length - 1);
+  if (replayState.playing) {
+    stopReplayAuto();
+    updateReplayDrawerUI();
+  } else {
+    if (replayState.step >= maxS) replayState.step = 0;
+    replayState.playing = true;
+    replayState.playTimer = setInterval(() => {
+      if (replayState.step >= maxS) stopReplayAuto();
+      else replayState.step += 1;
+      updateReplayDrawerUI();
+    }, 800);
+    updateReplayDrawerUI();
+  }
+}
+
 function mountReplayDrawerShell() {
   const drawer = mountEl?.querySelector('#replay-drawer');
   if (!drawer || !replayState.open) return;
@@ -1206,7 +1252,7 @@ function mountReplayDrawerShell() {
     const p = idx + 1;
     const t = REPLAY_PLAYER_THEMES[p];
     return `
-      <button type="button" class="replay-seat-tab p${p}" data-seat-tab="${p}" style="touch-action:manipulation;">
+      <button type="button" class="replay-seat-tab p${p}" data-seat-tab="${p}">
         <svg viewBox="0 0 60 60" class="replay-tab-icon">${resolvePieceSVG('piece_default', idx)}</svg>
         <span>${t.name}</span>
       </button>
@@ -1214,11 +1260,11 @@ function mountReplayDrawerShell() {
   }).join('');
 
   drawer.innerHTML = `
-    <div class="drawer-backdrop" id="replay-backdrop" style="z-index:1;"></div>
-    <div class="drawer-sheet replay-sheet-stable" style="position:relative;z-index:2;padding-bottom:calc(76px + var(--safe-bottom));">
+    <div class="drawer-backdrop" id="replay-backdrop"></div>
+    <div class="drawer-sheet replay-sheet-stable">
       <div class="replay-header-row">
         <h4 id="replay-title-text">棋譜重播與糾正（第 0 / ${maxStep} 手）</h4>
-        <button type="button" class="btn-secondary btn-sm" id="btn-close-replay" style="touch-action:manipulation;">✕ 關閉</button>
+        <button type="button" class="btn-secondary btn-sm" id="btn-close-replay">✕ 關閉</button>
       </div>
 
       <div class="replay-seat-bar" id="replay-seat-bar">
@@ -1230,7 +1276,7 @@ function mountReplayDrawerShell() {
           <span id="replay-branch-label">推演模式</span>
           <span id="replay-branch-depth" style="font-size:10.5px;opacity:0.88;"></span>
         </div>
-        <button type="button" class="btn-secondary btn-xs" id="btn-exit-branch" style="flex-shrink:0;touch-action:manipulation;">↩ 返回實戰</button>
+        <button type="button" class="btn-secondary btn-xs" id="btn-exit-branch" style="flex-shrink:0;">↩ 返回實戰</button>
       </div>
 
       <div id="replay-route-switcher-slot"></div>
@@ -1264,125 +1310,153 @@ function mountReplayDrawerShell() {
       </div>
 
       <div class="replay-controls">
-        <button type="button" class="btn-ghost btn-xs" id="rep-first" title="跳至起點" style="touch-action:manipulation;">|&lt;</button>
-        <button type="button" class="btn-ghost btn-sm" id="rep-prev" style="touch-action:manipulation;">上一步</button>
-        <button type="button" class="btn-primary btn-sm" id="rep-play" style="touch-action:manipulation;">播放</button>
-        <button type="button" class="btn-ghost btn-sm" id="rep-next" style="touch-action:manipulation;">下一步</button>
-        <button type="button" class="btn-ghost btn-xs" id="rep-last" title="跳至終局" style="touch-action:manipulation;">&gt;|</button>
+        <button type="button" class="btn-ghost btn-xs" id="rep-first" title="跳至起點">|&lt;</button>
+        <button type="button" class="btn-ghost btn-sm" id="rep-prev">上一步</button>
+        <button type="button" class="btn-primary btn-sm" id="rep-play">播放</button>
+        <button type="button" class="btn-ghost btn-sm" id="rep-next">下一步</button>
+        <button type="button" class="btn-ghost btn-xs" id="rep-last" title="跳至終局">&gt;|</button>
       </div>
 
       <div class="replay-analysis-panel" id="replay-analysis-panel"></div>
     </div>
   `;
 
-  drawer.querySelector('.drawer-sheet').onclick = (e) => e.stopPropagation();
-  drawer.querySelector('#replay-backdrop').onclick = () => {
-    if (replayState.analyzing) return;
-    closeReplayDrawer(true);
-  };
-  drawer.querySelector('#btn-close-replay').onclick = () => closeReplayDrawer(true);
-  drawer.querySelector('#btn-exit-branch').onclick = () => {
-    playSfx('ui_click');
-    exitBranchPreview();
-    updateReplayDrawerUI();
-  };
-
-  const setActiveStep = (n) => {
-    if (replayState.branch.active) {
-      const maxB = replayState.branch.steps.length;
-      replayState.branch.step = Math.max(0, Math.min(maxB, n));
-    } else {
-      const maxS = Math.max(0, replayState.timeline.length - 1);
-      replayState.step = Math.max(0, Math.min(maxS, n));
-    }
-    updateReplayDrawerUI();
-  };
-
   drawer.querySelector('#replay-slider').oninput = (e) => {
     stopReplayAuto();
-    setActiveStep(Number(e.target.value));
-  };
-  drawer.querySelector('#rep-first').onclick = () => {
-    stopReplayAuto();
-    setActiveStep(0);
-  };
-  drawer.querySelector('#rep-last').onclick = () => {
-    stopReplayAuto();
-    const maxN = replayState.branch.active
-      ? replayState.branch.steps.length
-      : Math.max(0, replayState.timeline.length - 1);
-    setActiveStep(maxN);
-  };
-  drawer.querySelector('#rep-prev').onclick = () => {
-    stopReplayAuto();
-    const cur = replayState.branch.active ? replayState.branch.step : replayState.step;
-    setActiveStep(cur - 1);
-  };
-  drawer.querySelector('#rep-next').onclick = () => {
-    stopReplayAuto();
-    const cur = replayState.branch.active ? replayState.branch.step : replayState.step;
-    setActiveStep(cur + 1);
-  };
-  drawer.querySelector('#rep-play').onclick = () => {
-    if (replayState.branch.active) {
-      const maxB = replayState.branch.steps.length;
-      if (replayState.playing) {
-        stopReplayAuto();
-        updateReplayDrawerUI();
-      } else {
-        if (replayState.branch.step >= maxB) replayState.branch.step = 0;
-        replayState.playing = true;
-        replayState.playTimer = setInterval(() => {
-          if (!replayState.branch.active || replayState.branch.step >= maxB) stopReplayAuto();
-          else replayState.branch.step += 1;
-          updateReplayDrawerUI();
-        }, 950);
-        updateReplayDrawerUI();
-      }
-      return;
-    }
-
-    const maxS = Math.max(0, replayState.timeline.length - 1);
-    if (replayState.playing) {
-      stopReplayAuto();
-      updateReplayDrawerUI();
-    } else {
-      if (replayState.step >= maxS) replayState.step = 0;
-      replayState.playing = true;
-      replayState.playTimer = setInterval(() => {
-        if (replayState.step >= maxS) stopReplayAuto();
-        else replayState.step += 1;
-        updateReplayDrawerUI();
-      }, 800);
-      updateReplayDrawerUI();
-    }
+    setReplayActiveStep(Number(e.target.value));
   };
 
-  drawer.querySelectorAll('[data-seat-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextPlayer = Number(btn.dataset.seatTab);
-      if (nextPlayer === replayState.targetPlayer) return;
-      stopReplayAuto();
-      exitBranchPreview();
-      if (replayState.analyzing) {
-        replayState.analysisToken += 1;
-        replayState.analyzing = false;
-        deps.cancelPostAnalysis();
+  if (!drawer.dataset.delegated) {
+    drawer.dataset.delegated = '1';
+    drawer.addEventListener('click', (e) => {
+      if (e.target.id === 'replay-backdrop') {
+        if (!replayState.analyzing) closeReplayDrawer(true);
+        return;
       }
-      replayState.targetPlayer = nextPlayer;
-      if (replayState.hasTriggeredAnalysis && !replayState.analysisCache[nextPlayer]) {
+
+      const btn = e.target.closest('button');
+      if (!btn || !drawer.contains(btn)) return;
+
+      if (btn.id === 'btn-close-replay') {
+        closeReplayDrawer(true);
+        return;
+      }
+      if (btn.id === 'btn-exit-branch') {
+        playSfx('ui_click');
+        exitBranchPreview();
         updateReplayDrawerUI();
+        return;
+      }
+      if (btn.id === 'btn-run-analysis') {
+        playSfx('ui_click');
         runReplayAnalysisForTarget();
-      } else {
-        const cached = replayState.analysisCache[nextPlayer];
-        if (cached?.valid && replayState.step === 0) {
-          const firstMistake = cached.moves.find(m => m.tag !== 'good');
-          if (firstMistake) replayState.step = firstMistake.ply;
+        return;
+      }
+      if (btn.id === 'btn-toggle-commentary') {
+        playSfx('ui_click');
+        replayState.commentaryExpanded = !replayState.commentaryExpanded;
+        updateReplayAnalysisPanel();
+        return;
+      }
+      if (btn.id === 'btn-switch-route-best') {
+        playSfx('ui_click');
+        enterBranchPreview('best', 1, { syncStep: true, scrollToBoard: false });
+        return;
+      }
+      if (btn.id === 'btn-switch-route-worst') {
+        playSfx('ui_click');
+        enterBranchPreview('played', 1, { syncStep: true, scrollToBoard: false });
+        return;
+      }
+      if (btn.id === 'rep-first') {
+        stopReplayAuto();
+        setReplayActiveStep(0);
+        return;
+      }
+      if (btn.id === 'rep-last') {
+        stopReplayAuto();
+        const maxN = replayState.branch.active
+          ? replayState.branch.steps.length
+          : Math.max(0, replayState.timeline.length - 1);
+        setReplayActiveStep(maxN);
+        return;
+      }
+      if (btn.id === 'rep-prev') {
+        stopReplayAuto();
+        const cur = replayState.branch.active ? replayState.branch.step : replayState.step;
+        setReplayActiveStep(cur - 1);
+        return;
+      }
+      if (btn.id === 'rep-next') {
+        stopReplayAuto();
+        const cur = replayState.branch.active ? replayState.branch.step : replayState.step;
+        setReplayActiveStep(cur + 1);
+        return;
+      }
+      if (btn.id === 'rep-play') {
+        toggleReplayAutoPlay();
+        return;
+      }
+      if (btn.dataset.seatTab) {
+        const nextPlayer = Number(btn.dataset.seatTab);
+        if (nextPlayer === replayState.targetPlayer) return;
+        stopReplayAuto();
+        exitBranchPreview();
+        if (replayState.analyzing) {
+          replayState.analysisToken += 1;
+          replayState.analyzing = false;
+          deps.cancelPostAnalysis();
         }
+        replayState.targetPlayer = nextPlayer;
+        if (replayState.hasTriggeredAnalysis && !replayState.analysisCache[nextPlayer]) {
+          updateReplayDrawerUI();
+          runReplayAnalysisForTarget();
+        } else {
+          const cached = replayState.analysisCache[nextPlayer];
+          if (cached?.valid && replayState.step === 0) {
+            const firstMistake = cached.moves.find(m => m.tag !== 'good');
+            if (firstMistake) replayState.step = firstMistake.ply;
+          }
+          updateReplayDrawerUI();
+        }
+        return;
+      }
+      if (btn.dataset.pulseCoord) {
+        playSfx('ui_click');
+        pulseBoardCell(btn.dataset.pulseCoord);
+        return;
+      }
+      if (btn.dataset.jumpLine) {
+        playSfx('ui_click');
+        const targetLine = btn.dataset.jumpLine === 'best' ? 'best' : 'played';
+        const targetStep = Number(btn.dataset.jumpStep || 1);
+        enterBranchPreview(targetLine, targetStep, { syncStep: false, scrollToBoard: true });
+        return;
+      }
+      if (btn.dataset.jumpPly) {
+        stopReplayAuto();
+        exitBranchPreview();
+        replayState.step = Number(btn.dataset.jumpPly);
         updateReplayDrawerUI();
+        return;
+      }
+      if (btn.dataset.launchBranch) {
+        playSfx('ui_click');
+        const bType = btn.dataset.launchBranch;
+        if (replayState.branch.active && replayState.branch.type === bType) {
+          exitBranchPreview();
+          updateReplayDrawerUI();
+        } else {
+          enterBranchPreview(bType, 1, { syncStep: false, scrollToBoard: true });
+        }
+        return;
+      }
+      if (btn.dataset.branchStep) {
+        playSfx('ui_click');
+        enterBranchPreview(btn.dataset.branchType, Number(btn.dataset.branchStep), { syncStep: false, scrollToBoard: true });
       }
     });
-  });
+  }
 }
 
 async function runReplayAnalysisForTarget() {
@@ -1478,7 +1552,7 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
       : (is3p ? (SEAT_SYMBOLS[s.player] || '對') : '對');
     const ev = s.event ? `<small class="pv-ev-tag">${escapeHtml(s.event)}</small>` : '';
     return `
-      <button type="button" class="pv-step-chip ${s.isSelf ? 'is-self' : 'is-opp'} ${isCurrentChip ? 'active' : ''}" data-branch-type="${type}" data-branch-step="${s.step}" style="touch-action:manipulation;">
+      <button type="button" class="pv-step-chip ${s.isSelf ? 'is-self' : 'is-opp'} ${isCurrentChip ? 'active' : ''}" data-branch-type="${type}" data-branch-step="${s.step}">
         <span>${s.step}.${who}${escapeHtml(s.coord)}</span>${ev}
       </button>
     `;
@@ -1490,7 +1564,7 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
         <span class="pv-route-title">${isBest ? '✅' : '❌'} ${escapeHtml(titleText)}</span>
         <div style="display:flex;align-items:center;gap:5px;">
           <span class="${depthPillCls}">${depthLabel}</span>
-          <button type="button" class="btn-xs ${isThisRouteActive ? 'btn-primary' : 'btn-secondary'}" data-launch-branch="${type}" style="touch-action:manipulation;">
+          <button type="button" class="btn-xs ${isThisRouteActive ? 'btn-primary' : 'btn-secondary'}" data-launch-branch="${type}">
             ${isThisRouteActive ? '檢視中' : '▶ 完整棋盤'}
           </button>
         </div>
@@ -1531,7 +1605,7 @@ function updateReplayAnalysisPanel() {
   if (!report || !report.valid) {
     panel.innerHTML = `
       <div class="replay-panel-card is-themed replay-panel-center" style="padding:16px 12px;">
-        <button type="button" class="btn-primary replay-start-btn" id="btn-run-analysis" style="background:${theme.color};color:#0b1220;font-weight:800;min-height:44px;padding:10px 18px;width:100%;max-width:320px;touch-action:manipulation;cursor:pointer;position:relative;z-index:5;">
+        <button type="button" class="btn-primary replay-start-btn" id="btn-run-analysis" style="background:${theme.color};color:#0b1220;font-weight:800;min-height:44px;padding:10px 18px;width:100%;max-width:320px;">
           🔍 啟動 AI 宗師覆盤糾正（分析 ${theme.name}）
         </button>
         <div style="font-size:11px;color:var(--text-muted);margin-top:8px;">
@@ -1539,14 +1613,6 @@ function updateReplayAnalysisPanel() {
         </div>
       </div>
     `;
-    const runBtn = panel.querySelector('#btn-run-analysis');
-    if (runBtn) {
-      runBtn.onclick = (e) => {
-        e.stopPropagation();
-        playSfx('ui_click');
-        runReplayAnalysisForTarget();
-      };
-    }
     return;
   }
 
@@ -1589,7 +1655,7 @@ function updateReplayAnalysisPanel() {
     if (comm && comm.headline) {
       const infTarget = comm.inflectionTarget;
       const jumpBtnHtml = (infTarget && (stepAnalysis.pvBest || stepAnalysis.pvPlayed))
-        ? `<button type="button" class="btn-jump-inflection" data-jump-line="${infTarget.line}" data-jump-step="${infTarget.step}" style="touch-action:manipulation;">⚡ 跳至第 ${infTarget.step} 步轉折</button>`
+        ? `<button type="button" class="btn-jump-inflection" data-jump-line="${infTarget.line}" data-jump-step="${infTarget.step}">⚡ 跳至第 ${infTarget.step} 步轉折</button>`
         : '';
 
       commentHtml = `
@@ -1597,7 +1663,7 @@ function updateReplayAnalysisPanel() {
           <span style="color:${meta.color};font-weight:800;">第 ${stepAnalysis.ply} 手 · ${renderInteractiveTokens(comm.headline)}</span>
           <div style="display:flex;align-items:center;gap:5px;">
             ${jumpBtnHtml}
-            <button type="button" class="btn-ghost btn-xs" id="btn-toggle-commentary" style="touch-action:manipulation;">
+            <button type="button" class="btn-ghost btn-xs" id="btn-toggle-commentary">
               ${replayState.commentaryExpanded ? '收合解析 ▴' : '完整解析 ▾'}
             </button>
           </div>
@@ -1670,7 +1736,7 @@ function updateReplayAnalysisPanel() {
               ? '可更快勝'
               : '緩手';
         return `
-          <button type="button" class="replay-jump-pill ${isCurrent ? 'active' : ''}" data-jump-ply="${m.ply}" style="--pill-color:${badgeColor};touch-action:manipulation;">
+          <button type="button" class="replay-jump-pill ${isCurrent ? 'active' : ''}" data-jump-ply="${m.ply}" style="--pill-color:${badgeColor};">
             第${m.ply}手·${shortLabel}
           </button>
         `;
@@ -1691,57 +1757,6 @@ function updateReplayAnalysisPanel() {
       ${routesHtml}
     </div>
   `;
-
-  panel.querySelector('#btn-toggle-commentary')?.addEventListener('click', () => {
-    playSfx('ui_click');
-    replayState.commentaryExpanded = !replayState.commentaryExpanded;
-    updateReplayAnalysisPanel();
-  });
-
-  panel.querySelectorAll('[data-pulse-coord]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      playSfx('ui_click');
-      pulseBoardCell(btn.dataset.pulseCoord);
-    });
-  });
-
-  panel.querySelectorAll('[data-jump-line]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      playSfx('ui_click');
-      const targetLine = btn.dataset.jumpLine === 'best' ? 'best' : 'played';
-      const targetStep = Number(btn.dataset.jumpStep || 1);
-      enterBranchPreview(targetLine, targetStep, { syncStep: false, scrollToBoard: true });
-    });
-  });
-
-  panel.querySelectorAll('[data-jump-ply]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      stopReplayAuto();
-      exitBranchPreview();
-      replayState.step = Number(btn.dataset.jumpPly);
-      updateReplayDrawerUI();
-    });
-  });
-
-  panel.querySelectorAll('[data-launch-branch]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      playSfx('ui_click');
-      const bType = btn.dataset.launchBranch;
-      if (replayState.branch.active && replayState.branch.type === bType) {
-        exitBranchPreview();
-        updateReplayDrawerUI();
-      } else {
-        enterBranchPreview(bType, 1, { syncStep: false, scrollToBoard: true });
-      }
-    });
-  });
-
-  panel.querySelectorAll('[data-branch-step]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      playSfx('ui_click');
-      enterBranchPreview(btn.dataset.branchType, Number(btn.dataset.branchStep), { syncStep: false, scrollToBoard: true });
-    });
-  });
 }
 
 function renderRouteTabSwitcher(moveAnalysis, branch) {
@@ -1760,25 +1775,16 @@ function renderRouteTabSwitcher(moveAnalysis, branch) {
 
   slot.innerHTML = `
     <div class="pv-tab-switcher">
-      <button type="button" class="pv-tab-btn tab-best ${bestActive ? 'active' : ''}" id="btn-switch-route-best" style="touch-action:manipulation;">
+      <button type="button" class="pv-tab-btn tab-best ${bestActive ? 'active' : ''}" id="btn-switch-route-best">
         <span>✅ 電腦最佳解</span>
         <span class="pv-tab-sub">${escapeHtml(bestSub)}</span>
       </button>
-      <button type="button" class="pv-tab-btn tab-worst ${worstActive ? 'active' : ''}" id="btn-switch-route-worst" style="touch-action:manipulation;">
+      <button type="button" class="pv-tab-btn tab-worst ${worstActive ? 'active' : ''}" id="btn-switch-route-worst">
         <span>❌ 玩家最壞情況</span>
         <span class="pv-tab-sub">${escapeHtml(worstSub)}</span>
       </button>
     </div>
   `;
-
-  slot.querySelector('#btn-switch-route-best')?.addEventListener('click', () => {
-    playSfx('ui_click');
-    enterBranchPreview('best', 1, { syncStep: true, scrollToBoard: false });
-  });
-  slot.querySelector('#btn-switch-route-worst')?.addEventListener('click', () => {
-    playSfx('ui_click');
-    enterBranchPreview('played', 1, { syncStep: true, scrollToBoard: false });
-  });
 }
 
 function updateScrubberMarks(branch, maxSliderStep) {
@@ -1797,7 +1803,7 @@ function updateScrubberMarks(branch, maxSliderStep) {
       let cls = '';
       if (evs.includes('WIN_IN_1')) cls = 'mark-win';
       else if (evs.includes('OPP_WIN') || evs.includes('MISSED_BLOCK') || evs.includes('SELF_LINE_BREAK')) cls = 'mark-loss';
-      else if (evs.includes('VANISH_DEFENSE') || evs.includes('FORK_CREATED') || s.step === branch.inflectionStep) cls = 'mark-tactical';
+      else if (evs.includes('FORK_CREATED') || s.step === branch.inflectionStep) cls = 'mark-tactical';
       if (cls) {
         marks.push(`<span class="scrubber-mark ${cls}" style="left:${pct.toFixed(1)}%;"></span>`);
       }
@@ -1840,7 +1846,6 @@ function updateReplayDrawerUI() {
     }
   }
 
-  // 簡單標示順序（1 = 最舊、下一手會消失；2、3... 為後續順序）
   const pieceOrders = activeStepObj?.orders || computeStatePieceOrders(curState);
   const threats = activeStepObj?.threats || computeStateThreats(curState, replayState.targetPlayer);
   const selfThreatSet = new Set(threats.self || []);
