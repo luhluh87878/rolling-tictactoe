@@ -24,6 +24,7 @@ import {
   createInitialState,
   applyMove,
   applyElimination,
+  syncTelemetryNickname,
   getLegalMoves,
   getWinningMoves,
   getDoomedCell,
