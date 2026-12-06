@@ -243,7 +243,6 @@ export function trackGameStart(modeId) {
       sessionStorage.setItem('rtt_session_game_started', '1');
       fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/gameStartedSessions`)
         .transaction((cur) => (cur || 0) + 1).catch(() => {});
-    }
   } catch (_) {}
 }
 
