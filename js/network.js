@@ -17,6 +17,8 @@ import {
   settleMatch,
   recordAbortPenalty
 } from './account.js';
+import { trackMatchmaking } from './telemetry.js';
+
 
 const STORAGE_KEY_RANKED = 'fifo5x5_active_ranked_room';
 const QUEUE_STALE_MS = 12_000;      // 超過 12 秒未更新心跳視為已關機/離線幽靈玩家
@@ -532,6 +534,11 @@ export async function enterRankedRoom(roomId, modeId) {
     };
 
     recordRecentOpponent(seatUids);
+    const waitMs = queueState.joinedAt > 0 ? Math.max(0, getServerNow() - queueState.joinedAt) : 0;
+    if (waitMs > 0) {
+    trackMatchmaking({ matched: true, waitMs }).catch(() => {});
+    }
+
     saveRankedSession(roomId, activeRoom.modeId);
     attachRoomListeners();
 
