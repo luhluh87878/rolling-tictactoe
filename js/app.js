@@ -23,6 +23,7 @@ import { CONFIG, getTaiwanDateKey } from './config.js';
 import {
   createInitialState,
   applyMove,
+  syncTelemetryNickname,
   applyElimination,
   getLegalMoves,
   getWinningMoves,
@@ -246,6 +247,7 @@ async function copyTextToClipboard(text) {
 
 /* ---------- 同步更新頂部狀態列與主題音效 ---------- */
 function syncUserChromeUI(user) {
+  syncTelemetryNickname(user.profile?.name);
   if (!user) return;
   applyBoardTheme(user.profile?.equipped?.theme || 'theme_obsidian');
   setAudioPack(user.profile?.equipped?.audio || 'audio_crystal');
