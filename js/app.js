@@ -1679,8 +1679,8 @@ function openRuleCornerModal() {
     <ul style="font-size:12px;color:var(--text-muted);padding-left:18px;line-height:1.65;margin-bottom:12px;">
       <li><strong>基本目標</strong>：在 <strong>5×5 棋盤</strong>輪流下在空格中，先將自己的棋子<strong>橫、直或斜連成一線</strong>即獲勝（若盤面重複循環過多次則判和局）。</li>
       <li><strong>輪轉消失規則</strong>：每人場上的棋子有數量上限；放滿後再下新一顆時，<strong>最舊的那顆棋子會先消失</strong>，且<strong>當回合不能立刻重下剛消失的那一格</strong>。</li>
-      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆</strong>棋子，先連成 <strong>4 顆</strong>獲勝（初始 30 秒，每步加 2 秒）。</li>
-      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆</strong>棋子，先連成 <strong>3 顆</strong>獲勝（初始 20 秒，每步加 1 秒）；超時者棋子清空淘汰，剩下兩人繼續對決。</li>
+      <li><strong>雙人對戰</strong>：每人場上最多留 <strong>4 顆</strong>棋子，先連成 <strong>4 顆</strong>獲勝（初始 40 秒，每步加 3 秒）。</li>
+      <li><strong>三人混戰</strong>：每人場上最多留 <strong>3 顆</strong>棋子，先連成 <strong>3 顆</strong>獲勝（初始 30 秒，每步加 2 秒）；超時者棋子清空淘汰，剩下兩人繼續對決。</li>
       <li><strong>多種模式</strong>：支援線上排位、好友房對戰、單機 6 級 AI 練習（含 11 步零失誤宗師 Lv6），以及限定步數通關的每日殘局。</li>
     </ul>
     <h4 style="font-size:13px;margin-bottom:8px;">畫面提示圖例（點擊可重播動畫）</h4>
