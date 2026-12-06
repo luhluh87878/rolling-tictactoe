@@ -1,6 +1,6 @@
 /**
  * 部件一：中央參數註冊表 (js/config.js)
- * 版本：v3.7.0（Lv1~Lv5 五級難度、大師同級覆盤深度、排位動態補位與勝率校準區間）
+ * 版本：v3.8.0（Lv1~Lv6 六級難度、11 半手確定性節點預算、大師同級覆盤深度與勝率校準區間）
  */
 
 export function deepFreeze(obj) {
@@ -17,7 +17,7 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '3.7.0',
+    version: '3.8.0',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
@@ -261,9 +261,31 @@ const RAW_CONFIG = {
     lv3: { id: 'lv3', label: '進階 (Lv3)', maxDepth: 4, maxDepth3p: 3, timeBudgetMs: 450, blunderRate: 0.06, mustBlockImmediate: true, thinkDelayMs: [380, 680] },
     lv4: { id: 'lv4', label: '專家 (Lv4)', maxDepth: 6, maxDepth3p: 4, timeBudgetMs: 700, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [420, 780] },
     lv5: { id: 'lv5', label: '大師 (Lv5)', maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100, blunderRate: 0.0, mustBlockImmediate: true, thinkDelayMs: [480, 880] },
+    lv6: {
+      id: 'lv6',
+      label: '宗師 (Lv6)',
+      maxDepth: 11,
+      maxDepth3p: 11,
+      maxNodes: 24000,
+      timeBudgetMs: 0,
+      blunderRate: 0.0,
+      mustBlockImmediate: true,
+      useParanoid3p: true,
+      strictTacticalPruning: true,
+      quiescenceDepth: 4,
+      thinkDelayMs: [520, 920]
+    },
     precompute: { maxDepth: 8, maxDepth3p: 4, timeBudgetMs: 900 },
-    // 賽後校正與推演裁判：與最高級電腦 Lv5 大師採用完全同級算力與深度
-    analysis: { maxDepth: 9, maxDepth3p: 5, timeBudgetMs: 1100 }
+    // 賽後校正與推演裁判：與最高級電腦 Lv6 宗師採用同級 11 半手確定性節點算力
+    analysis: {
+      maxDepth: 11,
+      maxDepth3p: 11,
+      maxNodes: 28000,
+      timeBudgetMs: 0,
+      useParanoid3p: true,
+      strictTacticalPruning: true,
+      quiescenceDepth: 3
+    }
   },
   // 排位賽 AI 補位分段動態門檻（含 100 分平滑過渡帶，支援雲端 config/aiThresholds 覆寫）
   AI_FILL_CALIBRATION: {
