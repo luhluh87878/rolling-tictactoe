@@ -1,6 +1,6 @@
 /**
  * 部件一：中央參數註冊表 (js/config.js)
- * 版本：v3.8.0（Lv1~Lv6 六級難度、11 半手確定性節點預算、大師同級覆盤深度與勝率校準區間）
+ * 版本：v3.9.0（統一版本基準、Lv1~Lv6 六級難度、11 半手確定性節點預算與同級覆盤裁判）
  */
 
 export function deepFreeze(obj) {
@@ -17,7 +17,7 @@ export function deepFreeze(obj) {
 
 const RAW_CONFIG = {
   APP: {
-    version: '3.8.0',
+    version: '3.9.0',
     boardSize: 5,
     cellCount: 25,
     historyLimit: 30,
@@ -272,11 +272,10 @@ const RAW_CONFIG = {
       mustBlockImmediate: true,
       useParanoid3p: true,
       strictTacticalPruning: true,
-      quiescenceDepth: 4,
+      quiescenceDepth: 3,
       thinkDelayMs: [520, 920]
     },
     precompute: { maxDepth: 8, maxDepth3p: 4, timeBudgetMs: 900 },
-    // 賽後校正與推演裁判：與最高級電腦 Lv6 宗師採用同級 11 半手確定性節點算力
     analysis: {
       maxDepth: 11,
       maxDepth3p: 11,
@@ -287,12 +286,11 @@ const RAW_CONFIG = {
       quiescenceDepth: 3
     }
   },
-  // 排位賽 AI 補位分段動態門檻（含 100 分平滑過渡帶，支援雲端 config/aiThresholds 覆寫）
   AI_FILL_CALIBRATION: {
     scoreBucketSize: 50,
-    lv4StartScore: 1100, // 1100 以下 100% Lv3；1100~1200 平滑過渡至 Lv4
+    lv4StartScore: 1100,
     lv4FullScore: 1200,
-    lv5StartScore: 1350, // 1350~1450 平滑過渡至 Lv5；1450 以上 100% Lv5
+    lv5StartScore: 1350,
     lv5FullScore: 1450
   },
   HUB: {
