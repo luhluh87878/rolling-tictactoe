@@ -1,13 +1,11 @@
 /**
  * 管理者觀察中心 - 統一事件埋點與數據聚合引擎 (js/telemetry.js)
- * 版本：v1.1.0（對齊 Firebase Compat SDK 與 CONFIG.FIREBASE）
+ * 版本：v1.1.0 (Firebase Compat SDK 適配版)
  * 職責：
- * 1. 單一事件寫入，同時衍生「個人資料（僅限已正式登入玩家）」與「全體統計（含匿名去重估計）」
- * 2. 管理員 UID 雙重驗證閘門（verifyAdminPermission）
+ * 1. 透過 initTelemetry(fb) 接收 app.js 的 Firebase 實例，避免重複載入 SDK
+ * 2. 單一事件寫入，同時衍生「個人資料（僅限已正式登入玩家）」與「全體統計（含匿名去重估計）」
  * 3. 支援即時接收覆盤評分，或背景呼叫 Worker 自動計算電腦評分
  */
-
-import { getTierByScore } from './account.js';
 
 export const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
 
@@ -17,14 +15,8 @@ const LAST_VISIT_DATE_KEY = 'rtt_last_visit_date_v1';
 let fbRef = null;
 let sessionStartTime = Date.now();
 let currentSessionId = null;
-let presenceSetupDone = false;
-const evaluatedHistoryKeys = new Set();
-
-export function initTelemetry(fb) {
-  if (fb && fb.auth && fb.db) {
-    fbRef = fb;
-  }
-}
+let lastTrackedUid = null;
+let visibilityBound = false;
 
 /* ==========================================================================
  * 一、 時間與身分識別輔助工具（台灣時間 UTC+8）
@@ -85,37 +77,67 @@ export async function verifyAdminPermission() {
 }
 
 /* ==========================================================================
- * 二、 網站流量、在線人數與留存基準（登入與匿名訪客皆計入全體統計）
+ * 二、 初始化與流量、在線人數、留存基準追蹤
  * ========================================================================== */
 
-export async function initTelemetrySession() {
-  if (!fbRef?.db || presenceSetupDone) return;
-  presenceSetupDone = true;
-  sessionStartTime = Date.now();
+export function initTelemetry(fb) {
+  if (!fb || !fb.db || !fb.auth) return;
+  fbRef = fb;
 
+  fb.auth.onAuthStateChanged((user) => {
+    if (!user) return;
+    const actorKey = user.isAnonymous ? 'anon' : user.uid;
+    if (lastTrackedUid === actorKey) return;
+    lastTrackedUid = actorKey;
+    startOrRefreshSession().catch(() => {});
+  });
+
+  if (!visibilityBound && typeof document !== 'undefined') {
+    visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushStayDuration();
+      }
+    });
+  }
+}
+
+async function startOrRefreshSession() {
+  if (!fbRef?.db) return;
+  const db = fbRef.db;
   const actor = getCurrentActor();
+  sessionStartTime = Date.now();
   const { dateKey, dateHourKey } = getTwDateParts(sessionStartTime);
+
+  // 若先前有舊的匿名在線節點，先清除再建立新工作階段
+  if (currentSessionId) {
+    db.ref(`admin_center/presence/${currentSessionId}`).remove().catch(() => {});
+  }
   currentSessionId = `${actor.visitorKey}_${sessionStartTime.toString(36)}`;
 
+  // 1. 即時在線狀態（關閉分頁或斷線自動清除）
+  const presRef = db.ref(`admin_center/presence/${currentSessionId}`);
+  await presRef.set({
+    visitorKey: actor.visitorKey,
+    isSignedIn: actor.isSignedIn,
+    uid: actor.uid,
+    connectedAt: fbRef.ServerValue?.TIMESTAMP || Date.now()
+  });
+  presRef.onDisconnect().remove();
+
+  // 2. 判斷是否為「首次造訪」與「今日不重複訪客」
+  let isFirstEver = false;
+  let isNewToday = true;
   try {
-    const presRef = fbRef.db.ref(`admin_center/presence/${currentSessionId}`);
-    await presRef.set({
-      visitorKey: actor.visitorKey,
-      isSignedIn: actor.isSignedIn,
-      uid: actor.uid,
-      connectedAt: fbRef.ServerValue?.TIMESTAMP || Date.now()
-    });
-    presRef.onDisconnect().remove();
+    const lastVisitDate = localStorage.getItem(LAST_VISIT_DATE_KEY);
+    isFirstEver = !lastVisitDate;
+    isNewToday = lastVisitDate !== dateKey;
+    localStorage.setItem(LAST_VISIT_DATE_KEY, dateKey);
   } catch (_) {}
 
-  let lastVisitDate = '';
-  try { lastVisitDate = localStorage.getItem(LAST_VISIT_DATE_KEY) || ''; } catch (_) {}
-  const isFirstEver = !lastVisitDate;
-  const isNewToday = lastVisitDate !== dateKey;
-  try { localStorage.setItem(LAST_VISIT_DATE_KEY, dateKey); } catch (_) {}
-
-  fbRef.db.ref(`admin_center/daily/${dateKey}/traffic`).transaction((cur) => {
-    const data = cur || {
+  // 3. 累加每日全體流量指標
+  await db.ref(`admin_center/daily/${dateKey}/traffic`).transaction((cur) => {
+    const data = (cur && typeof cur === 'object') ? cur : {
       uniqueVisitors: 0,
       signedInVisitors: 0,
       anonVisitors: 0,
@@ -135,18 +157,25 @@ export async function initTelemetrySession() {
       else data.returningVisitors = (data.returningVisitors || 0) + 1;
     }
     return data;
-  }).catch(() => {});
+  });
 
-  fbRef.db.ref(`admin_center/hourly/${dateHourKey}`).transaction((cur) => {
-    const data = cur || { visitors: 0, onlinePeak: 0, gamesStarted: 0, gamesCompleted: 0 };
+  // 4. 累加每小時流量指標
+  await db.ref(`admin_center/hourly/${dateHourKey}`).transaction((cur) => {
+    const data = (cur && typeof cur === 'object') ? cur : {
+      visitors: 0,
+      onlinePeak: 0,
+      gamesStarted: 0,
+      gamesCompleted: 0
+    };
     data.visitors = (data.visitors || 0) + 1;
     data.onlinePeak = Math.max(data.onlinePeak || 0, 1);
     return data;
-  }).catch(() => {});
+  });
 
+  // 5. 若為已登入玩家，更新個人「首次遊玩、最近上線、活躍日期（供 D1/D7/D30 留存計算）」
   if (actor.isSignedIn) {
-    fbRef.db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
-      const p = cur || {
+    await db.ref(`admin_center/players/${actor.uid}/profile`).transaction((cur) => {
+      const p = (cur && typeof cur === 'object') ? cur : {
         uid: actor.uid,
         nickname: actor.displayName,
         firstSeenTs: sessionStartTime,
@@ -162,14 +191,8 @@ export async function initTelemetrySession() {
       p.activeDays = p.activeDays || {};
       p.activeDays[dateKey] = (p.activeDays[dateKey] || 0) + 1;
       return p;
-    }).catch(() => {});
+    });
   }
-
-  window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      flushStayDuration();
-    }
-  });
 }
 
 function flushStayDuration() {
@@ -182,77 +205,33 @@ function flushStayDuration() {
   const actor = getCurrentActor();
   const { dateKey } = getTwDateParts(now);
 
-  fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/totalStayMs`).transaction((cur) => (cur || 0) + deltaMs).catch(() => {});
+  fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/totalStayMs`)
+    .transaction((cur) => (cur || 0) + deltaMs).catch(() => {});
+
   if (actor.isSignedIn) {
-    fbRef.db.ref(`admin_center/players/${actor.uid}/profile/totalPlayMs`).transaction((cur) => (cur || 0) + deltaMs).catch(() => {});
+    fbRef.db.ref(`admin_center/players/${actor.uid}/profile/totalPlayMs`)
+      .transaction((cur) => (cur || 0) + deltaMs).catch(() => {});
   }
-}
-
-/**
- * 同步已登入玩家的最新暱稱、金幣、段位、造型收藏與任務進度（僅限已正式登入玩家）
- */
-export function syncPlayerSnapshot(user) {
-  if (!fbRef?.db || !user) return;
-  const actor = getCurrentActor();
-  if (!actor.isSignedIn) return;
-
-  const r1Score = user.ratings?.classic_1v1?.score ?? 1000;
-  const r3Score = user.ratings?.ffa_3p?.score ?? 1000;
-  const t1 = getTierByScore(r1Score)?.name || '青銅';
-  const t3 = getTierByScore(r3Score)?.name || '青銅';
-
-  const equipped = user.profile?.equipped || {};
-  const owned = user.inventory || user.ownedCosmetics || {};
-  const completedTasksCount = user.achievements
-    ? Object.values(user.achievements).filter((a) => a && a.claimed).length
-    : 0;
-
-  fbRef.db.ref(`admin_center/players/${actor.uid}`).transaction((cur) => {
-    const node = cur || {};
-    node.profile = node.profile || {};
-    node.profile.uid = actor.uid;
-    node.profile.nickname = user.profile?.name || actor.displayName;
-    node.profile.lastSeenTs = Date.now();
-    node.profile.coins = user.wallet?.coins ?? 0;
-    node.profile.equippedCosmetics = equipped;
-    node.profile.ownedCosmetics = owned;
-    node.profile.tasksCompleted = completedTasksCount;
-
-    node.rank = node.rank || {};
-    const prev1 = node.rank.classic_1v1 || {};
-    node.rank.classic_1v1 = {
-      currentTier: t1,
-      currentScore: r1Score,
-      peakTier: prev1.peakScore && prev1.peakScore > r1Score ? prev1.peakTier : t1,
-      peakScore: Math.max(prev1.peakScore || 0, r1Score)
-    };
-
-    const prev3 = node.rank.ffa_3p || {};
-    node.rank.ffa_3p = {
-      currentTier: t3,
-      currentScore: r3Score,
-      peakTier: prev3.peakScore && prev3.peakScore > r3Score ? prev3.peakTier : t3,
-      peakScore: Math.max(prev3.peakScore || 0, r3Score)
-    };
-    return node;
-  }).catch(() => {});
 }
 
 /* ==========================================================================
  * 三、 對局事件與電腦評分（單一事件同時更新個人與全體統計）
  * ========================================================================== */
 
-export function trackGameStart(modeId, aiProfile = null) {
+export function trackGameStart(modeId) {
   if (!fbRef?.db) return;
   const { dateKey, dateHourKey } = getTwDateParts();
 
-  fbRef.db.ref(`admin_center/hourly/${dateHourKey}/gamesStarted`).transaction((cur) => (cur || 0) + 1).catch(() => {});
-  fbRef.db.ref(`admin_center/daily/${dateKey}/gameplay/modes/${modeId}/started`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+  fbRef.db.ref(`admin_center/hourly/${dateHourKey}/gamesStarted`)
+    .transaction((cur) => (cur || 0) + 1).catch(() => {});
+  fbRef.db.ref(`admin_center/daily/${dateKey}/gameplay/modes/${modeId}/started`)
+    .transaction((cur) => (cur || 0) + 1).catch(() => {});
 
   try {
     if (!sessionStorage.getItem('rtt_session_game_started')) {
       sessionStorage.setItem('rtt_session_game_started', '1');
-      fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/gameStartedSessions`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+      fbRef.db.ref(`admin_center/daily/${dateKey}/traffic/gameStartedSessions`)
+        .transaction((cur) => (cur || 0) + 1).catch(() => {});
     }
   } catch (_) {}
 }
@@ -269,17 +248,21 @@ export async function trackGameComplete(payload) {
     aiAccuracy = null
   } = payload;
 
+  const db = fbRef.db;
   const actor = getCurrentActor();
-  const { dateKey, dateHourKey } = getTwDateParts(Date.now());
+  const { dateKey, dateHourKey } = getTwDateParts();
 
   const validMoves = moveDurationsMs.filter((ms) => typeof ms === 'number' && ms > 0 && ms < 120000);
   const sumMoveMs = validMoves.reduce((a, b) => a + b, 0);
   const moveCount = validMoves.length;
 
-  fbRef.db.ref(`admin_center/hourly/${dateHourKey}/gamesCompleted`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+  // 1. 更新每小時完成對局數
+  await db.ref(`admin_center/hourly/${dateHourKey}/gamesCompleted`)
+    .transaction((cur) => (cur || 0) + 1).catch(() => {});
 
-  fbRef.db.ref(`admin_center/daily/${dateKey}/gameplay`).transaction((cur) => {
-    const g = cur || { modes: {}, ai: {} };
+  // 2. 更新每日全體遊戲分析
+  await db.ref(`admin_center/daily/${dateKey}/gameplay`).transaction((cur) => {
+    const g = (cur && typeof cur === 'object') ? cur : { modes: {}, ai: {} };
     g.modes = g.modes || {};
     const m = g.modes[modeId] || { started: 0, completed: 0, totalDurationMs: 0, totalPlies: 0 };
     m.completed = (m.completed || 0) + 1;
@@ -297,9 +280,10 @@ export async function trackGameComplete(payload) {
     return g;
   }).catch(() => {});
 
+  // 3. 若為已登入玩家，更新個人戰績明細
   if (actor.isSignedIn) {
-    fbRef.db.ref(`admin_center/players/${actor.uid}/stats`).transaction((cur) => {
-      const s = cur || {
+    await db.ref(`admin_center/players/${actor.uid}/stats`).transaction((cur) => {
+      const s = (cur && typeof cur === 'object') ? cur : {
         totalGames: 0,
         wins: 0,
         losses: 0,
@@ -346,24 +330,18 @@ export async function trackGameComplete(payload) {
         s.aiScoreCount = (s.aiScoreCount || 0) + 1;
         s.aiMaxScore = Math.max(s.aiMaxScore || 0, aiAccuracy);
       }
-
       return s;
     }).catch(() => {});
   }
 }
 
 /**
- * 取得／寫入電腦評分（雙模式支援 + 同局去重保護）：
- * 模式 A：玩家手動開啟覆盤時，直接把報告的 accuracy 傳入存檔
- * 模式 B：傳入 worker 實例與棋譜 { modeId, h, targetPlayer }，在背景靜默算出電腦評分並寫入
+ * 取得／寫入電腦評分（支援直接傳入覆盤分數，或背景呼叫 Worker 自動分析棋譜）
  */
-export async function recordOrComputeAiScore({ accuracy = null, worker = null, gameData = null, dedupeKey = '' }) {
+export async function recordOrComputeAiScore({ accuracy = null, worker = null, gameData = null }) {
   if (!fbRef?.db) return null;
   const actor = getCurrentActor();
   if (!actor.isSignedIn) return null;
-
-  const key = dedupeKey || (gameData?.h ? `${gameData.modeId}_${gameData.targetPlayer}_${gameData.h}` : '');
-  if (key && evaluatedHistoryKeys.has(key)) return null;
 
   let finalScore = accuracy;
 
@@ -373,7 +351,7 @@ export async function recordOrComputeAiScore({ accuracy = null, worker = null, g
       const timer = setTimeout(() => {
         worker.removeEventListener('message', onMsg);
         resolve(null);
-      }, 20000);
+      }, 15000);
 
       function onMsg(e) {
         const msg = e.data || {};
@@ -403,10 +381,9 @@ export async function recordOrComputeAiScore({ accuracy = null, worker = null, g
   }
 
   if (typeof finalScore !== 'number' || Number.isNaN(finalScore)) return null;
-  if (key) evaluatedHistoryKeys.add(key);
 
-  fbRef.db.ref(`admin_center/players/${actor.uid}/stats`).transaction((cur) => {
-    const s = cur || { aiScoreSum: 0, aiScoreCount: 0, aiMaxScore: 0 };
+  await fbRef.db.ref(`admin_center/players/${actor.uid}/stats`).transaction((cur) => {
+    const s = (cur && typeof cur === 'object') ? cur : { aiScoreSum: 0, aiScoreCount: 0, aiMaxScore: 0 };
     s.aiScoreSum = (s.aiScoreSum || 0) + finalScore;
     s.aiScoreCount = (s.aiScoreCount || 0) + 1;
     s.aiMaxScore = Math.max(s.aiMaxScore || 0, finalScore);
@@ -420,76 +397,79 @@ export async function recordOrComputeAiScore({ accuracy = null, worker = null, g
  * 四、 段位移動、商店經濟、每日解謎與系統異常埋點
  * ========================================================================== */
 
-export function trackRankTransition({ modeId, oldTier, newTier, newScore }) {
+export async function trackRankTransition({ modeId, oldTier, newTier, newScore, peakTier }) {
   if (!fbRef?.db) return;
   const actor = getCurrentActor();
   if (!actor.isSignedIn) return;
   const { dateKey } = getTwDateParts();
 
-  fbRef.db.ref(`admin_center/players/${actor.uid}/rank/${modeId}`).transaction((cur) => {
-    const r = cur || {};
-    const prevPeakScore = r.peakScore || 0;
-    return {
-      currentTier: newTier,
-      currentScore: newScore,
-      peakTier: prevPeakScore > newScore ? r.peakTier : newTier,
-      peakScore: Math.max(prevPeakScore, newScore),
-      updatedAt: Date.now()
-    };
+  await fbRef.db.ref(`admin_center/players/${actor.uid}/rank/${modeId}`).update({
+    currentTier: newTier,
+    currentScore: newScore,
+    peakTier: peakTier || newTier,
+    updatedAt: Date.now()
   }).catch(() => {});
 
   if (oldTier && newTier && oldTier !== newTier) {
     const flowKey = `${oldTier}_to_${newTier}`;
-    fbRef.db.ref(`admin_center/daily/${dateKey}/rankFlow/${modeId}/${flowKey}`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+    await fbRef.db.ref(`admin_center/daily/${dateKey}/rankFlow/${modeId}/${flowKey}`)
+      .transaction((cur) => (cur || 0) + 1).catch(() => {});
   }
 }
 
-export function trackShopAction({ action, itemId, price = 0 }) {
+export async function trackShopAction({ action, itemId, price = 0 }) {
   if (!fbRef?.db) return;
+  const db = fbRef.db;
   const actor = getCurrentActor();
   const { dateKey } = getTwDateParts();
 
   if (action === 'preview') {
-    fbRef.db.ref(`admin_center/daily/${dateKey}/shop/items/${itemId}/previews`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+    await db.ref(`admin_center/daily/${dateKey}/shop/items/${itemId}/previews`)
+      .transaction((cur) => (cur || 0) + 1).catch(() => {});
     return;
   }
 
   if (action === 'purchase') {
-    fbRef.db.ref(`admin_center/daily/${dateKey}/shop/items/${itemId}/purchases`).transaction((cur) => (cur || 0) + 1).catch(() => {});
-    fbRef.db.ref(`admin_center/daily/${dateKey}/shop/totalSpend`).transaction((cur) => (cur || 0) + price).catch(() => {});
+    await db.ref(`admin_center/daily/${dateKey}/shop/items/${itemId}/purchases`)
+      .transaction((cur) => (cur || 0) + 1).catch(() => {});
+    await db.ref(`admin_center/daily/${dateKey}/shop/totalSpend`)
+      .transaction((cur) => (cur || 0) + price).catch(() => {});
 
     if (actor.isSignedIn) {
-      fbRef.db.ref(`admin_center/players/${actor.uid}/economy`).transaction((cur) => {
-        const e = cur || { totalEarned: 0, totalSpent: 0, purchasedItems: {} };
+      await db.ref(`admin_center/players/${actor.uid}/economy`).transaction((cur) => {
+        const e = (cur && typeof cur === 'object') ? cur : { totalEarned: 0, totalSpent: 0, purchasedItems: {} };
         e.totalSpent = (e.totalSpent || 0) + price;
         e.purchasedItems = e.purchasedItems || {};
         e.purchasedItems[itemId] = (e.purchasedItems[itemId] || 0) + 1;
         return e;
       }).catch(() => {});
     }
-  } else if (action === 'earn' && price > 0) {
-    fbRef.db.ref(`admin_center/daily/${dateKey}/shop/totalEarned`).transaction((cur) => (cur || 0) + price).catch(() => {});
+  } else if (action === 'earn') {
+    await db.ref(`admin_center/daily/${dateKey}/shop/totalEarned`)
+      .transaction((cur) => (cur || 0) + price).catch(() => {});
     if (actor.isSignedIn) {
-      fbRef.db.ref(`admin_center/players/${actor.uid}/economy/totalEarned`).transaction((cur) => (cur || 0) + price).catch(() => {});
+      await db.ref(`admin_center/players/${actor.uid}/economy/totalEarned`)
+        .transaction((cur) => (cur || 0) + price).catch(() => {});
     }
   }
 }
 
-export function trackDailyPuzzle({ completed }) {
+export async function trackDailyPuzzle({ completed }) {
   if (!fbRef?.db) return;
+  const db = fbRef.db;
   const actor = getCurrentActor();
   const { dateKey } = getTwDateParts();
 
-  fbRef.db.ref(`admin_center/daily/${dateKey}/puzzle`).transaction((cur) => {
-    const p = cur || { attempts: 0, completions: 0 };
+  await db.ref(`admin_center/daily/${dateKey}/puzzle`).transaction((cur) => {
+    const p = (cur && typeof cur === 'object') ? cur : { attempts: 0, completions: 0 };
     p.attempts = (p.attempts || 0) + 1;
     if (completed) p.completions = (p.completions || 0) + 1;
     return p;
   }).catch(() => {});
 
   if (actor.isSignedIn) {
-    fbRef.db.ref(`admin_center/players/${actor.uid}/puzzle`).transaction((cur) => {
-      const p = cur || { attempts: 0, completions: 0 };
+    await db.ref(`admin_center/players/${actor.uid}/puzzle`).transaction((cur) => {
+      const p = (cur && typeof cur === 'object') ? cur : { attempts: 0, completions: 0 };
       p.attempts = (p.attempts || 0) + 1;
       if (completed) p.completions = (p.completions || 0) + 1;
       return p;
@@ -497,16 +477,18 @@ export function trackDailyPuzzle({ completed }) {
   }
 }
 
-export function trackSystemAnomaly({ category, detail = '', modeId = '' }) {
+export async function trackSystemAnomaly({ category, detail = '', modeId = '' }) {
   if (!fbRef?.db) return;
+  const db = fbRef.db;
   const actor = getCurrentActor();
   const now = Date.now();
   const { dateKey } = getTwDateParts(now);
 
-  fbRef.db.ref(`admin_center/daily/${dateKey}/system/${category}`).transaction((cur) => (cur || 0) + 1).catch(() => {});
+  await db.ref(`admin_center/daily/${dateKey}/system/${category}`)
+    .transaction((cur) => (cur || 0) + 1).catch(() => {});
 
-  const evRef = fbRef.db.ref('admin_center/events').push();
-  evRef.set({
+  const evRef = db.ref('admin_center/events').push();
+  await evRef.set({
     type: `sys_${category}`,
     ts: now,
     uid: actor.uid || 'anon',
