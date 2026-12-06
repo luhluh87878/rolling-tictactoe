@@ -196,7 +196,7 @@ function mountReplayDrawerShell() {
     const p = idx + 1;
     const t = REPLAY_PLAYER_THEMES[p];
     return `
-      <button type="button" class="replay-seat-tab p${p}" data-seat-tab="${p}">
+      <button type="button" class="replay-seat-tab p${p}" data-seat-tab="${p}" style="touch-action:manipulation;">
         <svg viewBox="0 0 60 60" class="replay-tab-icon">${resolvePieceSVG('piece_default', idx)}</svg>
         <span>${t.name}</span>
       </button>
@@ -204,11 +204,11 @@ function mountReplayDrawerShell() {
   }).join('');
 
   drawer.innerHTML = `
-    <div class="drawer-backdrop" id="replay-backdrop"></div>
-    <div class="drawer-sheet replay-sheet-stable">
+    <div class="drawer-backdrop" id="replay-backdrop" style="z-index:1;"></div>
+    <div class="drawer-sheet replay-sheet-stable" style="position:relative;z-index:2;padding-bottom:calc(76px + var(--safe-bottom));">
       <div class="replay-header-row">
         <h4 id="replay-title-text">棋譜重播與糾正（第 0 / ${maxStep} 手）</h4>
-        <button type="button" class="btn-secondary btn-sm" id="btn-close-replay">✕ 關閉</button>
+        <button type="button" class="btn-secondary btn-sm" id="btn-close-replay" style="touch-action:manipulation;">✕ 關閉</button>
       </div>
 
       <div class="replay-seat-bar" id="replay-seat-bar">
@@ -220,7 +220,7 @@ function mountReplayDrawerShell() {
           <span id="replay-branch-label">推演模式</span>
           <span id="replay-branch-depth" style="font-size:10.5px;opacity:0.88;"></span>
         </div>
-        <button type="button" class="btn-secondary btn-xs" id="btn-exit-branch" style="flex-shrink:0;">↩ 返回實戰</button>
+        <button type="button" class="btn-secondary btn-xs" id="btn-exit-branch" style="flex-shrink:0;touch-action:manipulation;">↩ 返回實戰</button>
       </div>
 
       <div id="replay-route-switcher-slot"></div>
@@ -254,18 +254,22 @@ function mountReplayDrawerShell() {
       </div>
 
       <div class="replay-controls">
-        <button type="button" class="btn-ghost btn-xs" id="rep-first" title="跳至起點">|&lt;</button>
-        <button type="button" class="btn-ghost btn-sm" id="rep-prev">上一步</button>
-        <button type="button" class="btn-primary btn-sm" id="rep-play">播放</button>
-        <button type="button" class="btn-ghost btn-sm" id="rep-next">下一步</button>
-        <button type="button" class="btn-ghost btn-xs" id="rep-last" title="跳至終局">&gt;|</button>
+        <button type="button" class="btn-ghost btn-xs" id="rep-first" title="跳至起點" style="touch-action:manipulation;">|&lt;</button>
+        <button type="button" class="btn-ghost btn-sm" id="rep-prev" style="touch-action:manipulation;">上一步</button>
+        <button type="button" class="btn-primary btn-sm" id="rep-play" style="touch-action:manipulation;">播放</button>
+        <button type="button" class="btn-ghost btn-sm" id="rep-next" style="touch-action:manipulation;">下一步</button>
+        <button type="button" class="btn-ghost btn-xs" id="rep-last" title="跳至終局" style="touch-action:manipulation;">&gt;|</button>
       </div>
 
       <div class="replay-analysis-panel" id="replay-analysis-panel"></div>
     </div>
   `;
 
-  drawer.querySelector('#replay-backdrop').onclick = () => closeReplayDrawer(true);
+  drawer.querySelector('.drawer-sheet').onclick = (e) => e.stopPropagation();
+  drawer.querySelector('#replay-backdrop').onclick = () => {
+    if (replayState.analyzing) return;
+    closeReplayDrawer(true);
+  };
   drawer.querySelector('#btn-close-replay').onclick = () => closeReplayDrawer(true);
   drawer.querySelector('#btn-exit-branch').onclick = () => {
     playSfx('ui_click');
@@ -372,7 +376,7 @@ function mountReplayDrawerShell() {
 }
 
 async function runReplayAnalysisForTarget() {
-  if (!deps.requestPostAnalysis || !replayState.open) return;
+  if (!deps.requestPostAnalysis || !replayState.open || replayState.analyzing) return;
   stopReplayAuto();
   exitBranchPreview();
 
@@ -404,10 +408,15 @@ async function runReplayAnalysisForTarget() {
       if (firstMistake) replayState.step = firstMistake.ply;
     }
     updateReplayDrawerUI();
-  } catch (_) {
+  } catch (err) {
     if (!replayState.open || replayState.analysisToken !== token) return;
     replayState.analyzing = false;
-    deps.onToast('覆盤分析逾時或已取消');
+    const msg = String(err?.message || '');
+    if (msg.includes('No healthy worker')) {
+      deps.onToast('覆盤引擎未就緒，請重新整理頁面更新快取');
+    } else {
+      deps.onToast('覆盤分析逾時或已取消');
+    }
     updateReplayDrawerUI();
   }
 }
@@ -459,7 +468,7 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
       : (is3p ? (SEAT_SYMBOLS[s.player] || '對') : '對');
     const ev = s.event ? `<small class="pv-ev-tag">${escapeHtml(s.event)}</small>` : '';
     return `
-      <button type="button" class="pv-step-chip ${s.isSelf ? 'is-self' : 'is-opp'} ${isCurrentChip ? 'active' : ''}" data-branch-type="${type}" data-branch-step="${s.step}">
+      <button type="button" class="pv-step-chip ${s.isSelf ? 'is-self' : 'is-opp'} ${isCurrentChip ? 'active' : ''}" data-branch-type="${type}" data-branch-step="${s.step}" style="touch-action:manipulation;">
         <span>${s.step}.${who}${escapeHtml(s.coord)}</span>${ev}
       </button>
     `;
@@ -471,7 +480,7 @@ function renderVariationRouteHtml(type, titleText, pvObj, branchState) {
         <span class="pv-route-title">${isBest ? '✅' : '❌'} ${escapeHtml(titleText)}</span>
         <div style="display:flex;align-items:center;gap:5px;">
           <span class="${depthPillCls}">${depthLabel}</span>
-          <button type="button" class="btn-xs ${isThisRouteActive ? 'btn-primary' : 'btn-secondary'}" data-launch-branch="${type}">
+          <button type="button" class="btn-xs ${isThisRouteActive ? 'btn-primary' : 'btn-secondary'}" data-launch-branch="${type}" style="touch-action:manipulation;">
             ${isThisRouteActive ? '檢視中' : '▶ 完整棋盤'}
           </button>
         </div>
@@ -511,16 +520,23 @@ function updateReplayAnalysisPanel() {
 
   if (!report || !report.valid) {
     panel.innerHTML = `
-      <div class="replay-panel-card is-themed replay-panel-center">
-        <button type="button" class="btn-primary btn-sm replay-start-btn" id="btn-run-analysis" style="background:${theme.color};color:#0b1220;font-weight:800;">
+      <div class="replay-panel-card is-themed replay-panel-center" style="padding:16px 12px;">
+        <button type="button" class="btn-primary replay-start-btn" id="btn-run-analysis" style="background:${theme.color};color:#0b1220;font-weight:800;min-height:44px;padding:10px 18px;width:100%;max-width:320px;touch-action:manipulation;cursor:pointer;position:relative;z-index:5;">
           🔍 啟動 AI 宗師覆盤糾正（分析 ${theme.name}）
         </button>
-        <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
+        <div style="font-size:11px;color:var(--text-muted);margin-top:8px;">
           預先算完雙路線 11 半手推演，可切換「電腦最佳解」與「玩家最壞情況」逐步播放
         </div>
       </div>
     `;
-    panel.querySelector('#btn-run-analysis')?.addEventListener('click', () => runReplayAnalysisForTarget());
+    const runBtn = panel.querySelector('#btn-run-analysis');
+    if (runBtn) {
+      runBtn.onclick = (e) => {
+        e.stopPropagation();
+        playSfx('ui_click');
+        runReplayAnalysisForTarget();
+      };
+    }
     return;
   }
 
@@ -563,7 +579,7 @@ function updateReplayAnalysisPanel() {
     if (comm && comm.headline) {
       const infTarget = comm.inflectionTarget;
       const jumpBtnHtml = (infTarget && (stepAnalysis.pvBest || stepAnalysis.pvPlayed))
-        ? `<button type="button" class="btn-jump-inflection" data-jump-line="${infTarget.line}" data-jump-step="${infTarget.step}">⚡ 跳至第 ${infTarget.step} 步轉折</button>`
+        ? `<button type="button" class="btn-jump-inflection" data-jump-line="${infTarget.line}" data-jump-step="${infTarget.step}" style="touch-action:manipulation;">⚡ 跳至第 ${infTarget.step} 步轉折</button>`
         : '';
 
       commentHtml = `
@@ -571,7 +587,7 @@ function updateReplayAnalysisPanel() {
           <span style="color:${meta.color};font-weight:800;">第 ${stepAnalysis.ply} 手 · ${renderInteractiveTokens(comm.headline)}</span>
           <div style="display:flex;align-items:center;gap:5px;">
             ${jumpBtnHtml}
-            <button type="button" class="btn-ghost btn-xs" id="btn-toggle-commentary">
+            <button type="button" class="btn-ghost btn-xs" id="btn-toggle-commentary" style="touch-action:manipulation;">
               ${replayState.commentaryExpanded ? '收合解析 ▴' : '完整解析 ▾'}
             </button>
           </div>
@@ -644,7 +660,7 @@ function updateReplayAnalysisPanel() {
               ? '可更快勝'
               : '緩手';
         return `
-          <button type="button" class="replay-jump-pill ${isCurrent ? 'active' : ''}" data-jump-ply="${m.ply}" style="--pill-color:${badgeColor};">
+          <button type="button" class="replay-jump-pill ${isCurrent ? 'active' : ''}" data-jump-ply="${m.ply}" style="--pill-color:${badgeColor};touch-action:manipulation;">
             第${m.ply}手·${shortLabel}
           </button>
         `;
@@ -734,11 +750,11 @@ function renderRouteTabSwitcher(moveAnalysis, branch) {
 
   slot.innerHTML = `
     <div class="pv-tab-switcher">
-      <button type="button" class="pv-tab-btn tab-best ${bestActive ? 'active' : ''}" id="btn-switch-route-best">
+      <button type="button" class="pv-tab-btn tab-best ${bestActive ? 'active' : ''}" id="btn-switch-route-best" style="touch-action:manipulation;">
         <span>✅ 電腦最佳解</span>
         <span class="pv-tab-sub">${escapeHtml(bestSub)}</span>
       </button>
-      <button type="button" class="pv-tab-btn tab-worst ${worstActive ? 'active' : ''}" id="btn-switch-route-worst">
+      <button type="button" class="pv-tab-btn tab-worst ${worstActive ? 'active' : ''}" id="btn-switch-route-worst" style="touch-action:manipulation;">
         <span>❌ 玩家最壞情況</span>
         <span class="pv-tab-sub">${escapeHtml(worstSub)}</span>
       </button>
