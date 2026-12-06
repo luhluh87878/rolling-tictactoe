@@ -1,0 +1,1933 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>管理者觀察中心 | Admin Observation Center</title>
+  <style>
+    :root {
+      --bg-base: #090d16;
+      --bg-panel: #111827;
+      --bg-card: #162033;
+      --bg-hover: #1e293b;
+      --border: #26334d;
+      --text-main: #f1f5f9;
+      --text-sub: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #38bdf8;
+      --accent-dim: rgba(56, 189, 248, 0.14);
+      --green: #10b981;
+      --green-dim: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.14);
+      --purple: #a78bfa;
+      --radius: 12px;
+      --sidebar-w: 230px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: var(--bg-base);
+      color: var(--text-main);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* 權限驗證閘門 */
+    #auth-gate {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .gate-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 36px 28px;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    .gate-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      margin-bottom: 16px;
+    }
+    .gate-card h1 { font-size: 20px; margin-bottom: 8px; }
+    .gate-card p { font-size: 14px; color: var(--text-sub); margin-bottom: 22px; }
+
+    /* 通用按鈕與表單元件 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-main);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-hover); border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent);
+      color: #06101d;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+    .btn-active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .btn-danger {
+      background: var(--red-dim);
+      border-color: var(--red);
+      color: #fca5a5;
+    }
+
+    input, select {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+
+    /* 主版面架構 */
+    #app-shell {
+      display: none;
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      width: var(--sidebar-w);
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .brand {
+      padding: 20px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.5px;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .nav-list {
+      flex: 1;
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      color: var(--text-sub);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s;
+    }
+    .nav-item:hover { background: var(--bg-hover); color: var(--text-main); }
+    .nav-item.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.3);
+      font-weight: 600;
+    }
+    .nav-num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      opacity: 0.75;
+    }
+    .sidebar-footer {
+      padding: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* 主內容區與頂部統一控制列 */
+    .main-wrap {
+      margin-left: var(--sidebar-w);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(9, 13, 22, 0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .page-heading h2 { font-size: 18px; font-weight: 700; }
+    .page-heading .meta { font-size: 12px; color: var(--text-muted); }
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .date-pills {
+      display: inline-flex;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .date-pill {
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--text-sub);
+      cursor: pointer;
+      border: none;
+      background: transparent;
+    }
+    .date-pill:hover { color: var(--text-main); }
+    .date-pill.active {
+      background: var(--accent);
+      color: #06101d;
+      font-weight: 600;
+    }
+    #custom-date-box {
+      display: none;
+      align-items: center;
+      gap: 6px;
+    }
+    #custom-date-box.show { display: inline-flex; }
+
+    .content-area {
+      padding: 22px 24px 48px;
+      max-width: 1400px;
+      width: 100%;
+    }
+
+    /* 數據卡片與網格 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .kpi-label {
+      font-size: 12.5px;
+      color: var(--text-sub);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 700;
+      margin: 6px 0 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .panel-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .panel-title { font-size: 15px; font-weight: 600; }
+    .panel-note { font-size: 12px; color: var(--text-muted); }
+
+    /* 徽章與提示條 */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .badge-green { background: var(--green-dim); color: var(--green); }
+    .badge-amber { background: var(--amber-dim); color: var(--amber); }
+    .badge-red { background: var(--red-dim); color: var(--red); }
+    .badge-blue { background: var(--accent-dim); color: var(--accent); }
+
+    .live-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      display: inline-block;
+    }
+
+    .notice-banner {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 9px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: #bae6fd;
+      margin-bottom: 16px;
+    }
+
+    /* 表格 */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+    th {
+      background: var(--bg-card);
+      color: var(--text-sub);
+      font-weight: 600;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(38, 51, 77, 0.55);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr.clickable:hover { background: var(--bg-hover); cursor: pointer; }
+
+    /* 橫向長條圖 */
+    .bar-list { display: flex; flex-direction: column; gap: 12px; }
+    .bar-row { display: flex; flex-direction: column; gap: 5px; }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+    }
+    .bar-track {
+      height: 10px;
+      background: var(--bg-card);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.3s ease;
+    }
+
+    /* SVG 折線圖容器 */
+    .chart-box {
+      width: 100%;
+      overflow-x: auto;
+    }
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .legend-swatch {
+      width: 12px; height: 3px; border-radius: 2px;
+    }
+
+    /* 玩家詳情滑出抽屜 */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.6);
+      z-index: 50;
+      display: none;
+      justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer-panel {
+      width: min(680px, 95vw);
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      height: 100%;
+      overflow-y: auto;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .drawer-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+    }
+    .sub-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .mini-stat {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .mini-stat .lbl { font-size: 11.5px; color: var(--text-sub); }
+    .mini-stat .val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+
+    /* 手機版適配 */
+    @media (max-width: 860px) {
+      .sidebar {
+        position: static;
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .nav-list {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 8px 12px;
+      }
+      .nav-item { white-space: nowrap; padding: 7px 11px; }
+      .main-wrap { margin-left: 0; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .topbar { padding: 12px 14px; }
+      .content-area { padding: 14px 14px 36px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 第一層：Firebase UID 權限驗證閘門 -->
+  <div id="auth-gate">
+    <div class="gate-card">
+      <div class="gate-icon">🛡️</div>
+      <h1 id="gate-title">管理者觀察中心</h1>
+      <p id="gate-desc">正在驗證管理員 Firebase 登入憑證與資料庫讀取權限...</p>
+      <div id="gate-actions"></div>
+    </div>
+  </div>
+
+  <!-- 第二層：管理員專屬 7 頁觀察中心 -->
+  <div id="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">OBSERVATION CENTER</div>
+        <div class="brand-sub">管理者專屬數據中心</div>
+      </div>
+      <nav class="nav-list" id="nav-list">
+        <div class="nav-item active" data-page="overview"><span class="nav-num">01</span> 總覽</div>
+        <div class="nav-item" data-page="players"><span class="nav-num">02</span> 玩家資料</div>
+        <div class="nav-item" data-page="traffic"><span class="nav-num">03</span> 流量分析</div>
+        <div class="nav-item" data-page="gameplay"><span class="nav-num">04</span> 遊戲分析</div>
+        <div class="nav-item" data-page="ranked"><span class="nav-num">05</span> 段位分析</div>
+        <div class="nav-item" data-page="shop"><span class="nav-num">06</span> 商店分析</div>
+        <div class="nav-item" data-page="system"><span class="nav-num">07</span> 系統紀錄</div>
+      </nav>
+      <div class="sidebar-footer">
+        <div>管理員 UID 已驗證</div>
+        <button class="btn" id="btn-demo-toggle" style="width:100%;">載入模擬展示數據</button>
+        <button class="btn" onclick="location.href='index.html'" style="width:100%;">返回遊戲大廳</button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="page-heading">
+          <h2 id="view-title">01. 總覽</h2>
+          <div class="meta" id="last-updated">資料更新時間：讀取中...</div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="date-pills" id="date-pills">
+            <button class="date-pill active" data-range="today">今日</button>
+            <button class="date-pill" data-range="yesterday">昨日</button>
+            <button class="date-pill" data-range="7d">近 7 天</button>
+            <button class="date-pill" data-range="30d">近 30 天</button>
+            <button class="date-pill" data-range="all">全部</button>
+            <button class="date-pill" data-range="custom">自訂區間</button>
+          </div>
+          <div id="custom-date-box">
+            <input type="date" id="date-start" />
+            <span style="color:var(--text-muted)">~</span>
+            <input type="date" id="date-end" />
+            <button class="btn" id="btn-apply-custom">套用</button>
+          </div>
+          <button class="btn" id="btn-refresh">↻ 重整</button>
+          <button class="btn btn-primary" id="btn-export-csv">⬇ 匯出 CSV</button>
+        </div>
+      </header>
+
+      <main class="content-area" id="main-view"></main>
+    </div>
+  </div>
+
+  <!-- 02 頁面專用：已登入玩家詳細資料滑出抽屜 -->
+  <div class="drawer-backdrop" id="player-drawer">
+    <div class="drawer-panel" id="drawer-content"></div>
+  </div>
+
+  <script type="module">
+    import { auth, db } from './js/firebase.js';
+    import {
+      onAuthStateChanged,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+    import {
+      ref,
+      get,
+      onValue
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+
+    // 專屬管理員 UID（與 Firebase Realtime Database Rules 雙重鎖定）
+    const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
+
+    const state = {
+      page: 'overview',
+      range: 'today',
+      customStart: '',
+      customEnd: '',
+      rankedMode: 'classic_1v1',
+      playerSearch: '',
+      playerSort: 'lastSeen',
+      drawerUid: null,
+      drawerTab: 'economy',
+      hourlySeriesVisible: { visitors: true, onlinePeak: true, gamesStarted: true, gamesCompleted: true },
+      useDemoData: false,
+      liveOnlineCount: 0,
+      raw: {
+        daily: {},
+        hourly: {},
+        players: {},
+        users: {},
+        events: {}
+      },
+      lastCsvRows: []
+    };
+
+    /* ---------- 工具函式 ---------- */
+    function getTwDateStr(offsetDays = 0) {
+      const ts = Date.now() + 8 * 3600 * 1000 + offsetDays * 86400 * 1000;
+      const d = new Date(ts);
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '—';
+      const d = new Date(ts);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function fmtDuration(ms) {
+      if (!ms || ms <= 0) return '0 秒';
+      const sec = Math.round(ms / 1000);
+      if (sec < 60) return `${sec} 秒`;
+      const min = Math.floor(sec / 60);
+      const remSec = sec % 60;
+      if (min < 60) return `${min} 分 ${remSec} 秒`;
+      const hr = (ms / 3600000).toFixed(1);
+      return `${hr} 小時`;
+    }
+
+    function pct(num, den) {
+      if (!den || den <= 0) return '0.0%';
+      return `${((num / den) * 100).toFixed(1)}%`;
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /* ---------- 權限驗證閘門 ---------- */
+    const gateEl = document.getElementById('auth-gate');
+    const shellEl = document.getElementById('app-shell');
+    const gateTitle = document.getElementById('gate-title');
+    const gateDesc = document.getElementById('gate-desc');
+    const gateActions = document.getElementById('gate-actions');
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user || user.isAnonymous) {
+        shellEl.style.display = 'none';
+        gateEl.style.display = 'flex';
+        gateTitle.textContent = '請登入管理員帳號';
+        gateDesc.textContent = '此觀察中心僅限指定管理員 UID 存取，未登入或匿名訪客無法讀取任何數據。';
+        gateActions.innerHTML = `<button class="btn btn-primary" id="btn-google-login">使用 Google 帳號登入驗證</button>`;
+        document.getElementById('btn-google-login').onclick = async () => {
+          try {
+            await signInWithPopup(auth, new GoogleAuthProvider());
+          } catch (e) {
+            gateDesc.textContent = `登入失敗：${e.message}`;
+          }
+        };
+        return;
+      }
+
+      if (user.uid !== ADMIN_UID) {
+        shellEl.style.display = 'none';
+        gateEl.style.display = 'flex';
+        gateTitle.textContent = '權限不足（Access Denied）';
+        gateDesc.innerHTML = `目前登入帳號 UID（<code>${esc(user.uid)}</code>）不在管理員白名單內，資料庫已拒絕讀取。`;
+        gateActions.innerHTML = `
+          <div style="display:flex;gap:10px;justify-content:center;">
+            <button class="btn" onclick="location.href='index.html'">返回遊戲</button>
+            <button class="btn btn-danger" id="btn-switch-acc">切換帳號</button>
+          </div>
+        `;
+        document.getElementById('btn-switch-acc').onclick = () => signOut(auth);
+        return;
+      }
+
+      // 驗證通過：向伺服器確認資料庫 Rules 放行並啟動後台
+      try {
+        await get(ref(db, 'admin_center/daily/_probe'));
+      } catch (err) {
+        gateTitle.textContent = '資料庫規則尚未放行';
+        gateDesc.textContent = `身份已確認，但讀取資料庫時被拒絕（${err.message}）。請確認 Realtime Database Rules 已發布。`;
+        return;
+      }
+
+      gateEl.style.display = 'none';
+      shellEl.style.display = 'block';
+      bindRealtimePresence();
+      await loadAllData();
+    });
+
+    function bindRealtimePresence() {
+      const presRef = ref(db, 'admin_center/presence');
+      onValue(presRef, (snap) => {
+        const val = snap.val() || {};
+        const uniqueKeys = new Set(Object.values(val).map((v) => v.visitorKey || 'anon'));
+        state.liveOnlineCount = uniqueKeys.size;
+        if (state.page === 'overview' || state.page === 'traffic') {
+          renderCurrentPage();
+        }
+      });
+    }
+
+    async function loadAllData() {
+      document.getElementById('last-updated').textContent = '正在從雲端同步最新數據...';
+      if (state.useDemoData) {
+        state.raw = buildDemoDataset();
+        document.getElementById('last-updated').textContent = `資料更新時間：${fmtTime(Date.now())}（目前為模擬展示數據）`;
+        renderCurrentPage();
+        return;
+      }
+
+      try {
+        const [dailySnap, hourlySnap, playersSnap, usersSnap, eventsSnap] = await Promise.all([
+          get(ref(db, 'admin_center/daily')),
+          get(ref(db, 'admin_center/hourly')),
+          get(ref(db, 'admin_center/players')),
+          get(ref(db, 'users')),
+          get(ref(db, 'admin_center/events'))
+        ]);
+        state.raw = {
+          daily: dailySnap.val() || {},
+          hourly: hourlySnap.val() || {},
+          players: playersSnap.val() || {},
+          users: usersSnap.val() || {},
+          events: eventsSnap.val() || {}
+        };
+        document.getElementById('last-updated').textContent = `資料更新時間：${fmtTime(Date.now())}（即時雲端數據）`;
+      } catch (e) {
+        document.getElementById('last-updated').textContent = `同步失敗：${e.message}`;
+      }
+      renderCurrentPage();
+    }
+
+    /* ---------- 日期範圍過濾器 ---------- */
+    function getActiveDateBounds() {
+      const today = getTwDateStr(0);
+      if (state.range === 'today') return { start: today, end: today };
+      if (state.range === 'yesterday') {
+        const y = getTwDateStr(-1);
+        return { start: y, end: y };
+      }
+      if (state.range === '7d') return { start: getTwDateStr(-6), end: today };
+      if (state.range === '30d') return { start: getTwDateStr(-29), end: today };
+      if (state.range === 'custom' && state.customStart && state.customEnd) {
+        return { start: state.customStart, end: state.customEnd };
+      }
+      return { start: '0000-01-01', end: '9999-12-31' };
+    }
+
+    function filterDailyEntries() {
+      const { start, end } = getActiveDateBounds();
+      return Object.entries(state.raw.daily)
+        .filter(([k]) => k !== '_probe' && k >= start && k <= end)
+        .sort(([a], [b]) => a.localeCompare(b));
+    }
+
+    function filterHourlyEntries() {
+      const { start, end } = getActiveDateBounds();
+      return Object.entries(state.raw.hourly)
+        .filter(([k]) => {
+          const dPart = k.slice(0, 10);
+          return dPart >= start && dPart <= end;
+        })
+        .sort(([a], [b]) => a.localeCompare(b));
+    }
+
+    /* ---------- 整合已登入玩家資料（合併 admin_center/players 與 users） ---------- */
+    function getMergedPlayers() {
+      const uids = new Set([
+        ...Object.keys(state.raw.players || {}),
+        ...Object.keys(state.raw.users || {})
+      ]);
+      const list = [];
+
+      for (const uid of uids) {
+        const pNode = state.raw.players[uid] || {};
+        const uNode = state.raw.users[uid] || {};
+        const prof = pNode.profile || {};
+        const st = pNode.stats || {};
+        const eco = pNode.economy || {};
+        const puz = pNode.puzzle || {};
+        const rk = pNode.rank || {};
+
+        const nickname = prof.nickname || uNode.nickname || uNode.displayName || `玩家_${uid.slice(0, 5)}`;
+        const coins = typeof uNode.coins === 'number' ? uNode.coins : ((eco.totalEarned || 0) - (eco.totalSpent || 0));
+        const totalGames = st.totalGames || 0;
+        const wins = st.wins || 0;
+        const losses = st.losses || 0;
+        const draws = st.draws || 0;
+        const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
+
+        const r1 = rk.classic_1v1 || uNode.rank?.classic_1v1 || { currentTier: '青銅', peakTier: '青銅', currentScore: 1000 };
+        const r3 = rk.ffa_3p || uNode.rank?.ffa_3p || { currentTier: '青銅', peakTier: '青銅', currentScore: 1000 };
+
+        const ownedCosmetics = uNode.ownedCosmetics || uNode.cosmetics?.owned || {};
+        const equippedCosmetics = uNode.equippedCosmetics || uNode.cosmetics?.equipped || {};
+
+        list.push({
+          uid,
+          nickname,
+          firstSeenTs: prof.firstSeenTs || uNode.createdAt || 0,
+          firstSeenDate: prof.firstSeenDate || (uNode.createdAt ? new Date(uNode.createdAt).toISOString().slice(0, 10) : '—'),
+          lastSeenTs: prof.lastSeenTs || uNode.lastLogin || 0,
+          totalPlayMs: prof.totalPlayMs || 0,
+          activeDays: prof.activeDays || {},
+          coins,
+          rank1v1: r1,
+          rank3p: r3,
+          ownedCosmetics,
+          equippedCosmetics,
+          totalGames,
+          wins,
+          losses,
+          draws,
+          winRate,
+          byMode: st.byMode || {},
+          avgMoveMs: st.totalMoveCount > 0 ? st.totalMoveMs / st.totalMoveCount : 0,
+          aiAvgScore: st.aiScoreCount > 0 ? st.aiScoreSum / st.aiScoreCount : null,
+          aiMaxScore: st.aiMaxScore || null,
+          avgDurationMs: totalGames > 0 ? st.totalDurationMs / totalGames : 0,
+          avgPlies: totalGames > 0 ? st.totalPlies / totalGames : 0,
+          currentStreak: st.currentStreak || 0,
+          maxStreak: st.maxStreak || 0,
+          economy: {
+            totalEarned: eco.totalEarned || coins,
+            totalSpent: eco.totalSpent || 0,
+            purchasedItems: eco.purchasedItems || {}
+          },
+          puzzle: {
+            attempts: puz.attempts || 0,
+            completions: puz.completions || 0
+          },
+          tasksCompleted: uNode.completedTasks ? Object.keys(uNode.completedTasks).length : 0
+        });
+      }
+      return list;
+    }
+
+    /* ---------- SVG 折線圖產生器 ---------- */
+    function renderSvgLineChart(labels, seriesList, height = 230) {
+      if (!labels.length) {
+        return `<div style="padding:36px;text-align:center;color:var(--text-muted);">目前選定區間尚無時序數據</div>`;
+      }
+      const w = Math.max(640, labels.length * 36);
+      const padL = 44, padR = 20, padT = 18, padB = 34;
+      const plotW = w - padL - padR;
+      const plotH = height - padT - padB;
+
+      let maxVal = 1;
+      for (const s of seriesList) {
+        for (const v of s.data) {
+          if (v > maxVal) maxVal = v;
+        }
+      }
+      maxVal = Math.ceil(maxVal * 1.15);
+
+      const gridLines = [];
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        const val = Math.round(maxVal * (1 - i / 4));
+        gridLines.push(`
+          <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#26334d" stroke-dasharray="3,3" />
+          <text x="${padL - 8}" y="${y + 4}" fill="#64748b" font-size="11" text-anchor="end">${val}</text>
+        `);
+      }
+
+      const xStep = labels.length > 1 ? plotW / (labels.length - 1) : plotW / 2;
+      const xLabels = labels.map((lbl, idx) => {
+        if (labels.length > 16 && idx % Math.ceil(labels.length / 12) !== 0 && idx !== labels.length - 1) return '';
+        const x = padL + (labels.length > 1 ? idx * xStep : plotW / 2);
+        return `<text x="${x}" y="${height - 10}" fill="#64748b" font-size="10.5" text-anchor="middle">${esc(lbl)}</text>`;
+      }).join('');
+
+      const paths = seriesList.map((s) => {
+        const pts = s.data.map((v, idx) => {
+          const x = padL + (labels.length > 1 ? idx * xStep : plotW / 2);
+          const y = padT + plotH - (v / maxVal) * plotH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+        const dots = s.data.map((v, idx) => {
+          const x = padL + (labels.length > 1 ? idx * xStep : plotW / 2);
+          const y = padT + plotH - (v / maxVal) * plotH;
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${s.color}"><title>${esc(labels[idx])} | ${esc(s.name)}: ${v}</title></circle>`;
+        }).join('');
+        return `
+          <polyline fill="none" stroke="${s.color}" stroke-width="2.3" points="${pts.join(' ')}" />
+          ${dots}
+        `;
+      }).join('');
+
+      return `
+        <div class="chart-box">
+          <svg width="${w}" height="${height}" viewBox="0 0 ${w} ${height}" style="display:block;min-width:100%;">
+            ${gridLines.join('')}
+            ${xLabels}
+            ${paths}
+          </svg>
+        </div>
+      `;
+    }
+
+    function renderBarList(items, color = 'var(--accent)') {
+      if (!items.length) return `<div style="color:var(--text-muted);font-size:13px;">尚無統計數據</div>`;
+      const max = Math.max(1, ...items.map((i) => i.value));
+      return `
+        <div class="bar-list">
+          ${items.map((i) => `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${esc(i.label)}</span>
+                <span style="color:var(--text-sub);font-variant-numeric:tabular-nums;">${esc(i.displayValue ?? i.value)}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${Math.min(100, (i.value / max) * 100).toFixed(1)}%;background:${i.color || color};"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    /* ---------- 01. 總覽 (Overview) ---------- */
+    function renderOverview() {
+      const daily = filterDailyEntries();
+      const hourly = filterHourlyEntries();
+
+      let uniqueVisitors = 0, signedIn = 0, anon = 0, sessions = 0, startedSessions = 0;
+      let totalCompleted = 0, modeCounts = {}, sysDisconnects = 0, sysSyncFails = 0;
+
+      for (const [, d] of daily) {
+        const t = d.traffic || {};
+        uniqueVisitors += t.uniqueVisitors || 0;
+        signedIn += t.signedInVisitors || 0;
+        anon += t.anonVisitors || 0;
+        sessions += t.sessions || 0;
+        startedSessions += t.gameStartedSessions || 0;
+
+        const g = d.gameplay || {};
+        for (const [mId, mObj] of Object.entries(g.modes || {})) {
+          const c = mObj.completed || 0;
+          totalCompleted += c;
+          modeCounts[mId] = (modeCounts[mId] || 0) + c;
+        }
+
+        const sys = d.system || {};
+        sysDisconnects += sys.disconnect || 0;
+        sysSyncFails += sys.cloud_sync_fail || 0;
+      }
+
+      const labels = hourly.map(([k]) => k.slice(5).replace('_', ' ') + 'h');
+      const vData = hourly.map(([, h]) => h.visitors || 0);
+      const gData = hourly.map(([, h]) => h.gamesCompleted || 0);
+
+      const modeNameMap = {
+        classic_1v1: '雙人排位 1v1',
+        ffa_3p: '三人混戰 FFA',
+        ai: '單機 AI 對戰',
+        custom_room: '好友自訂房'
+      };
+      const modeBars = Object.entries(modeCounts).map(([k, v]) => ({
+        label: modeNameMap[k] || k,
+        value: v,
+        displayValue: `${v} 局 (${pct(v, totalCompleted)})`
+      })).sort((a, b) => b.value - a.value);
+
+      const players = getMergedPlayers();
+      const tierCounts = {};
+      for (const p of players) {
+        const t = p.rank1v1?.currentTier || '青銅';
+        tierCounts[t] = (tierCounts[t] || 0) + 1;
+      }
+      const topTiers = Object.entries(tierCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([t, c]) => ({ label: t, value: c, displayValue: `${c} 人` }));
+
+      state.lastCsvRows = [
+        ['指標', '數值', '備註'],
+        ['不重複訪客數', uniqueVisitors, `已登入 ${signedIn} / 匿名估計 ${anon}`],
+        ['造訪次數', sessions, ''],
+        ['即時在線人數', state.liveOnlineCount, ''],
+        ['完成對局數', totalCompleted, `啟動率 ${pct(startedSessions, sessions)}`],
+        ['斷線次數', sysDisconnects, ''],
+        ['雲端同步失敗次數', sysSyncFails, '']
+      ];
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">不重複訪客數 <span class="badge badge-blue">去重統計</span></div>
+            <div class="kpi-val">${uniqueVisitors.toLocaleString()}</div>
+            <div class="kpi-sub">已登入 ${signedIn} 人 ｜ 匿名裝置估計 ${anon}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">造訪次數 (Sessions)</div>
+            <div class="kpi-val">${sessions.toLocaleString()}</div>
+            <div class="kpi-sub">遊戲啟動率 ${pct(startedSessions, sessions)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">即時在線人數 <span class="live-dot"></span></div>
+            <div class="kpi-val">${state.useDemoData ? 14 : state.liveOnlineCount}</div>
+            <div class="kpi-sub">即時連線活躍工作階段</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">完成對局數</div>
+            <div class="kpi-val">${totalCompleted.toLocaleString()}</div>
+            <div class="kpi-sub">已登入玩家總數 ${players.length} 人</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">近期流量與對局趨勢（每小時）</div>
+              <div class="panel-note">藍線：每小時訪客數 ｜ 綠線：每小時完成對局數</div>
+            </div>
+          </div>
+          ${renderSvgLineChart(labels, [
+            { name: '每小時訪客數', color: '#38bdf8', data: vData },
+            { name: '每小時完成對局數', color: '#10b981', data: gData }
+          ])}
+        </div>
+
+        <div class="grid-2">
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">模式佔比摘要</div></div>
+            ${renderBarList(modeBars)}
+          </div>
+          <div class="panel-card">
+            <div class="panel-header">
+              <div class="panel-title">段位分布縮影 & 系統健康</div>
+              <span class="badge ${sysSyncFails + sysDisconnects > 10 ? 'badge-red' : 'badge-green'}">
+                ${sysSyncFails + sysDisconnects > 10 ? '需關注異常' : '系統運作正常'}
+              </span>
+            </div>
+            ${renderBarList(topTiers, 'var(--purple)')}
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-sub);">
+              <span>對局異常/斷線：<strong>${sysDisconnects} 次</strong></span>
+              <span>雲端同步失敗：<strong>${sysSyncFails} 次</strong></span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ---------- 02. 玩家資料 (僅限已登入玩家) ---------- */
+    function renderPlayers() {
+      let players = getMergedPlayers();
+      const q = state.playerSearch.trim().toLowerCase();
+      if (q) {
+        players = players.filter((p) => p.nickname.toLowerCase().includes(q) || p.uid.toLowerCase().includes(q));
+      }
+
+      players.sort((a, b) => {
+        if (state.playerSort === 'games') return b.totalGames - a.totalGames;
+        if (state.playerSort === 'winRate') return b.winRate - a.winRate;
+        if (state.playerSort === 'coins') return b.coins - a.coins;
+        if (state.playerSort === 'rank1') return (b.rank1v1?.currentScore || 0) - (a.rank1v1?.currentScore || 0);
+        return (b.lastSeenTs || 0) - (a.lastSeenTs || 0);
+      });
+
+      state.lastCsvRows = [
+        ['UID', '暱稱', '雙人段位', '三人段位', '金幣', '總場次', '勝率', '平均落子秒數', '電腦平均評分', '最近上線'],
+        ...players.map((p) => [
+          p.uid,
+          p.nickname,
+          p.rank1v1?.currentTier || '青銅',
+          p.rank3p?.currentTier || '青銅',
+          p.coins,
+          p.totalGames,
+          `${p.winRate.toFixed(1)}%`,
+          (p.avgMoveMs / 1000).toFixed(1),
+          p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) : '無',
+          fmtTime(p.lastSeenTs)
+        ])
+      ];
+
+      return `
+        <div class="notice-banner">
+          隱私與統計邊界：本頁<strong>僅收錄已正式登入玩家</strong>（共 ${players.length} 位）。點擊任一玩家列可展開基本資料、對戰表現、電腦評分、造型收藏與金幣經濟明細。
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;">
+              <input type="text" id="player-search-input" placeholder="搜尋玩家暱稱或 UID..." value="${esc(state.playerSearch)}" style="min-width:240px;" />
+              <select id="player-sort-select">
+                <option value="lastSeen" ${state.playerSort === 'lastSeen' ? 'selected' : ''}>排序：最近上線</option>
+                <option value="games" ${state.playerSort === 'games' ? 'selected' : ''}>排序：總對局數</option>
+                <option value="winRate" ${state.playerSort === 'winRate' ? 'selected' : ''}>排序：勝率</option>
+                <option value="coins" ${state.playerSort === 'coins' ? 'selected' : ''}>排序：金幣數量</option>
+                <option value="rank1" ${state.playerSort === 'rank1' ? 'selected' : ''}>排序：雙人積分</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>暱稱 / UID</th>
+                  <th>雙人 / 三人段位</th>
+                  <th>金幣</th>
+                  <th>總場次</th>
+                  <th>勝率</th>
+                  <th>電腦均分</th>
+                  <th>最近上線</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">尚無符合條件的已登入玩家紀錄</td></tr>` : players.map((p) => `
+                  <tr class="clickable" data-uid="${esc(p.uid)}">
+                    <td>
+                      <div style="font-weight:600;">${esc(p.nickname)}</div>
+                      <div style="font-size:11px;color:var(--text-muted);font-family:monospace;">${esc(p.uid.slice(0, 12))}...</div>
+                    </td>
+                    <td>
+                      <span class="badge badge-blue">雙：${esc(p.rank1v1?.currentTier || '青銅')}</span>
+                      <span class="badge badge-amber">三：${esc(p.rank3p?.currentTier || '青銅')}</span>
+                    </td>
+                    <td style="font-variant-numeric:tabular-nums;color:#fbbf24;font-weight:600;">${p.coins.toLocaleString()}</td>
+                    <td>${p.totalGames}</td>
+                    <td>${p.winRate.toFixed(1)}%</td>
+                    <td>${p.aiAvgScore !== null ? `${p.aiAvgScore.toFixed(1)}%` : '—'}</td>
+                    <td style="color:var(--text-sub);font-size:12px;">${fmtTime(p.lastSeenTs)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openPlayerDrawer(uid) {
+      const p = getMergedPlayers().find((x) => x.uid === uid);
+      if (!p) return;
+      state.drawerUid = uid;
+
+      const m1 = p.byMode.classic_1v1 || { games: 0, wins: 0 };
+      const m3 = p.byMode.ffa_3p || { games: 0, wins: 0 };
+      const catNames = {
+        piece: '棋子造型',
+        fade: '消失特效',
+        winBeam: '勝利光束',
+        frame: '名牌框',
+        board: '棋盤主題',
+        sfx: '音效包'
+      };
+
+      const cosmeticSummary = Object.entries(catNames).map(([k, label]) => {
+        const owned = Array.isArray(p.ownedCosmetics[k]) ? p.ownedCosmetics[k].length : (p.ownedCosmetics[k] ? Object.keys(p.ownedCosmetics[k]).length : 0);
+        const eq = p.equippedCosmetics[k] || '預設';
+        return `<div class="mini-stat"><div class="lbl">${label}</div><div class="val">${owned} 件</div><div style="font-size:11px;color:var(--text-muted);">裝備：${esc(eq)}</div></div>`;
+      }).join('');
+
+      const activeDateList = Object.entries(p.activeDays).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 15);
+      const purchaseList = Object.entries(p.economy.purchasedItems || {});
+
+      document.getElementById('drawer-content').innerHTML = `
+        <div class="drawer-top">
+          <div>
+            <h3 style="font-size:18px;">${esc(p.nickname)}</h3>
+            <div style="font-size:12px;color:var(--text-muted);font-family:monospace;margin-top:3px;">
+              UID: ${esc(p.uid)}
+              <button class="btn" style="padding:2px 7px;font-size:11px;margin-left:6px;" onclick="navigator.clipboard.writeText('${esc(p.uid)}')">複製</button>
+            </div>
+          </div>
+          <button class="btn" id="btn-close-drawer">✕ 關閉</button>
+        </div>
+
+        <div>
+          <div class="panel-title" style="margin-bottom:8px;">1. 玩家基本資料與造型收藏</div>
+          <div class="sub-grid">
+            <div class="mini-stat"><div class="lbl">首次遊玩</div><div class="val" style="font-size:13px;">${esc(p.firstSeenDate)}</div></div>
+            <div class="mini-stat"><div class="lbl">最近上線</div><div class="val" style="font-size:13px;">${fmtTime(p.lastSeenTs)}</div></div>
+            <div class="mini-stat"><div class="lbl">累積遊玩時間</div><div class="val">${fmtDuration(p.totalPlayMs)}</div></div>
+            <div class="mini-stat"><div class="lbl">目前金幣餘額</div><div class="val" style="color:#fbbf24;">${p.coins.toLocaleString()}</div></div>
+            <div class="mini-stat"><div class="lbl">雙人目前 / 最高段位</div><div class="val" style="font-size:14px;">${esc(p.rank1v1?.currentTier || '青銅')} / ${esc(p.rank1v1?.peakTier || '青銅')}</div></div>
+            <div class="mini-stat"><div class="lbl">三人目前 / 最高段位</div><div class="val" style="font-size:14px;">${esc(p.rank3p?.currentTier || '青銅')} / ${esc(p.rank3p?.peakTier || '青銅')}</div></div>
+          </div>
+          <div class="sub-grid" style="margin-top:10px;">${cosmeticSummary}</div>
+        </div>
+
+        <div>
+          <div class="panel-title" style="margin-bottom:8px;">2. 對戰表現與電腦評分</div>
+          <div class="sub-grid">
+            <div class="mini-stat"><div class="lbl">總勝負紀錄</div><div class="val">${p.wins}勝 ${p.losses}敗 ${p.draws}平</div><div style="font-size:11px;color:var(--accent);">總勝率 ${p.winRate.toFixed(1)}%</div></div>
+            <div class="mini-stat"><div class="lbl">雙人模式表現</div><div class="val">${pct(m1.wins, m1.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m1.games} 場 (${m1.wins} 勝)</div></div>
+            <div class="mini-stat"><div class="lbl">三人模式表現</div><div class="val">${pct(m3.wins, m3.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m3.games} 場 (${m3.wins} 勝)</div></div>
+            <div class="mini-stat"><div class="lbl">平均落子速度</div><div class="val">${p.avgMoveMs > 0 ? (p.avgMoveMs / 1000).toFixed(2) + ' 秒' : '—'}</div></div>
+            <div class="mini-stat"><div class="lbl">電腦平均 / 最高評分</div><div class="val">${p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) + '%' : '—'} / ${p.aiMaxScore !== null ? p.aiMaxScore.toFixed(1) + '%' : '—'}</div></div>
+            <div class="mini-stat"><div class="lbl">平均對局時間 / 回合數</div><div class="val" style="font-size:14px;">${fmtDuration(p.avgDurationMs)} / ${p.avgPlies.toFixed(1)} 手</div></div>
+            <div class="mini-stat"><div class="lbl">目前連勝 / 歷史最高</div><div class="val">${p.currentStreak} / ${p.maxStreak} 連勝</div></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel-header" style="margin-bottom:8px;">
+            <div class="panel-title">3. 活動與經濟歷史紀錄</div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn ${state.drawerTab === 'economy' ? 'btn-active' : ''}" data-dtab="economy">金幣與商店</button>
+              <button class="btn ${state.drawerTab === 'activity' ? 'btn-active' : ''}" data-dtab="activity">活躍與解謎</button>
+            </div>
+          </div>
+
+          ${state.drawerTab === 'economy' ? `
+            <div class="sub-grid" style="margin-bottom:10px;">
+              <div class="mini-stat"><div class="lbl">累計金幣收入</div><div class="val" style="color:var(--green);">+${p.economy.totalEarned.toLocaleString()}</div></div>
+              <div class="mini-stat"><div class="lbl">累計金幣支出</div><div class="val" style="color:var(--red);">-${p.economy.totalSpent.toLocaleString()}</div></div>
+              <div class="mini-stat"><div class="lbl">目前餘額</div><div class="val" style="color:#fbbf24;">${p.coins.toLocaleString()}</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>已購買商品 ID</th><th>購買數量</th></tr></thead>
+                <tbody>
+                  ${purchaseList.length === 0 ? `<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">尚無商店購買紀錄</td></tr>` : purchaseList.map(([item, cnt]) => `<tr><td>${esc(item)}</td><td>${cnt}</td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : `
+            <div class="sub-grid" style="margin-bottom:10px;">
+              <div class="mini-stat"><div class="lbl">已完成任務數</div><div class="val">${p.tasksCompleted} 項</div></div>
+              <div class="mini-stat"><div class="lbl">每日解謎參與 / 成功率</div><div class="val">${p.puzzle.attempts} 次 (${pct(p.puzzle.completions, p.puzzle.attempts)})</div></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>遊玩日期</th><th>當日登入/活躍次數</th></tr></thead>
+                <tbody>
+                  ${activeDateList.length === 0 ? `<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">尚無每日活躍紀錄</td></tr>` : activeDateList.map(([dt, cnt]) => `<tr><td>${esc(dt)}</td><td>${cnt} 次</td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+
+      document.getElementById('player-drawer').classList.add('open');
+      document.getElementById('btn-close-drawer').onclick = () => {
+        document.getElementById('player-drawer').classList.remove('open');
+        state.drawerUid = null;
+      };
+      document.querySelectorAll('[data-dtab]').forEach((btn) => {
+        btn.onclick = () => {
+          state.drawerTab = btn.dataset.dtab;
+          openPlayerDrawer(uid);
+        };
+      });
+    }
+
+    /* ---------- 03. 流量分析 (Traffic & Retention) ---------- */
+    function renderTraffic() {
+      const daily = filterDailyEntries();
+      const hourly = filterHourlyEntries();
+
+      let uniqueVisitors = 0, sessions = 0, newV = 0, retV = 0, totalStayMs = 0, startedS = 0;
+      for (const [, d] of daily) {
+        const t = d.traffic || {};
+        uniqueVisitors += t.uniqueVisitors || 0;
+        sessions += t.sessions || 0;
+        newV += t.newVisitors || 0;
+        retV += t.returningVisitors || 0;
+        totalStayMs += t.totalStayMs || 0;
+        startedS += t.gameStartedSessions || 0;
+      }
+
+      let peakOnline = state.liveOnlineCount;
+      for (const [, h] of hourly) {
+        if ((h.onlinePeak || 0) > peakOnline) peakOnline = h.onlinePeak;
+      }
+
+      // 計算已登入玩家留存率 (D1, D7, D30 與回流玩家)
+      const players = getMergedPlayers();
+      const todayStr = getTwDateStr(0);
+      let d1Base = 0, d1Hit = 0, d7Base = 0, d7Hit = 0, d30Base = 0, d30Hit = 0, winbackCount = 0;
+      const cohortMap = {};
+
+      for (const p of players) {
+        if (!p.firstSeenDate || p.firstSeenDate === '—') continue;
+        const firstMs = Date.parse(p.firstSeenDate + 'T00:00:00Z');
+        if (Number.isNaN(firstMs)) continue;
+        const daysSinceFirst = Math.floor((Date.parse(todayStr + 'T00:00:00Z') - firstMs) / 86400000);
+        const activeDates = Object.keys(p.activeDays || {}).sort();
+
+        const hasOffset = (offset) => {
+          const target = new Date(firstMs + offset * 86400000).toISOString().slice(0, 10);
+          return Boolean(p.activeDays?.[target]);
+        };
+
+        if (daysSinceFirst >= 1) {
+          d1Base++;
+          if (hasOffset(1)) d1Hit++;
+          cohortMap[p.firstSeenDate] = cohortMap[p.firstSeenDate] || { base: 0, d1: 0 };
+          cohortMap[p.firstSeenDate].base++;
+          if (hasOffset(1)) cohortMap[p.firstSeenDate].d1++;
+        }
+        if (daysSinceFirst >= 7) { d7Base++; if (hasOffset(7)) d7Hit++; }
+        if (daysSinceFirst >= 30) { d30Base++; if (hasOffset(30)) d30Hit++; }
+
+        // 回流玩家：兩次活躍日期間隔 >= 7 天
+        for (let i = 1; i < activeDates.length; i++) {
+          const gap = (Date.parse(activeDates[i] + 'T00:00:00Z') - Date.parse(activeDates[i - 1] + 'T00:00:00Z')) / 86400000;
+          if (gap >= 7) { winbackCount++; break; }
+        }
+      }
+
+      const hLabels = hourly.map(([k]) => k.slice(5).replace('_', ' ') + 'h');
+      const allSeries = [
+        { key: 'visitors', name: '每小時訪客數', color: '#38bdf8', data: hourly.map(([, h]) => h.visitors || 0) },
+        { key: 'onlinePeak', name: '每小時在線人數', color: '#a78bfa', data: hourly.map(([, h]) => h.onlinePeak || 0) },
+        { key: 'gamesStarted', name: '每小時開始對局數', color: '#f59e0b', data: hourly.map(([, h]) => h.gamesStarted || 0) },
+        { key: 'gamesCompleted', name: '每小時完成對局數', color: '#10b981', data: hourly.map(([, h]) => h.gamesCompleted || 0) }
+      ];
+      const activeSeries = allSeries.filter((s) => state.hourlySeriesVisible[s.key]);
+
+      const cohortDates = Object.keys(cohortMap).sort().slice(-14);
+      const cohortRates = cohortDates.map((dt) => Math.round((cohortMap[dt].d1 / (cohortMap[dt].base || 1)) * 100));
+
+      state.lastCsvRows = [
+        ['時段', '每小時訪客數', '每小時在線人數', '每小時開始對局數', '每小時完成對局數'],
+        ...hourly.map(([k, h]) => [k, h.visitors || 0, h.onlinePeak || 0, h.gamesStarted || 0, h.gamesCompleted || 0])
+      ];
+
+      return `
+        <div class="notice-banner">
+          匿名訪客以瀏覽器/裝置層級隨機識別碼去重估計，不代表真實自然人數；留存率指標則以<strong>已正式登入玩家</strong>的註冊首日為基準計算。
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">不重複訪客數</div>
+            <div class="kpi-val">${uniqueVisitors.toLocaleString()}</div>
+            <div class="kpi-sub">新訪客 ${newV} ｜ 回訪 ${retV}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">造訪次數</div>
+            <div class="kpi-val">${sessions.toLocaleString()}</div>
+            <div class="kpi-sub">平均停留 ${fmtDuration(sessions > 0 ? totalStayMs / sessions : 0)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">即時在線 / 區間最高在線</div>
+            <div class="kpi-val">${state.useDemoData ? 14 : state.liveOnlineCount} / ${peakOnline}</div>
+            <div class="kpi-sub">同時在線人數峰值</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">遊戲啟動率</div>
+            <div class="kpi-val">${pct(startedS, sessions)}</div>
+            <div class="kpi-sub">造訪後實際開局比例</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title">時段與流量趨勢（四項指標統一折線圖）</div>
+            <div class="chart-legend">
+              ${allSeries.map((s) => `
+                <label class="legend-item">
+                  <input type="checkbox" data-hseries="${s.key}" ${state.hourlySeriesVisible[s.key] ? 'checked' : ''} />
+                  <span class="legend-swatch" style="background:${s.color};"></span>
+                  <span>${s.name}</span>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+          ${renderSvgLineChart(hLabels, activeSeries)}
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">已登入玩家留存率</div>
+              <div class="panel-note">隔日 (D1)、7 日 (D7)、30 日 (D30) 回訪比例與回流人數</div>
+            </div>
+          </div>
+          <div class="kpi-grid">
+            <div class="mini-stat"><div class="lbl">隔日留存率 (D1)</div><div class="val" style="color:var(--accent);">${pct(d1Hit, d1Base)}</div><div style="font-size:11px;color:var(--text-muted);">${d1Hit} / ${d1Base} 人</div></div>
+            <div class="mini-stat"><div class="lbl">7 日留存率 (D7)</div><div class="val" style="color:var(--green);">${pct(d7Hit, d7Base)}</div><div style="font-size:11px;color:var(--text-muted);">${d7Hit} / ${d7Base} 人</div></div>
+            <div class="mini-stat"><div class="lbl">30 日留存率 (D30)</div><div class="val" style="color:var(--purple);">${pct(d30Hit, d30Base)}</div><div style="font-size:11px;color:var(--text-muted);">${d30Hit} / ${d30Base} 人</div></div>
+            <div class="mini-stat"><div class="lbl">回流玩家數（中斷 ≥7 天再訪）</div><div class="val" style="color:var(--amber);">${winbackCount} 人</div></div>
+          </div>
+          ${renderSvgLineChart(cohortDates.map((d) => d.slice(5)), [{ name: '隔日留存率 (%)', color: '#38bdf8', data: cohortRates }], 180)}
+        </div>
+      `;
+    }
+
+    /* ---------- 04. 遊戲分析 (Gameplay) ---------- */
+    function renderGameplay() {
+      const daily = filterDailyEntries();
+      const modeAgg = {};
+      const aiAgg = {};
+      let puzzleAttempts = 0, puzzleCompletions = 0;
+
+      for (const [, d] of daily) {
+        const g = d.gameplay || {};
+        for (const [mId, m] of Object.entries(g.modes || {})) {
+          modeAgg[mId] = modeAgg[mId] || { started: 0, completed: 0, dur: 0, plies: 0 };
+          modeAgg[mId].started += m.started || 0;
+          modeAgg[mId].completed += m.completed || 0;
+          modeAgg[mId].dur += m.totalDurationMs || 0;
+          modeAgg[mId].plies += m.totalPlies || 0;
+        }
+        for (const [lv, a] of Object.entries(g.ai || {})) {
+          aiAgg[lv] = aiAgg[lv] || { games: 0, wins: 0 };
+          aiAgg[lv].games += a.games || 0;
+          aiAgg[lv].wins += a.playerWins || 0;
+        }
+        const puz = d.puzzle || {};
+        puzzleAttempts += puz.attempts || 0;
+        puzzleCompletions += puz.completions || 0;
+      }
+
+      const modeLabels = {
+        classic_1v1: '雙人排位 1v1',
+        ffa_3p: '三人混戰 FFA',
+        ai: '單機 AI 對戰',
+        custom_room: '好友自訂房'
+      };
+      const modeBars = Object.entries(modeAgg).map(([k, v]) => ({
+        label: modeLabels[k] || k,
+        value: v.completed,
+        displayValue: `${v.completed} 局（平均 ${fmtDuration(v.completed > 0 ? v.dur / v.completed : 0)}）`
+      })).sort((a, b) => b.value - a.value);
+
+      const aiLevels = ['lv1', 'lv2', 'lv3', 'lv4', 'lv5', 'lv6'];
+      const aiBars = aiLevels.map((lv) => {
+        const item = aiAgg[lv] || { games: 0, wins: 0 };
+        return {
+          label: `AI 難度 ${lv.toUpperCase()}`,
+          value: item.games,
+          displayValue: `${item.games} 場 ｜ 玩家勝率 ${pct(item.wins, item.games)}`,
+          color: lv === 'lv6' ? 'var(--amber)' : 'var(--green)'
+        };
+      });
+
+      state.lastCsvRows = [
+        ['模式', '開始局數', '完成局數', '平均對局秒數', '平均回合數'],
+        ...Object.entries(modeAgg).map(([k, v]) => [
+          modeLabels[k] || k,
+          v.started,
+          v.completed,
+          v.completed > 0 ? Math.round(v.dur / v.completed / 1000) : 0,
+          v.completed > 0 ? (v.plies / v.completed).toFixed(1) : 0
+        ])
+      ];
+
+      return `
+        <div class="grid-2">
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">模式使用率與平均對局時間</div></div>
+            ${renderBarList(modeBars)}
+          </div>
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">AI 各難度挑戰次數與玩家勝率</div></div>
+            ${renderBarList(aiBars)}
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">每日解謎參與次數</div>
+            <div class="kpi-val">${puzzleAttempts.toLocaleString()}</div>
+            <div class="kpi-sub">選定區間累計挑戰人次</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">每日解謎完成率</div>
+            <div class="kpi-val" style="color:var(--green);">${pct(puzzleCompletions, puzzleAttempts)}</div>
+            <div class="kpi-sub">成功通關 ${puzzleCompletions} 次</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">線上配對平均等待時間</div>
+            <div class="kpi-val">${state.useDemoData ? '4.8 秒' : '—'}</div>
+            <div class="kpi-sub">配對成功率 ${state.useDemoData ? '96.4%' : '依實際對局統計'}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ---------- 05. 段位分析 (Ranked & Elo) ---------- */
+    function renderRanked() {
+      const mKey = state.rankedMode;
+      const tiers = ['青銅', '白銀', '黃金', '白金', '鑽石', '大師', '宗師'];
+      const players = getMergedPlayers();
+
+      const tierStats = {};
+      for (const t of tiers) tierStats[t] = { count: 0, wins: 0, games: 0 };
+
+      for (const p of players) {
+        const r = mKey === 'classic_1v1' ? p.rank1v1 : p.rank3p;
+        const t = tiers.includes(r?.currentTier) ? r.currentTier : '青銅';
+        const mStat = p.byMode?.[mKey] || { games: 0, wins: 0 };
+        tierStats[t].count += 1;
+        tierStats[t].wins += mStat.wins || 0;
+        tierStats[t].games += mStat.games || 0;
+      }
+
+      const daily = filterDailyEntries();
+      const flowCounts = {};
+      for (const [, d] of daily) {
+        const flows = d.rankFlow?.[mKey] || {};
+        for (const [fk, cnt] of Object.entries(flows)) {
+          flowCounts[fk] = (flowCounts[fk] || 0) + cnt;
+        }
+      }
+
+      const distBars = tiers.map((t) => ({
+        label: t,
+        value: tierStats[t].count,
+        displayValue: `${tierStats[t].count} 人 (${pct(tierStats[t].count, players.length)})`,
+        color: t === '宗師' ? 'var(--amber)' : 'var(--accent)'
+      }));
+
+      const flowEntries = Object.entries(flowCounts).sort((a, b) => b[1] - a[1]);
+
+      state.lastCsvRows = [
+        ['模式', '段位', '目前人數', '平均勝率'],
+        ...tiers.map((t) => [
+          mKey === 'classic_1v1' ? '雙人排位' : '三人混戰',
+          t,
+          tierStats[t].count,
+          pct(tierStats[t].wins, tierStats[t].games)
+        ])
+      ];
+
+      return `
+        <div class="panel-header" style="margin-bottom:14px;">
+          <div style="display:flex;gap:8px;">
+            <button class="btn ${mKey === 'classic_1v1' ? 'btn-active' : ''}" data-rmode="classic_1v1">雙人排位 1v1</button>
+            <button class="btn ${mKey === 'ffa_3p' ? 'btn-active' : ''}" data-rmode="ffa_3p">三人混戰 FFA</button>
+          </div>
+          <span class="panel-note">雙人與三人排位完全獨立統計</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">段位分布（目前在籍人數）</div></div>
+            ${renderBarList(distBars)}
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">段位移動流向（晉升與下降）</div></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>段位移動路徑</th><th>發生次數</th></tr></thead>
+                <tbody>
+                  ${flowEntries.length === 0 ? `<tr><td colspan="2" style="text-align:center;color:var(--text-muted);padding:24px;">選定區間尚無段位升降級移動</td></tr>` : flowEntries.map(([fk, cnt]) => `
+                    <tr>
+                      <td>${esc(fk.replace('_to_', '  →  '))}</td>
+                      <td><strong>${cnt}</strong> 次</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header"><div class="panel-title">各段位勝率與人數明細</div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>段位</th><th>目前人數</th><th>佔全體比例</th><th>該段位玩家平均勝率</th></tr></thead>
+              <tbody>
+                ${tiers.map((t) => `
+                  <tr>
+                    <td><strong>${t}</strong></td>
+                    <td>${tierStats[t].count} 人</td>
+                    <td>${pct(tierStats[t].count, players.length)}</td>
+                    <td>${pct(tierStats[t].wins, tierStats[t].games)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ---------- 06. 商店分析 (Shop & Economy) ---------- */
+    function renderShop() {
+      const daily = filterDailyEntries();
+      let totalEarned = 0, totalSpend = 0;
+      const itemMap = {};
+
+      for (const [, d] of daily) {
+        const s = d.shop || {};
+        totalEarned += s.totalEarned || 0;
+        totalSpend += s.totalSpend || 0;
+        for (const [itemId, it] of Object.entries(s.items || {})) {
+          itemMap[itemId] = itemMap[itemId] || { previews: 0, purchases: 0 };
+          itemMap[itemId].previews += it.previews || 0;
+          itemMap[itemId].purchases += it.purchases || 0;
+        }
+      }
+
+      const players = getMergedPlayers();
+      const totalSupply = players.reduce((acc, p) => acc + (p.coins || 0), 0);
+
+      // 六大造型類別裝備率統計
+      const cats = [
+        { key: 'piece', label: '棋子造型' },
+        { key: 'fade', label: '消失特效' },
+        { key: 'winBeam', label: '勝利光束' },
+        { key: 'frame', label: '名牌框' },
+        { key: 'board', label: '棋盤主題' },
+        { key: 'sfx', label: '音效包' }
+      ];
+      const catBars = cats.map((c) => {
+        const equippedCount = players.filter((p) => p.equippedCosmetics?.[c.key] && p.equippedCosmetics[c.key] !== 'default').length;
+        return {
+          label: c.label,
+          value: equippedCount,
+          displayValue: `${equippedCount} 人裝備 (${pct(equippedCount, players.length)})`,
+          color: 'var(--purple)'
+        };
+      });
+
+      const itemRows = Object.entries(itemMap).sort((a, b) => b[1].purchases - a[1].purchases);
+
+      state.lastCsvRows = [
+        ['商品ID', '預覽次數', '購買次數', '預覽後購買率'],
+        ...itemRows.map(([id, v]) => [id, v.previews, v.purchases, pct(v.purchases, v.previews)])
+      ];
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">全體金幣發行（區間收入）</div>
+            <div class="kpi-val" style="color:var(--green);">+${totalEarned.toLocaleString()}</div>
+            <div class="kpi-sub">對局、任務與每日解謎產出</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">全體金幣回收（區間支出）</div>
+            <div class="kpi-val" style="color:var(--red);">-${totalSpend.toLocaleString()}</div>
+            <div class="kpi-sub">商店造型消費總額</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">全體玩家目前持有總量</div>
+            <div class="kpi-val" style="color:#fbbf24;">${totalSupply.toLocaleString()}</div>
+            <div class="kpi-sub">人均持有 ${players.length > 0 ? Math.round(totalSupply / players.length).toLocaleString() : 0} 金幣</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">六大造型類別使用率（非預設裝備比例）</div></div>
+            ${renderBarList(catBars)}
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header"><div class="panel-title">商品熱門程度與預覽轉化率</div></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>商品 ID</th><th>預覽次數</th><th>購買次數</th><th>購買率</th></tr></thead>
+                <tbody>
+                  ${itemRows.length === 0 ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px;">選定區間尚無商店預覽與購買紀錄</td></tr>` : itemRows.map(([id, v]) => `
+                    <tr>
+                      <td><strong>${esc(id)}</strong></td>
+                      <td>${v.previews}</td>
+                      <td>${v.purchases}</td>
+                      <td><span class="badge badge-blue">${pct(v.purchases, v.previews)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ---------- 07. 系統紀錄 (System Health) ---------- */
+    function renderSystem() {
+      const daily = filterDailyEntries();
+      let disconnects = 0, reconnOk = 0, reconnFail = 0, syncFails = 0;
+
+      const dLabels = [];
+      const discSeries = [];
+      const syncSeries = [];
+
+      for (const [dateKey, d] of daily) {
+        const s = d.system || {};
+        disconnects += s.disconnect || 0;
+        reconnOk += s.reconnect_success || 0;
+        reconnFail += s.reconnect_fail || 0;
+        syncFails += s.cloud_sync_fail || 0;
+
+        dLabels.push(dateKey.slice(5));
+        discSeries.push(s.disconnect || 0);
+        syncSeries.push(s.cloud_sync_fail || 0);
+      }
+
+      const reconnTotal = reconnOk + reconnFail;
+      const { start, end } = getActiveDateBounds();
+      const rawEvents = Object.values(state.raw.events || {})
+        .filter((ev) => {
+          if (!ev || !ev.ts) return false;
+          const dt = new Date(ev.ts + 8 * 3600 * 1000).toISOString().slice(0, 10);
+          return dt >= start && dt <= end;
+        })
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 50);
+
+      state.lastCsvRows = [
+        ['發生時間', '異常類型', '模式', '玩家UID', '詳細摘要'],
+        ...rawEvents.map((ev) => [fmtTime(ev.ts), ev.type, ev.modeId || '—', ev.uid || 'anon', ev.detail || ''])
+      ];
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">對局異常結束 / 連線中斷次數</div>
+            <div class="kpi-val" style="color:var(--amber);">${disconnects}</div>
+            <div class="kpi-sub">選定區間累計中斷事件</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">重新連線成功率</div>
+            <div class="kpi-val" style="color:var(--green);">${reconnTotal > 0 ? pct(reconnOk, reconnTotal) : '100.0%'}</div>
+            <div class="kpi-sub">成功 ${reconnOk} 次 / 失敗 ${reconnFail} 次</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">雲端資料同步失敗次數</div>
+            <div class="kpi-val" style="color:${syncFails > 0 ? 'var(--red)' : 'var(--text-main)'};">${syncFails}</div>
+            <div class="kpi-sub">Firebase 讀寫異常計數</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header"><div class="panel-title">系統異常趨勢（橘線：連線中斷 ｜ 紅線：雲端同步失敗）</div></div>
+          ${renderSvgLineChart(dLabels, [
+            { name: '連線中斷次數', color: '#f59e0b', data: discSeries },
+            { name: '雲端同步失敗', color: '#ef4444', data: syncSeries }
+          ], 190)}
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title">最近異常原始紀錄（最多顯示最新 50 筆）</div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>發生時間</th><th>異常類型</th><th>模式</th><th>玩家 UID</th><th>摘要訊息</th></tr></thead>
+              <tbody>
+                ${rawEvents.length === 0 ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:24px;">選定區間無異常紀錄</td></tr>` : rawEvents.map((ev) => `
+                  <tr>
+                    <td style="white-space:nowrap;font-size:12px;">${fmtTime(ev.ts)}</td>
+                    <td><span class="badge badge-red">${esc(ev.type)}</span></td>
+                    <td>${esc(ev.modeId || '—')}</td>
+                    <td style="font-family:monospace;font-size:12px;">${esc((ev.uid || 'anon').slice(0, 12))}</td>
+                    <td style="color:var(--text-sub);">${esc(ev.detail || '—')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ---------- 畫面渲染與事件綁定 ---------- */
+    const pageTitles = {
+      overview: '01. 總覽',
+      players: '02. 玩家資料（僅限已登入玩家）',
+      traffic: '03. 流量分析',
+      gameplay: '04. 遊戲分析',
+      ranked: '05. 段位分析',
+      shop: '06. 商店分析',
+      system: '07. 系統紀錄'
+    };
+
+    function renderCurrentPage() {
+      document.getElementById('view-title').textContent = pageTitles[state.page] || '';
+      const main = document.getElementById('main-view');
+
+      if (state.page === 'overview') main.innerHTML = renderOverview();
+      else if (state.page === 'players') main.innerHTML = renderPlayers();
+      else if (state.page === 'traffic') main.innerHTML = renderTraffic();
+      else if (state.page === 'gameplay') main.innerHTML = renderGameplay();
+      else if (state.page === 'ranked') main.innerHTML = renderRanked();
+      else if (state.page === 'shop') main.innerHTML = renderShop();
+      else if (state.page === 'system') main.innerHTML = renderSystem();
+
+      // 綁定頁面內動態事件
+      const searchEl = document.getElementById('player-search-input');
+      if (searchEl) {
+        searchEl.oninput = (e) => {
+          state.playerSearch = e.target.value;
+          renderCurrentPage();
+        };
+      }
+      const sortEl = document.getElementById('player-sort-select');
+      if (sortEl) {
+        sortEl.onchange = (e) => {
+          state.playerSort = e.target.value;
+          renderCurrentPage();
+        };
+      }
+      document.querySelectorAll('tr.clickable[data-uid]').forEach((tr) => {
+        tr.onclick = () => openPlayerDrawer(tr.dataset.uid);
+      });
+      document.querySelectorAll('[data-hseries]').forEach((cb) => {
+        cb.onchange = (e) => {
+          state.hourlySeriesVisible[cb.dataset.hseries] = e.target.checked;
+          renderCurrentPage();
+        };
+      });
+      document.querySelectorAll('[data-rmode]').forEach((btn) => {
+        btn.onclick = () => {
+          state.rankedMode = btn.dataset.rmode;
+          renderCurrentPage();
+        };
+      });
+    }
+
+    // 導覽列切換
+    document.querySelectorAll('.nav-item').forEach((item) => {
+      item.onclick = () => {
+        document.querySelectorAll('.nav-item').forEach((n) => n.classList.remove('active'));
+        item.classList.add('active');
+        state.page = item.dataset.page;
+        renderCurrentPage();
+      };
+    });
+
+    // 日期篩選切換
+    document.querySelectorAll('.date-pill').forEach((pill) => {
+      pill.onclick = () => {
+        document.querySelectorAll('.date-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+        state.range = pill.dataset.range;
+        const box = document.getElementById('custom-date-box');
+        if (state.range === 'custom') {
+          box.classList.add('show');
+        } else {
+          box.classList.remove('show');
+          renderCurrentPage();
+        }
+      };
+    });
+
+    document.getElementById('btn-apply-custom').onclick = () => {
+      state.customStart = document.getElementById('date-start').value;
+      state.customEnd = document.getElementById('date-end').value;
+      renderCurrentPage();
+    };
+
+    document.getElementById('btn-refresh').onclick = () => loadAllData();
+
+    document.getElementById('btn-demo-toggle').onclick = (e) => {
+      state.useDemoData = !state.useDemoData;
+      e.target.textContent = state.useDemoData ? '切回真實雲端數據' : '載入模擬展示數據';
+      e.target.classList.toggle('btn-active', state.useDemoData);
+      loadAllData();
+    };
+
+    // 統一 CSV 匯出（含 UTF-8 BOM 防亂碼）
+    document.getElementById('btn-export-csv').onclick = () => {
+      const rows = state.lastCsvRows || [];
+      if (!rows.length) return;
+      const csvText = '\uFEFF' + rows.map((r) =>
+        r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
+      ).join('\n');
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `admin_${state.page}_${getTwDateStr(0)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    // 點擊抽屜背景關閉
+    document.getElementById('player-drawer').onclick = (e) => {
+      if (e.target.id === 'player-drawer') {
+        e.target.classList.remove('open');
+        state.drawerUid = null;
+      }
+    };
+
+    /* ---------- 模擬展示數據產生器（僅在手動切換展示模式時啟用） ---------- */
+    function buildDemoDataset() {
+      const today = getTwDateStr(0);
+      const yest = getTwDateStr(-1);
+      const hourly = {};
+      for (let h = 8; h <= 22; h++) {
+        const hh = String(h).padStart(2, '0');
+        hourly[`${today}_${hh}`] = {
+          visitors: 12 + (h % 5) * 7,
+          onlinePeak: 6 + (h % 4) * 3,
+          gamesStarted: 18 + (h % 6) * 8,
+          gamesCompleted: 15 + (h % 6) * 7
+        };
+      }
+      return {
+        daily: {
+          [yest]: {
+            traffic: { uniqueVisitors: 84, signedInVisitors: 39, anonVisitors: 45, sessions: 132, newVisitors: 22, returningVisitors: 62, totalStayMs: 49200000, gameStartedSessions: 108 },
+            gameplay: { modes: { classic_1v1: { started: 95, completed: 88, totalDurationMs: 14200000, totalPlies: 1580 }, ffa_3p: { started: 64, completed: 59, totalDurationMs: 11800000, totalPlies: 1240 } }, ai: { lv1: { games: 15, playerWins: 14 }, lv4: { games: 28, playerWins: 16 }, lv6: { games: 34, playerWins: 7 } } },
+            puzzle: { attempts: 46, completions: 33 },
+            rankFlow: { classic_1v1: { '白銀_to_黃金': 6, '黃金_to_白金': 3, '黃金_to_白銀': 2 }, ffa_3p: { '青銅_to_白銀': 8, '白銀_to_黃金': 4 } },
+            shop: { totalEarned: 8400, totalSpend: 5200, items: { 'neon_cyan_piece': { previews: 42, purchases: 11 }, 'galaxy_board': { previews: 31, purchases: 6 } } },
+            system: { disconnect: 3, reconnect_success: 2, reconnect_fail: 1, cloud_sync_fail: 0 }
+          },
+          [today]: {
+            traffic: { uniqueVisitors: 96, signedInVisitors: 44, anonVisitors: 52, sessions: 158, newVisitors: 27, returningVisitors: 69, totalStayMs: 58400000, gameStartedSessions: 131 },
+            gameplay: { modes: { classic_1v1: { started: 112, completed: 104, totalDurationMs: 16800000, totalPlies: 1890 }, ffa_3p: { started: 78, completed: 72, totalDurationMs: 14100000, totalPlies: 1510 }, ai: { started: 54, completed: 51, totalDurationMs: 6100000, totalPlies: 820 } }, ai: { lv1: { games: 12, playerWins: 11 }, lv2: { games: 18, playerWins: 14 }, lv3: { games: 22, playerWins: 13 }, lv4: { games: 31, playerWins: 15 }, lv5: { games: 26, playerWins: 8 }, lv6: { games: 41, playerWins: 6 } } },
+            puzzle: { attempts: 58, completions: 41 },
+            rankFlow: { classic_1v1: { '白銀_to_黃金': 9, '黃金_to_白金': 4, '白金_to_鑽石': 1 }, ffa_3p: { '白銀_to_黃金': 7, '黃金_to_白銀': 3 } },
+            shop: { totalEarned: 9650, totalSpend: 6800, items: { 'neon_cyan_piece': { previews: 55, purchases: 16 }, 'galaxy_board': { previews: 38, purchases: 9 }, 'laser_win_beam': { previews: 29, purchases: 5 } } },
+            system: { disconnect: 2, reconnect_success: 2, reconnect_fail: 0, cloud_sync_fail: 0 }
+          }
+        },
+        hourly,
+        players: {
+          '9iYNXC2kZhRp6NV6PrKD7I9Hdr32': {
+            profile: { nickname: '主辦者 (Admin)', firstSeenDate: yest, lastSeenTs: Date.now() - 120000, totalPlayMs: 14400000, activeDays: { [yest]: 3, [today]: 4 } },
+            stats: { totalGames: 48, wins: 34, losses: 11, draws: 3, totalDurationMs: 7800000, totalPlies: 860, totalMoveMs: 1420000, totalMoveCount: 430, currentStreak: 4, maxStreak: 9, aiScoreSum: 2560, aiScoreCount: 30, aiMaxScore: 94.5, byMode: { classic_1v1: { games: 30, wins: 22 }, ffa_3p: { games: 18, wins: 12 } } },
+            rank: { classic_1v1: { currentTier: '鑽石', peakTier: '鑽石', currentScore: 1680 }, ffa_3p: { currentTier: '白金', peakTier: '鑽石', currentScore: 1520 } },
+            economy: { totalEarned: 4200, totalSpent: 1800, purchasedItems: { neon_cyan_piece: 1, galaxy_board: 1 } },
+            puzzle: { attempts: 12, completions: 11 }
+          },
+          'demo_player_002': {
+            profile: { nickname: '棋盤魔術師', firstSeenDate: yest, lastSeenTs: Date.now() - 900000, totalPlayMs: 9200000, activeDays: { [yest]: 2, [today]: 2 } },
+            stats: { totalGames: 32, wins: 18, losses: 12, draws: 2, totalDurationMs: 5100000, totalPlies: 540, totalMoveMs: 1100000, totalMoveCount: 270, currentStreak: 2, maxStreak: 5, aiScoreSum: 1580, aiScoreCount: 20, aiMaxScore: 88.0, byMode: { classic_1v1: { games: 20, wins: 12 }, ffa_3p: { games: 12, wins: 6 } } },
+            rank: { classic_1v1: { currentTier: '黃金', peakTier: '白金', currentScore: 1390 }, ffa_3p: { currentTier: '白銀', peakTier: '黃金', currentScore: 1240 } },
+            economy: { totalEarned: 2600, totalSpent: 1200, purchasedItems: { laser_win_beam: 1 } },
+            puzzle: { attempts: 8, completions: 5 }
+          }
+        },
+        users: {
+          '9iYNXC2kZhRp6NV6PrKD7I9Hdr32': { coins: 2400, equippedCosmetics: { piece: 'neon_cyan_piece', board: 'galaxy_board' }, ownedCosmetics: { piece: ['default', 'neon_cyan_piece'], board: ['default', 'galaxy_board'] } },
+          'demo_player_002': { coins: 1400, equippedCosmetics: { winBeam: 'laser_win_beam' }, ownedCosmetics: { winBeam: ['default', 'laser_win_beam'] } }
+        },
+        events: {
+          ev1: { type: 'sys_disconnect', ts: Date.now() - 3600000, modeId: 'ffa_3p', uid: 'demo_player_002', detail: '行動網路切換導致 WebSocket 短暫中斷，已於 3.2 秒內自動重連' }
+        }
+      };
+    }
+  </script>
+</body>
+</html>
