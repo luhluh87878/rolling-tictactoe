@@ -1,6 +1,10 @@
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
- * 版本：v3.8.1（整合宗師 Lv6 確定性搜尋逾時保護、貝氏先驗平滑勝率曲線與完整覆盤對接）
+ * 版本：v3.9.0
+ * - 統一讀取 CONFIG.APP.version，同步 Worker 與 PWA 快取版本
+ * - Worker 載入或執行失敗時顯示明確錯誤提示條，杜絕靜默退化
+ * - 新增好友房號一鍵複製與可選取樣式、iOS 輸入框屬性優化
+ * - 放寬 Lv6 確定性節點搜尋熔斷時間，確保完整算滿 11 半手
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -79,7 +83,7 @@ import {
 import { initHub, mountHub, unmountHub } from './hub.js';
 
 const STORAGE_CLEAN_VIEW = 'fifo5x5_clean_view';
-const APP_VER = '3.8.1';
+const APP_VER = CONFIG.APP.version;
 
 let activeTab = 'play';
 let lobbyModeId = 'classic_1v1';
@@ -118,6 +122,40 @@ function renderStarsText(stars) {
 function syncMuteIcon() {
   const muteBtn = document.getElementById('btn-top-mute');
   if (muteBtn) muteBtn.textContent = getAudioSettings().muted ? '🔇' : '🔊';
+}
+
+function showWorkerErrorBanner(detail) {
+  const bar = document.getElementById('fatal-error-bar');
+  const txt = document.getElementById('fatal-error-text');
+  if (bar && txt) {
+    txt.textContent = `AI 運算引擎異常（已切換簡易備援）：${detail || '請重新整理頁面'}`;
+    bar.classList.remove('hidden');
+  }
+}
+
+async function copyTextToClipboard(text) {
+  const str = String(text || '').trim();
+  if (!str) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(str);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 /* ---------- 同步更新頂部狀態列與主題音效 ---------- */
@@ -161,7 +199,6 @@ function getConsecutiveLossesForMode(user, modeId) {
 }
 
 function computePriorWinRate(modeId, aiLevel, score, cal) {
-  // 雙人目標勝率 50%、三人混戰理論均等勝率 33.3%
   const targetWr = modeId === 'ffa_3p' ? (1 / 3) : 0.50;
   const ratio = (1 - targetWr) / targetWr;
 
@@ -201,7 +238,6 @@ function getPosteriorWinRate(modeId, aiLevel, score, cal) {
     if (g <= 0) continue;
     const w = Math.max(0, Number(rec.wins) || 0);
     const d = Math.max(0, Number(rec.draws) || 0);
-    // 和局折算為目標勝率等值貢獻，避免持久和局拉低評估
     const effWins = w + targetWr * d;
     weightedGames += weight * g;
     weightedWins += weight * effWins;
@@ -256,7 +292,6 @@ function pickDynamicAiFillLevel(modeId) {
     }
   }
 
-  // 防挫敗保護：近期 2 連敗以上自動降 1 階（最低保底 Lv3 進階），且關閉探針抽樣
   const loseStreak = getConsecutiveLossesForMode(user, modeId);
   if (loseStreak >= 2) {
     if (level === 'lv5') level = 'lv4';
@@ -264,7 +299,6 @@ function pickDynamicAiFillLevel(modeId) {
     return level;
   }
 
-  // ε-greedy 10% 鄰近難度探針抽樣，持續為高一階難度累積實戰勝率樣本
   if (Math.random() < PROBE_EPSILON) {
     if (level === 'lv3') level = 'lv4';
     else if (level === 'lv4') level = 'lv5';
@@ -273,7 +307,7 @@ function pickDynamicAiFillLevel(modeId) {
   return level;
 }
 
-/* ---------- 50 分刻度 AI 勝率數線匿名統計埋點（同步更新本地快取） ---------- */
+/* ---------- 50 分刻度 AI 勝率數線匿名統計埋點 ---------- */
 function recordAiMatchTelemetry(modeId, aiProfile, isWin, isDraw) {
   const db = activeFirebase?.db;
   const user = getCurrentUser();
@@ -285,7 +319,6 @@ function recordAiMatchTelemetry(modeId, aiProfile, isWin, isDraw) {
   const scoreBucket = Math.floor(Math.max(0, score) / bucketSize) * bucketSize;
   const bucketKey = String(scoreBucket);
 
-  // 即時更新本地快取，確保同工作階段下一場立即反映最新戰績
   cloudAiWinrates[modeId] = cloudAiWinrates[modeId] || {};
   cloudAiWinrates[modeId][aiProfile] = cloudAiWinrates[modeId][aiProfile] || {};
   const localRec = cloudAiWinrates[modeId][aiProfile][bucketKey] || { games: 0, wins: 0, draws: 0 };
@@ -626,7 +659,6 @@ async function triggerLocalMatchSummary(extraReason = '') {
     const isAiFill = Boolean(session.isAiFill);
     const aiLabel = CONFIG.AI_PROFILES?.[session.aiProfile]?.label || session.aiProfile.toUpperCase();
 
-    // 寫入 50 分刻度勝率數線匿名統計並同步本地快取
     recordAiMatchTelemetry(session.modeId, session.aiProfile, isWin, isDraw);
 
     let aiFillCoins = 0;
@@ -687,15 +719,17 @@ async function triggerLocalMatchSummary(extraReason = '') {
   }
 }
 
-/* ---------- Worker 封裝（支援進度事件自動續期防逾時） ---------- */
+/* ---------- Worker 封裝（支援進度事件自動續期防逾時，失敗時顯性提示） ---------- */
 function initWorker() {
   try {
     aiWorker = new Worker(`./js/worker.js?v=${APP_VER}`, { type: 'module' });
     workerHealthy = true;
 
     aiWorker.onerror = (err) => {
-      console.warn('[App] Worker runtime error, switching to fallback AI:', err);
+      const detail = err?.message || 'Worker 腳本載入或語法錯誤';
+      console.error('[App] Worker runtime error:', err);
       workerHealthy = false;
+      showWorkerErrorBanner(detail);
       for (const [, entry] of pendingWorkerReqs) {
         clearTimeout(entry.timer);
         entry.reject(new Error('worker_error'));
@@ -726,8 +760,9 @@ function initWorker() {
 
     aiWorker.postMessage({ reqId: ++workerReqSeq, type: 'INIT', payload: { sessionId: workerSessionId } });
   } catch (err) {
-    console.warn('[App] Web Worker unavailable:', err);
+    console.error('[App] Web Worker unavailable:', err);
     workerHealthy = false;
+    showWorkerErrorBanner(err?.message || '瀏覽器不支援 Web Worker');
   }
 }
 
@@ -1153,7 +1188,18 @@ function renderArenaControls() {
       if (!seats[i] || !seats[i].uid) seatBtns.push(`<button type="button" class="btn-secondary btn-sm" data-claim-seat="${i}">入座 ${i + 1}</button>`);
     }
     const isFinished = session.roomData?.meta?.status === 'finished';
-    el.innerHTML = `<span class="arena-mode-badge">房號：${session.roomId}</span>${seatBtns.join('')}${summaryBtnHtml}${isFinished && session.mySeat >= 0 ? `<button type="button" class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}`;
+    el.innerHTML = `
+      <span class="arena-mode-badge room-code-selectable">房號：${escapeHtml(session.roomId)}</span>
+      <button type="button" class="btn-secondary btn-xs" id="btn-copy-room-code">複製房號</button>
+      ${seatBtns.join('')}
+      ${summaryBtnHtml}
+      ${isFinished && session.mySeat >= 0 ? `<button type="button" class="btn-primary btn-sm" id="btn-custom-restart">原地再戰</button>` : ''}
+    `;
+    el.querySelector('#btn-copy-room-code')?.addEventListener('click', async () => {
+      playSfx('ui_click');
+      const ok = await copyTextToClipboard(session.roomId);
+      showToast(ok ? `已複製房號：${session.roomId}` : `房號為 ${session.roomId}，請手動複製`);
+    });
     el.querySelectorAll('[data-claim-seat]').forEach(b => { b.onclick = () => claimCustomSeat(Number(b.dataset.claimSeat)); });
     el.querySelector('#btn-reopen-summary')?.addEventListener('click', () => showMatchSummaryModal(session.lastSummary));
     el.querySelector('#btn-custom-restart')?.addEventListener('click', () => restartCustomRoom());
@@ -1281,9 +1327,8 @@ async function triggerLocalAiTurnIfNeeded() {
   const expectedTurn = currentSessionRef.state.turn;
   const expectedPly = currentSessionRef.state.ply;
   const profileCfg = CONFIG.AI_PROFILES?.[session.aiProfile] || CONFIG.AI_PROFILES.lv2;
-  // 宗師 Lv6 採用固定節點上限（maxNodes: 24000），給予充足熔斷時間避免在低速裝置提前降級
-  const aiBudget = profileCfg.maxNodes > 0 ? 4600 : (profileCfg.timeBudgetMs || 500);
-  const timeoutLimit = Math.max(1800, aiBudget + 900);
+  const aiBudget = profileCfg.maxNodes > 0 ? 9000 : (profileCfg.timeBudgetMs || 500);
+  const timeoutLimit = Math.max(2000, aiBudget + 1000);
   const thinkStartAt = performance.now();
   let chosenMove = -1;
 
@@ -1299,7 +1344,6 @@ async function triggerLocalAiTurnIfNeeded() {
     chosenMove = computeFallbackAiMove(currentSessionRef.state);
   }
 
-  // 擬真思考節奏（棋鐘充裕時補足自然反應時間，避免瞬移落子）
   const activeSeat = expectedTurn - 1;
   const remainClock = currentSessionRef.localClocks?.[activeSeat] ?? 10000;
   const minDelay = remainClock > 5000 ? (profileCfg.thinkDelayMs?.[0] || 280) : 80;
@@ -1935,7 +1979,6 @@ function bindFirebaseServices(fb, isReconnect = false) {
   firebaseBound = true;
   activeFirebase = fb;
 
-  // 非阻塞讀取雲端校準門檻與各分段 AI 勝率曲線（貝氏平滑基準）
   fb.db.ref('config/aiThresholds').once('value').then((snap) => {
     if (snap.exists() && typeof snap.val() === 'object') {
       cloudAiThresholds = snap.val();
@@ -2034,7 +2077,7 @@ function bindFirebaseServices(fb, isReconnect = false) {
   initHub(fb, {
     getServerNow,
     requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 18000).then(r => r?.report),
+      sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 25000).then(r => r?.report),
     cancelPostAnalysis: cancelWorkerAll,
     getCleanView: () => cleanView,
     onCleanViewChange: (val) => {
@@ -2179,14 +2222,19 @@ async function bootstrap() {
       <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
       <button type="button" class="btn-primary btn-lg" id="btn-modal-create-room" style="margin-bottom:10px;">建立新房間 (${CONFIG.MODES[lobbyModeId].label})</button>
       <div style="display:flex;gap:6px;">
-        <input type="text" id="input-room-code" maxlength="6" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
+        <input type="text" id="input-room-code" maxlength="6" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="輸入 6 位房號" style="flex:1;text-transform:uppercase;"/>
         <button type="button" class="btn-secondary" id="btn-modal-join-room">加入</button>
       </div>
     `);
     document.getElementById('btn-modal-create-room').onclick = async () => {
       const r = await createCustomRoom(lobbyModeId);
-      if (r.ok) { closeModal(); showToast(`已建立房間：${r.roomCode}`); }
-      else showToast('離線狀態無法建立房間');
+      if (r.ok) {
+        closeModal();
+        const copied = await copyTextToClipboard(r.roomCode);
+        showToast(copied ? `已建立房間：${r.roomCode}（已自動複製）` : `已建立房間：${r.roomCode}`);
+      } else {
+        showToast('離線狀態無法建立房間');
+      }
     };
     document.getElementById('btn-modal-join-room').onclick = async () => {
       const r = await joinCustomRoom(document.getElementById('input-room-code').value);
@@ -2219,7 +2267,7 @@ async function bootstrap() {
     initHub(null, {
       getServerNow,
       requestPostAnalysis: ({ modeId, h, targetPlayer, onProgress }) =>
-        sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 18000).then(r => r?.report),
+        sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 25000).then(r => r?.report),
       cancelPostAnalysis: cancelWorkerAll,
       getCleanView: () => cleanView,
       onCleanViewChange: (val) => {
