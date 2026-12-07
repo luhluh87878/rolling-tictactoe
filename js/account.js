@@ -283,6 +283,20 @@ export async function initAccount(firebaseServices = null) {
       }
 
       currentUid = fbUser.uid;
+      if (fbUser.isAnonymous) {
+        userData = createDefaultUserNode(currentUid, true);
+        notifyStore(['*']);
+        if (!resolved) {
+          resolved = true;
+          resolve(userData);
+        }
+        return;
+      }
+
+      userRef = fbDb.ref(`users/${currentUid}`);
+
+      await ensureUserNodeExists(currentUid, false);
+
       userRef = fbDb.ref(`users/${currentUid}`);
 
       await ensureUserNodeExists(currentUid, fbUser.isAnonymous);
