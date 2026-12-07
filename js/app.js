@@ -1,9 +1,9 @@
-
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
  * - Worker 載入或執行失敗時顯示明確錯誤提示條，杜絕靜默退化
  * - 新增好友房號一鍵複製與可選取樣式、iOS 輸入框屬性優化
  * - 整合管理者觀察中心統一事件埋點（流量、落子耗時、電腦評分、段位移動與系統異常）
+ * - 單機 AI 與排位補位 AI 皆保留完整棋譜供雙方覆盤糾正，且不計入平均評分與排位統計
  */
 
 /* 優先攔截 iOS Safari / WebKit 切換背景時拋出的 IndexedDB 良性時序警告 */
@@ -186,8 +186,16 @@ function finalizeTeleMatch({ result, totalPlies = 0, engineModeId = 'classic_1v1
     aiAccuracy: null
   }).catch(() => {});
 
-  // 有效對局（至少 4 手且具備棋譜字串）於背景靜默呼叫 Worker 計算電腦評分
-  if (totalPlies >= 4 && typeof h === 'string' && h.length >= 4 && aiWorker && workerHealthy) {
+  // 僅針對有效真人線上對局（排除單機 AI 與同機練習）於背景靜默呼叫 Worker 計算電腦評分
+  if (
+    modeId !== 'ai' &&
+    modeId !== 'passplay' &&
+    totalPlies >= 4 &&
+    typeof h === 'string' &&
+    h.length >= 4 &&
+    aiWorker &&
+    workerHealthy
+  ) {
     const scoreKey = `${engineModeId}_${h}_${targetPlayer}`;
     if (!scoredHistoryKeys.has(scoreKey)) {
       scoredHistoryKeys.add(scoreKey);
@@ -274,7 +282,7 @@ function getConsecutiveLossesForMode(user, modeId) {
   const historyObj = user?.history;
   if (!historyObj || typeof historyObj !== 'object') return 0;
   const records = Object.values(historyObj)
-    .filter(r => r && r.mode === modeId)
+    .filter(r => r && r.mode === modeId && !r.isAiMatch)
     .sort((a, b) => (b.ts || 0) - (a.ts || 0));
   let streak = 0;
   for (const rec of records) {
@@ -755,20 +763,24 @@ async function triggerLocalMatchSummary(extraReason = '') {
     });
 
     let aiFillCoins = 0;
+    const matchPrefix = isAiFill ? 'aifill_' : 'localai_';
+    const matchId = `${matchPrefix}${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const winnerCode = st.status === 'won' ? st.winner : 0;
+
+    // 無論是排位補位 AI 或一般單機 AI，一律存入完整棋譜 h 供賽後雙方覆盤糾正
+    const settleRes = await settleMatch({
+      matchId,
+      modeId: session.modeId,
+      matchType: isAiFill ? 'ai_fill' : 'local_ai',
+      h: st.h || '',
+      mySeat: session.mySeat,
+      seats: session.seats,
+      winner: winnerCode,
+      endReason: st.status === 'won' ? 'line' : 'draw',
+      serverNowMs: getServerNow()
+    }).catch(() => null);
+
     if (isAiFill) {
-      const winnerCode = st.status === 'won' ? st.winner : 0;
-      const matchId = `aifill_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const settleRes = await settleMatch({
-        matchId,
-        modeId: session.modeId,
-        matchType: 'ai_fill',
-        h: '',
-        mySeat: session.mySeat,
-        seats: session.seats,
-        winner: winnerCode,
-        endReason: st.status === 'won' ? 'line' : 'draw',
-        serverNowMs: getServerNow()
-      }).catch(() => null);
       aiFillCoins = settleRes?.grantedCoins || 0;
       if (aiFillCoins > 0) {
         trackShopAction({ action: 'earn', itemId: 'ai_fill', price: aiFillCoins }).catch(() => {});
@@ -781,7 +793,7 @@ async function triggerLocalMatchSummary(extraReason = '') {
       subline: `${modeLabel} · ${isAiFill ? `排位補位 (${aiLabel})` : aiLabel} · 第 ${myPlayer} 順位 · 共 ${st.ply} 手${extraReason ? `（${extraReason}）` : ''}`,
       scoreLine: isAiFill ? '排位補位（不增減排位分）' : '單機練習（不增減排位分）',
       coinsEarned: aiFillCoins,
-      extraCoinsNote: isAiFill ? '排位補位完賽獎勵' : '線上排位可賺幣',
+      extraCoinsNote: isAiFill ? '排位補位完賽獎勵' : '可在歷史棋譜雙向覆盤',
       trophies,
       replayLabel: isAiFill ? '重新排位配對' : '再戰一場',
       onReplay: isAiFill
@@ -2267,10 +2279,16 @@ function bindFirebaseServices(fb, isReconnect = false) {
 
   initHub(fb, {
     getServerNow,
-    requestPostAnalysis: async ({ modeId, h, targetPlayer, onProgress }) => {
+    requestPostAnalysis: async ({ modeId, h, targetPlayer, isAiMatch, matchId, onProgress }) => {
       const res = await sendWorkerRequest('ANALYZE_GAME', { modeId, h, targetPlayer }, onProgress, 25000);
       const report = res?.report;
-      if (report?.valid && typeof report.accuracy === 'number' && typeof h === 'string') {
+      const isComputerGame =
+        Boolean(isAiMatch) ||
+        String(matchId || '').startsWith('aifill_') ||
+        String(matchId || '').startsWith('localai_');
+
+      // 只要包含電腦（單機 AI 或排位配到電腦），僅回傳覆盤糾正結果，絕不寫入玩家平均評分
+      if (!isComputerGame && report?.valid && typeof report.accuracy === 'number' && typeof h === 'string') {
         const scoreKey = `${modeId}_${h}_${targetPlayer}`;
         if (!scoredHistoryKeys.has(scoreKey)) {
           scoredHistoryKeys.add(scoreKey);
@@ -2417,7 +2435,7 @@ async function bootstrap() {
     }
   };
 
-    document.getElementById('btn-open-custom').onclick = async () => {
+  document.getElementById('btn-open-custom').onclick = async () => {
     if (!firebaseBound) await tryReconnectFirebase();
     openModal(`
       <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
