@@ -542,6 +542,7 @@
 
   <script type="module">
     import { CONFIG } from './js/config.js';
+    import { COSMETIC_REGISTRY } from './js/cosmetics.js';
 
     const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
 
@@ -553,6 +554,7 @@
       rankedMode: 'classic_1v1',
       playerSearch: '',
       playerSort: 'lastSeen',
+      playerAnomalyOnly: false,
       drawerUid: null,
       drawerTab: 'economy',
       hourlySeriesVisible: { visitors: true, onlinePeak: true, gamesStarted: true, gamesCompleted: true },
@@ -649,6 +651,150 @@
       if (score >= 1200) return '黃金';
       if (score >= 1050) return '白銀';
       return '青銅';
+    }
+
+    /* ---------- 24 條針對性數學／狀態異常偵測引擎 ---------- */
+    function auditPlayerGranular(uNode, cosmeticRegistry = []) {
+      const anomalies = [];
+      const pushHit = (code, detail) => anomalies.push({ code, detail });
+
+      const initScore = CONFIG.RATING?.initialScore ?? 1000;
+      const floorScore = CONFIG.RATING?.floorScore ?? 100;
+      const maxConfigShield = Math.max(0, ...(CONFIG.RATING?.tiers || []).map((t) => t.shieldGames || 0));
+      const futureCutoff = Date.now() + 86_400_000;
+
+      // 1. 雙軌天梯精準檢查 (R01 ~ R12)
+      const rMap = { r_1v1: '雙人', r_3p: '三人' };
+      const parsedR = {};
+
+      for (const [key, label] of Object.entries(rMap)) {
+        const raw = uNode.ratings?.[key];
+        if (!raw || typeof raw !== 'object') {
+          parsedR[key] = { games: 0, wins: 0, maxStreak: 0 };
+          continue;
+        }
+        const score = Number(raw.score ?? initScore);
+        const games = Number(raw.games ?? 0);
+        const wins = Number(raw.wins ?? 0);
+        const losses = Number(raw.losses ?? 0);
+        const draws = Number(raw.draws ?? 0);
+        const shield = Number(raw.shield ?? 0);
+        const streak = Number(raw.streak ?? 0);
+        const maxStreak = Number(raw.maxStreak ?? 0);
+        parsedR[key] = { games, wins, maxStreak };
+
+        if (games === 0 && score !== initScore) pushHit('R01', `${label}零場次卻改動初始分(${score})`);
+        if (games === 0 && shield > 0) pushHit('R02', `${label}零場次卻擁有護盾(${shield})`);
+        if (games === 0 && (streak > 0 || maxStreak > 0)) pushHit('R03', `${label}零場次卻有連勝紀錄`);
+        if (games < 0 || wins < 0 || losses < 0 || draws < 0 || shield < 0) pushHit('R04', `${label}戰績出現負數`);
+        if (wins + losses + draws !== games) pushHit('R05', `${label}勝負平(${wins}/${losses}/${draws})≠總場(${games})`);
+        if (streak > maxStreak) pushHit('R06', `${label}當前連勝(${streak})>最高連勝(${maxStreak})`);
+        if (maxStreak > wins) pushHit('R07', `${label}最高連勝(${maxStreak})>總勝場(${wins})`);
+        if (score > Math.min(5000, initScore + games * 80) || score < Math.max(floorScore, initScore - games * 80)) {
+          pushHit('R08', `${label}積分(${score})超出${games}場物理極限`);
+        }
+        if (games > 0 && wins === 0 && draws === 0 && score > initScore) pushHit('R09', `${label}全敗零和卻高於初始分(${score})`);
+        if (games > 0 && wins === games && score < initScore) pushHit('R10', `${label}100%勝率卻低於初始分(${score})`);
+        if (shield > maxConfigShield) pushHit('R11', `${label}護盾數(${shield})超過段位上限(${maxConfigShield})`);
+      }
+
+      const st = uNode.stats || {};
+      const totalRankedGames = parsedR.r_1v1.games + parsedR.r_3p.games;
+      const totalRankedWins = parsedR.r_1v1.wins + parsedR.r_3p.wins;
+      if (typeof st.firstGames === 'number' && typeof st.secondGames === 'number' && (st.firstGames + st.secondGames === totalRankedGames)) {
+        if ((st.firstWins || 0) + (st.secondWins || 0) !== totalRankedWins) {
+          pushHit('R12', `先後手勝場總和(${(st.firstWins || 0) + (st.secondWins || 0)})≠排位總勝(${totalRankedWins})`);
+        }
+      }
+
+      // 2. 經濟與造型精準檢查 (E01 ~ E07)
+      const w = uNode.wallet || {};
+      const coins = Number(w.coins ?? 0);
+      if (coins < 0) pushHit('E01', `時光幣為負數(${coins})`);
+      if (typeof w.totalEarned === 'number' && coins > w.totalEarned) {
+        pushHit('E02', `餘額(${coins})>歷史總收入(${w.totalEarned})`);
+      }
+      const customCap = CONFIG.ECONOMY?.rewards?.customDailyCap ?? 120;
+      if ((w.customCoinDay?.earned || 0) > customCap) {
+        pushHit('E03', `自訂房單日已領(${w.customCoinDay.earned})>上限(${customCap})`);
+      }
+
+      if (Array.isArray(cosmeticRegistry) && cosmeticRegistry.length > 0) {
+        const itemMap = new Map(cosmeticRegistry.map((c) => [c.id, c]));
+        const inv = w.inventory || {};
+
+        for (const [itemId, flag] of Object.entries(inv)) {
+          if (flag !== true) {
+            pushHit('E04', `背包鍵值型別異常(${itemId}: ${typeof flag})`);
+          }
+        }
+
+        const equipped = uNode.profile?.equipped || {};
+        const achs = uNode.achievements || {};
+        for (const [slot, itemId] of Object.entries(equipped)) {
+          if (!itemId) continue;
+          const def = itemMap.get(itemId);
+          if (!def) continue;
+          if (def.slot !== slot) pushHit('E07', `道具(${itemId})錯置裝備於(${slot})`);
+          if (def.unlockType === 'shop' && inv[itemId] !== true) {
+            pushHit('E05', `未購買卻強行裝備商店造型(${itemId})`);
+          }
+          if (def.unlockType === 'achievement' && !achs[def.achievementId]) {
+            pushHit('E06', `未解鎖成就(${def.achievementId})卻強行裝備(${itemId})`);
+          }
+        }
+      }
+
+      // 3. 每日殘局精準檢查 (P01 ~ P04)
+      const dp = st.dailyPuzzle;
+      if (dp && typeof dp === 'object') {
+        const totalSolved = Number(dp.totalSolved ?? 0);
+        const timedSolved = Number(dp.timedSolved ?? 0);
+        const currentStreak = Number(dp.currentStreak ?? 0);
+        const maxStreak = Number(dp.maxStreak ?? 0);
+        const totalMs = Number(dp.totalClearTimeMs ?? 0);
+        const avgMs = Number(dp.avgClearTimeMs ?? 0);
+
+        if (timedSolved > totalSolved) pushHit('P01', `計時通關(${timedSolved})>總通關(${totalSolved})`);
+        if (maxStreak > totalSolved || currentStreak > maxStreak) pushHit('P02', `殘局連勝(${currentStreak}/${maxStreak})>總通關(${totalSolved})`);
+        if (timedSolved > 0 && Math.abs(avgMs - Math.round(totalMs / timedSolved)) > 2) {
+          pushHit('P03', `殘局平均秒數(${avgMs}ms)與總耗時(${totalMs}ms/${timedSolved})不符`);
+        }
+        if (timedSolved > 0 && totalMs < timedSolved * 100) {
+          pushHit('P04', `殘局總耗時(${totalMs}ms)低於物理下限`);
+        }
+      }
+
+      // 4. 成就與時序因果鎖 (A01 ~ A03)
+      const userAchs = uNode.achievements || {};
+      const bestStreak = Math.max(parsedR.r_1v1.maxStreak, parsedR.r_3p.maxStreak);
+      for (const achDef of CONFIG.ACHIEVEMENTS || []) {
+        if (!userAchs[achDef.id]) continue;
+        const c = achDef.condition || {};
+        if (c.type === 'total_ranked_wins_gte' && totalRankedWins < c.value) {
+          pushHit('A01', `未達${c.value}勝(目前${totalRankedWins})卻解鎖(${achDef.id})`);
+        } else if (c.type === 'max_streak_gte' && bestStreak < c.value) {
+          pushHit('A01', `未達${c.value}連勝(目前${bestStreak})卻解鎖(${achDef.id})`);
+        }
+      }
+
+      if ((uNode.profile?.createdAt || 0) > futureCutoff) {
+        pushHit('A02', '建帳時間為未來時間戳');
+      }
+      for (const [mId, sRec] of Object.entries(uNode.settledMatches || {})) {
+        if ((sRec?.settledAt || 0) > futureCutoff) {
+          pushHit('A02', `結算存根(${mId})時間為未來時間戳`);
+        }
+      }
+
+      for (const [mId, hRec] of Object.entries(uNode.history || {})) {
+        const modePlayers = CONFIG.MODES?.[hRec?.mode]?.players ?? 3;
+        if (typeof hRec?.mySeat === 'number' && (hRec.mySeat < 0 || hRec.mySeat >= modePlayers)) {
+          pushHit('A03', `歷史對局(${mId})座位號(${hRec.mySeat})越界`);
+        }
+      }
+
+      return anomalies;
     }
 
     /* ---------- 權限驗證閘門 ---------- */
@@ -808,14 +954,12 @@
         const uNode = state.raw.users[uid] || {};
         if (!uNode.profile || uNode.profile.isAnon !== false) continue;
 
-
         const prof = pNode.profile || {};
         const st = pNode.stats || {};
         const eco = pNode.economy || {};
         const puz = pNode.puzzle || {};
         const rk = pNode.rank || {};
 
-         // 把原本的 const nickname = prof.nickname || ... 換成這段：
         const realGameName = uNode.profile?.name || uNode.nickname || '';
         const teleName = (prof.nickname && prof.nickname !== '旅人') ? prof.nickname : '';
         const nickname = realGameName || teleName || prof.nickname || `旅人_${uid.slice(0, 5)}`;
@@ -847,11 +991,13 @@
         };
 
         const equippedCosmetics = uNode.profile?.equipped || uNode.equippedCosmetics || {};
-        const ownedCosmetics = uNode.inventory || uNode.ownedCosmetics || {};
+        const ownedCosmetics = uNode.wallet?.inventory || uNode.inventory || uNode.ownedCosmetics || {};
+        const anomalies = auditPlayerGranular(uNode, COSMETIC_REGISTRY);
 
         list.push({
           uid,
           nickname,
+          anomalies,
           firstSeenTs: prof.firstSeenTs || uNode.createdAt || 0,
           firstSeenDate: prof.firstSeenDate || (uNode.createdAt ? new Date(uNode.createdAt).toISOString().slice(0, 10) : '—'),
           lastSeenTs: prof.lastSeenTs || uNode.lastLogin || 0,
@@ -905,7 +1051,6 @@
         else if (sub && typeof sub === 'object') Object.keys(sub).forEach((id) => { if (sub[id]) found.add(id); });
       }
 
-      // 相容扁平 inventory 結構（例如 ['piece_default', 'piece_neon'] 或 { piece_neon: true }）
       const flatIds = Array.isArray(ownedCosmetics)
         ? ownedCosmetics
         : (ownedCosmetics && typeof ownedCosmetics === 'object' ? Object.keys(ownedCosmetics).filter((k) => ownedCosmetics[k] === true) : []);
@@ -934,9 +1079,7 @@
           if (v > maxVal) maxVal = v;
         }
       }
-      // 把原本的 maxVal = Math.ceil(maxVal * 1.15); 換成這行（確保永遠是 4 的倍數，刻度不重複）：
       maxVal = Math.max(4, Math.ceil((maxVal * 1.1) / 4) * 4);
-
 
       const gridLines = [];
       for (let i = 0; i <= 4; i++) {
@@ -1138,15 +1281,23 @@
       `;
     }
 
-    /* ---------- 02. 玩家資料 (僅限已登入玩家) ---------- */
+    /* ---------- 02. 玩家資料 (僅限已登入玩家 + 24條异常稽核) ---------- */
     function renderPlayers() {
-      let players = getMergedPlayers();
+      const allPlayers = getMergedPlayers();
+      const anomalyPlayerCount = allPlayers.filter((p) => p.anomalies.length > 0).length;
+      let players = allPlayers;
+
+      if (state.playerAnomalyOnly) {
+        players = players.filter((p) => p.anomalies.length > 0);
+      }
+
       const q = state.playerSearch.trim().toLowerCase();
       if (q) {
         players = players.filter((p) => p.nickname.toLowerCase().includes(q) || p.uid.toLowerCase().includes(q));
       }
 
       players.sort((a, b) => {
+        if (state.playerSort === 'anomalies') return b.anomalies.length - a.anomalies.length;
         if (state.playerSort === 'games') return b.totalGames - a.totalGames;
         if (state.playerSort === 'winRate') return b.winRate - a.winRate;
         if (state.playerSort === 'coins') return b.coins - a.coins;
@@ -1155,37 +1306,44 @@
       });
 
       state.lastCsvRows = [
-        ['UID', '暱稱', '雙人段位', '三人段位', '時光幣', '總場次', '勝率', '平均落子秒數', '電腦平均評分', '最近上線'],
+        ['UID', '暱稱', '異常狀態', '雙人段位', '三人段位', '時光幣', '總場次', '勝率', '最近上線'],
         ...players.map((p) => [
           p.uid,
           p.nickname,
+          p.anomalies.length > 0 ? p.anomalies.map((a) => `${a.code}:${a.detail}`).join(' | ') : '正常',
           p.rank1v1?.currentTier || '青銅',
           p.rank3p?.currentTier || '青銅',
           p.coins,
           p.totalGames,
           `${p.winRate.toFixed(1)}%`,
-          (p.avgMoveMs / 1000).toFixed(1),
-          p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) : '無',
           fmtTime(p.lastSeenTs)
         ])
       ];
 
       return `
-        <div class="notice-banner">
-          隱私與統計邊界：本頁<strong>僅收錄已正式登入玩家</strong>（共 ${players.length} 位）。點擊任一玩家列可展開基本資料、對戰表現、電腦評分、造型收藏與金幣經濟明細。
+        <div class="notice-banner" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <span>隱私與統計邊界：本頁<strong>僅收錄已正式登入玩家</strong>（共 ${allPlayers.length} 位）。點擊任一玩家列可檢視明細。</span>
+          <span class="badge ${anomalyPlayerCount > 0 ? 'badge-red' : 'badge-green'}">
+            ${anomalyPlayerCount > 0 ? `偵測到 ${anomalyPlayerCount} 位異常帳號` : '全體帳號數據正常'}
+          </span>
         </div>
 
         <div class="panel-card">
           <div class="panel-header">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;">
-              <input type="text" id="player-search-input" placeholder="搜尋玩家暱稱或 UID..." value="${esc(state.playerSearch)}" style="min-width:240px;" />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1;">
+              <input type="text" id="player-search-input" placeholder="搜尋玩家暱稱或 UID..." value="${esc(state.playerSearch)}" style="min-width:220px;" />
               <select id="player-sort-select">
                 <option value="lastSeen" ${state.playerSort === 'lastSeen' ? 'selected' : ''}>排序：最近上線</option>
+                <option value="anomalies" ${state.playerSort === 'anomalies' ? 'selected' : ''}>排序：異常項目數</option>
                 <option value="games" ${state.playerSort === 'games' ? 'selected' : ''}>排序：總對局數</option>
                 <option value="winRate" ${state.playerSort === 'winRate' ? 'selected' : ''}>排序：勝率</option>
                 <option value="coins" ${state.playerSort === 'coins' ? 'selected' : ''}>排序：時光幣數量</option>
                 <option value="rank1" ${state.playerSort === 'rank1' ? 'selected' : ''}>排序：雙人積分</option>
               </select>
+              <label class="btn ${state.playerAnomalyOnly ? 'btn-danger' : ''}" style="cursor:pointer;user-select:none;">
+                <input type="checkbox" id="player-anomaly-only" ${state.playerAnomalyOnly ? 'checked' : ''} style="margin:0;" />
+                僅顯示異常 (${anomalyPlayerCount})
+              </label>
             </div>
           </div>
 
@@ -1194,20 +1352,25 @@
               <thead>
                 <tr>
                   <th>暱稱 / UID</th>
+                  <th>數據稽核</th>
                   <th>雙人 / 三人段位</th>
                   <th>時光幣</th>
                   <th>總場次</th>
                   <th>勝率</th>
-                  <th>電腦均分</th>
                   <th>最近上線</th>
                 </tr>
               </thead>
               <tbody>
-                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">尚無已登入玩家紀錄</td></tr>` : players.map((p) => `
+                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">無符合條件的玩家紀錄</td></tr>` : players.map((p) => `
                   <tr class="clickable" data-uid="${esc(p.uid)}">
                     <td>
                       <div style="font-weight:600;">${esc(p.nickname)}</div>
                       <div style="font-size:11px;color:var(--text-muted);font-family:monospace;">${esc(p.uid.slice(0, 12))}...</div>
+                    </td>
+                    <td>
+                      ${p.anomalies.length > 0
+                        ? `<span class="badge badge-red">⚠ 異常 (${p.anomalies.length})</span><div style="font-size:11px;color:#fca5a5;margin-top:2px;">${esc(p.anomalies.map((a) => a.code).join(', '))}</div>`
+                        : `<span class="badge badge-green">✓ 正常</span>`}
                     </td>
                     <td>
                       <span class="badge badge-blue">雙：${esc(p.rank1v1?.currentTier || '青銅')}</span>
@@ -1216,7 +1379,6 @@
                     <td style="font-variant-numeric:tabular-nums;color:#fbbf24;font-weight:600;">${p.coins.toLocaleString()}</td>
                     <td>${p.totalGames}</td>
                     <td>${p.winRate.toFixed(1)}%</td>
-                    <td>${p.aiAvgScore !== null ? `${p.aiAvgScore.toFixed(1)}%` : '—'}</td>
                     <td style="color:var(--text-sub);font-size:12px;">${fmtTime(p.lastSeenTs)}</td>
                   </tr>
                 `).join('')}
@@ -1266,6 +1428,18 @@
           </div>
           <button class="btn" id="btn-close-drawer">✕ 關閉</button>
         </div>
+
+        ${p.anomalies.length > 0 ? `
+          <div style="background:var(--red-dim);border:1px solid var(--red);border-radius:10px;padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <strong style="color:#fca5a5;font-size:13.5px;">⚠ 偵測到 ${p.anomalies.length} 項數學／狀態異常（可安全刪除）</strong>
+              <button class="btn btn-danger" id="btn-delete-cheat-user" style="padding:4px 10px;font-size:12px;">🗑 刪除此異常帳號</button>
+            </div>
+            <ul style="padding-left:18px;font-size:12.5px;color:#fecaca;display:flex;flex-direction:column;gap:4px;">
+              ${p.anomalies.map((a) => `<li><strong>[${esc(a.code)}]</strong> ${esc(a.detail)}</li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
 
         <div>
           <div class="panel-title" style="margin-bottom:8px;">1. 玩家基本資料與造型收藏</div>
@@ -1338,6 +1512,27 @@
         document.getElementById('player-drawer').classList.remove('open');
         state.drawerUid = null;
       };
+
+      const delBtn = document.getElementById('btn-delete-cheat-user');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          if (!confirm(`確定要永久刪除異常帳號「${p.nickname}」(${p.uid}) 的雲端資料與排行榜紀錄嗎？此動作無法復原。`)) return;
+          try {
+            const boards = Object.keys(CONFIG.LEADERBOARDS || {});
+            await Promise.all([
+              fbDb.ref(`users/${p.uid}`).remove(),
+              fbDb.ref(`admin_center/players/${p.uid}`).remove(),
+              ...boards.map((b) => fbDb.ref(`leaderboards/${b}/${p.uid}`).remove())
+            ]);
+            document.getElementById('player-drawer').classList.remove('open');
+            state.drawerUid = null;
+            await loadAllData();
+          } catch (err) {
+            alert(`刪除失敗（請確認 Firebase Rules 已放行管理員寫入權限）：${err.message}`);
+          }
+        };
+      }
+
       document.querySelectorAll('[data-dtab]').forEach((btn) => {
         btn.onclick = () => {
           state.drawerTab = btn.dataset.dtab;
@@ -1893,6 +2088,13 @@
       if (sortEl) {
         sortEl.onchange = (e) => {
           state.playerSort = e.target.value;
+          renderCurrentPage();
+        };
+      }
+      const anomCb = document.getElementById('player-anomaly-only');
+      if (anomCb) {
+        anomCb.onchange = (e) => {
+          state.playerAnomalyOnly = e.target.checked;
           renderCurrentPage();
         };
       }
