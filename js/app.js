@@ -2469,23 +2469,6 @@ async function bootstrap() {
     };
   };
 
-    document.getElementById('btn-modal-create-room').onclick = async () => {
-      const r = await createCustomRoom(lobbyModeId);
-      if (r.ok) {
-        closeModal();
-        const copied = await copyTextToClipboard(r.roomCode);
-        showToast(copied ? `已建立房間：${r.roomCode}（已自動複製）` : `已建立房間：${r.roomCode}`);
-      } else {
-        showToast('離線狀態無法建立房間');
-      }
-    };
-    document.getElementById('btn-modal-join-room').onclick = async () => {
-      const r = await joinCustomRoom(document.getElementById('input-room-code').value);
-      if (r.ok) closeModal();
-      else showToast('找不到該房間或房號格式錯誤');
-    };
-  };
-
   initWorker();
 
   ensureDailyPuzzleLoaded().then(() => {
