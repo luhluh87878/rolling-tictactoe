@@ -1,6 +1,6 @@
 /**
  * 部件四：帳號驗證、天梯結算與成就經濟 (js/account.js)
- * 版本：v3.6.0（修復 iOS 登入點擊手勢鏈與跳轉競態、防新帳號節點缺漏、歷史棋譜補存 mySeat）
+ * 版本：v3.6.5（支援單機 AI 練習純存歷史棋譜供雙向覆盤，不影響排位、戰績與平均評分）
  */
 
 import {
@@ -40,7 +40,6 @@ function reportIntegrityAnomaly(reason, detail = '') {
     }).catch(() => {});
   } catch (_) {}
 }
-
 
 /* 只承認目前 60 款商店正式商品，排除免費預設與舊版殘留鍵值 */
 const VALID_SHOP_ITEM_IDS = new Set(
@@ -253,7 +252,6 @@ export async function initAccount(firebaseServices = null) {
   fbDb = firebaseServices.db;
   GoogleProviderClass = firebaseServices.GoogleAuthProvider || null;
 
-  // 先等待跳轉登入結果，避免與 onAuthStateChanged 的匿名登入搶跑
   if (typeof fbAuth.getRedirectResult === 'function') {
     try {
       const res = await fbAuth.getRedirectResult();
@@ -338,9 +336,6 @@ export async function initAccount(firebaseServices = null) {
   });
 }
 
-/**
- * 直接登入既有的 Google 帳號（已連線時同步開啟彈窗，保留 iOS 點擊手勢鏈）
- */
 export async function signInWithGoogleDirect() {
   if (!fbAuth || !GoogleProviderClass) {
     if (typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
@@ -372,9 +367,6 @@ export async function signInWithGoogleDirect() {
   }
 }
 
-/**
- * 將當前匿名訪客無痛綁定至 Google 帳號；已連線時同步開啟彈窗
- */
 export async function linkGoogleAccount() {
   if (!fbAuth || !GoogleProviderClass) {
     if (typeof window !== 'undefined' && typeof window.__reconnectFirebase === 'function') {
@@ -426,9 +418,6 @@ export async function linkGoogleAccount() {
   }
 }
 
-/**
- * 發生帳號衝突時，由玩家確認切換至既有的 Google 帳號
- */
 export async function switchToExistingGoogleCredential(credential) {
   if (!fbAuth || !GoogleProviderClass) {
     return { status: 'error', message: '尚未連線至雲端服務' };
@@ -759,7 +748,9 @@ export async function settleMatch(payload) {
   const myPlayer = mySeat + 1;
   const result = winner === 0 ? 'draw' : winner === myPlayer ? 'win' : 'loss';
   const dateKey = getTaiwanDateKey(serverNowMs);
-  const flags = extractMatchFlags(modeId, h, myPlayer, result === 'win');
+  const flags = matchType !== 'local_ai'
+    ? extractMatchFlags(modeId, h, myPlayer, result === 'win')
+    : { hitOpponentExpiredWin: false, flashThreeWin: false, bothOpponentsThreatWin: false };
 
   if (h && endReason === 'line') {
     const rep = replayHistory(modeId, h);
@@ -849,6 +840,10 @@ export async function settleMatch(payload) {
     } else if (matchType === 'ai_fill') {
       sourceTag = 'ai_fill_match';
       rawCoins += rw.aiFillComplete + (result === 'win' ? rw.aiFillWin : 0);
+    } else if (matchType === 'local_ai') {
+      // 單機 AI 練習純存歷史棋譜供雙向覆盤，不發放時光幣、不計入排位或任務
+      sourceTag = 'local_ai_practice';
+      rawCoins = 0;
     } else {
       sourceTag = 'custom_match';
       rawCoins += rw.customComplete;
@@ -856,18 +851,21 @@ export async function settleMatch(payload) {
 
     const grantedCoins = applyCoinGrantInPlace(user, rawCoins, sourceTag, dateKey);
 
-    const taskEvents = ['MATCH_FINISHED'];
-    if (matchType === 'ranked' && modeId === 'classic_1v1' && result === 'win') taskEvents.push('MATCH_WIN_1V1');
-    if (modeId === 'ffa_3p') taskEvents.push('MATCH_PLAY_3P');
-    if (modeId === 'ffa_3p' && result === 'win') taskEvents.push('MATCH_WIN_3P');
-    if (flags.hitOpponentExpiredWin) taskEvents.push('HIT_EXPIRED_WIN');
-    advanceDailyTasksInPlace(user, dateKey, taskEvents);
+    let unlockedAchievements = [];
+    if (matchType !== 'local_ai') {
+      const taskEvents = ['MATCH_FINISHED'];
+      if (matchType === 'ranked' && modeId === 'classic_1v1' && result === 'win') taskEvents.push('MATCH_WIN_1V1');
+      if (modeId === 'ffa_3p') taskEvents.push('MATCH_PLAY_3P');
+      if (modeId === 'ffa_3p' && result === 'win') taskEvents.push('MATCH_WIN_3P');
+      if (flags.hitOpponentExpiredWin) taskEvents.push('HIT_EXPIRED_WIN');
+      advanceDailyTasksInPlace(user, dateKey, taskEvents);
 
-    const unlockedAchievements = evaluateAchievementsInPlace(user, 'MATCH_FINISHED', {
-      isWin: result === 'win',
-      remainingMs: myRemainingMs,
-      flags
-    });
+      unlockedAchievements = evaluateAchievementsInPlace(user, 'MATCH_FINISHED', {
+        isWin: result === 'win',
+        remainingMs: myRemainingMs,
+        flags
+      });
+    }
 
     const oppNames = seats
       .filter((_, idx) => idx !== mySeat)
@@ -876,6 +874,8 @@ export async function settleMatch(payload) {
     user.history = user.history || {};
     user.history[matchId] = {
       mode: modeId,
+      matchType,
+      isAiMatch: matchType === 'ai_fill' || matchType === 'local_ai',
       h,
       mySeat,
       result,
@@ -919,11 +919,13 @@ export async function settleMatch(payload) {
     }
 
     const updatedUser = tx.snapshot.val();
-    const boards = ['wealth'];
-    if (matchType === 'ranked') {
-      boards.push(modeId === 'ffa_3p' ? 'rank_3p' : 'rank_1v1', 'winrate', 'streak');
+    if (matchType !== 'local_ai') {
+      const boards = ['wealth'];
+      if (matchType === 'ranked') {
+        boards.push(modeId === 'ffa_3p' ? 'rank_3p' : 'rank_1v1', 'winrate', 'streak');
+      }
+      await syncLeaderboards(updatedUser, boards, serverNowMs);
     }
-    await syncLeaderboards(updatedUser, boards, serverNowMs);
   } else {
     const nextLocal = applySettlement(structuredClone(userData));
     if (nextLocal) {
@@ -1230,7 +1232,6 @@ export async function updateNickname(rawName, serverNowMs = Date.now()) {
   }
   return { ok: true, name: clean };
 }
-
 
 /* ==========================================================================
  * 七、 六大即時排行榜單點同步器（僅限 Google 已綁定帳號）
