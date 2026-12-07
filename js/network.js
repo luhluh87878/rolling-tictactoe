@@ -1,6 +1,9 @@
 /**
  * 部件五：即時對戰網路與雙軌配對層 (js/network.js)
- * 版本：v3.6.3（新增排隊心跳保鮮機制過濾離線幽靈玩家、建房者預先就緒加速開局）
+ * 版本：v3.6.4
+ * - 修復剛連線時 isConnected 尚未轉 true 導致建房/加房誤判離線的問題
+ * - 建房加入房號碰撞檢查、字元白名單過濾與完整 try/catch 錯誤回傳
+ * - 為所有房間 transaction 補上異常防護，杜絕未捕捉非同步錯誤
  */
 
 import { CONFIG } from './config.js';
@@ -19,10 +22,10 @@ import {
 } from './account.js';
 import { trackMatchmaking } from './telemetry.js';
 
-
 const STORAGE_KEY_RANKED = 'fifo5x5_active_ranked_room';
 const QUEUE_STALE_MS = 12_000;      // 超過 12 秒未更新心跳視為已關機/離線幽靈玩家
 const QUEUE_HEARTBEAT_MS = 3_000;   // 每 3 秒發送一次排隊在線心跳
+const SAFE_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 let fbDb = null;
 let ServerValue = null;
@@ -90,6 +93,14 @@ function cancelCustomDisconnectHook() {
   ref.onDisconnect().cancel().catch(() => {});
 }
 
+function formatDbError(err) {
+  const raw = String(err?.code || err?.message || err || '');
+  if (raw.includes('PERMISSION_DENIED') || raw.includes('permission_denied')) {
+    return '資料庫權限不足（請確認已登入且規則已發布）';
+  }
+  return raw || '連線異常';
+}
+
 /* ==========================================================================
  * 一、 連線初始化、時間校正與全自動同步
  * ========================================================================== */
@@ -135,7 +146,7 @@ export function initNetwork(firebaseServices, eventCallbacks = {}) {
   if (typeof document !== 'undefined' && !visibilityListenerBound) {
     visibilityListenerBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && isConnected) {
+      if (document.visibilityState === 'visible' && fbDb) {
         if (activeRoom.ref) forceResyncActiveRoom();
         else if (!queueState.active) tryResumeRankedRoom();
       }
@@ -198,7 +209,10 @@ export async function joinQueue(modeId) {
   const uid = getCurrentUid();
   const user = getCurrentUser();
   const modeCfg = CONFIG.MODES[modeId];
-  if (!fbDb || !isConnected || !uid || !user || !modeCfg) {
+  if (!fbDb || !uid || !user || !modeCfg) {
+    return { ok: false, reason: 'offline_or_unready' };
+  }
+  if (!isConnected && typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, reason: 'offline_or_unready' };
   }
 
@@ -233,19 +247,23 @@ export async function joinQueue(modeId) {
     claiming: false
   };
 
-  await qRef.onDisconnect().remove();
-  await qRef.set({
-    score: myScore,
-    name: user.profile?.name || '旅人',
-    loadoutSnapshot: getLoadoutSnapshot(),
-    joinedAt: ServerValue.TIMESTAMP,
-    heartbeatAt: ServerValue.TIMESTAMP,
-    status: 'waiting',
-    roomId: null,
-    lockExpiresAt: 0
-  });
+  try {
+    await qRef.onDisconnect().remove();
+    await qRef.set({
+      score: myScore,
+      name: user.profile?.name || '旅人',
+      loadoutSnapshot: getLoadoutSnapshot(),
+      joinedAt: ServerValue.TIMESTAMP,
+      heartbeatAt: ServerValue.TIMESTAMP,
+      status: 'waiting',
+      roomId: null,
+      lockExpiresAt: 0
+    });
+  } catch (err) {
+    await leaveQueue();
+    return { ok: false, reason: 'write_failed', error: formatDbError(err) };
+  }
 
-  // 定期發送在線心跳，證明玩家仍停留在排隊畫面
   queueState.heartbeatTimer = setInterval(() => {
     if (!queueState.active || queueState.claiming || !queueState.ref) return;
     queueState.ref.update({ heartbeatAt: ServerValue.TIMESTAMP }).catch(() => {});
@@ -357,7 +375,6 @@ async function scanAndClaimMatch(modeId, myScore) {
   for (const [candUid, data] of Object.entries(pool)) {
     if (!data) continue;
 
-    // 過濾已離線／關閉視窗的幽靈排隊節點（超過 12 秒無心跳即略過）
     if (candUid !== uid) {
       const lastBeat = Number(data.heartbeatAt || data.joinedAt || 0);
       if (!lastBeat || now - lastBeat > QUEUE_STALE_MS) {
@@ -404,7 +421,6 @@ async function scanAndClaimMatch(modeId, myScore) {
         score: p.score ?? CONFIG.RATING.initialScore,
         timeLeftMs: clockCfg.initialMs,
         eliminated: false,
-        // 建房者自己已經在線上，直接預先設為 ready: true 加快開局
         ready: p.uid === uid,
         loadoutSnapshot: p.loadoutSnapshot || CONFIG.COSMETIC_SLOTS.defaults
       };
@@ -536,7 +552,7 @@ export async function enterRankedRoom(roomId, modeId) {
     recordRecentOpponent(seatUids);
     const waitMs = queueState.joinedAt > 0 ? Math.max(0, getServerNow() - queueState.joinedAt) : 0;
     if (waitMs > 0) {
-    trackMatchmaking({ matched: true, waitMs }).catch(() => {});
+      trackMatchmaking({ matched: true, waitMs }).catch(() => {});
     }
 
     saveRankedSession(roomId, activeRoom.modeId);
@@ -551,32 +567,36 @@ export async function enterRankedRoom(roomId, modeId) {
 }
 
 async function markSeatReady(roomRef, mySeat) {
-  await roomRef.transaction((room) => {
-    if (room === null) return null;
-    if (!room.meta || room.meta.status !== 'waiting_ready') return undefined;
-    if (!room.seats || !room.seats[mySeat]) return undefined;
-    const alreadyReady = Boolean(room.seats[mySeat].ready);
-    room.seats[mySeat].ready = true;
-    const modeCfg = CONFIG.MODES[room.meta.mode];
-    let allReady = true;
-    for (let i = 0; i < modeCfg.players; i++) {
-      if (!room.seats[i] || !room.seats[i].ready) {
-        allReady = false;
-        break;
+  try {
+    await roomRef.transaction((room) => {
+      if (room === null) return null;
+      if (!room.meta || room.meta.status !== 'waiting_ready') return undefined;
+      if (!room.seats || !room.seats[mySeat]) return undefined;
+      const alreadyReady = Boolean(room.seats[mySeat].ready);
+      room.seats[mySeat].ready = true;
+      const modeCfg = CONFIG.MODES[room.meta.mode];
+      let allReady = true;
+      for (let i = 0; i < modeCfg.players; i++) {
+        if (!room.seats[i] || !room.seats[i].ready) {
+          allReady = false;
+          break;
+        }
       }
-    }
-    if (allReady) {
-      room.meta.status = 'playing';
-      room.state.turnStartAt = ServerValue.TIMESTAMP;
-      return room;
-    }
-    return alreadyReady ? undefined : room;
-  });
+      if (allReady) {
+        room.meta.status = 'playing';
+        room.state.turnStartAt = ServerValue.TIMESTAMP;
+        return room;
+      }
+      return alreadyReady ? undefined : room;
+    });
+  } catch (_) {}
 
   if (activeRoom.readyTimer) clearTimeout(activeRoom.readyTimer);
   activeRoom.readyTimer = setTimeout(async () => {
     if (activeRoom.snapshot?.meta?.status === 'waiting_ready') {
-      await roomRef.child('meta/status').transaction((st) => (st === 'waiting_ready' ? 'aborted' : undefined));
+      try {
+        await roomRef.child('meta/status').transaction((st) => (st === 'waiting_ready' ? 'aborted' : undefined));
+      } catch (_) {}
     }
   }, CONFIG.MATCHMAKING.readyTimeoutMs);
 }
@@ -586,82 +606,139 @@ async function markSeatReady(roomRef, mySeat) {
  * ========================================================================== */
 
 function generateCustomRoomCode() {
-  const chars = CONFIG.MATCHMAKING.customRoomCodeChars;
-  const len = CONFIG.MATCHMAKING.customRoomCodeLength;
+  const rawChars = CONFIG.MATCHMAKING?.customRoomCodeChars || SAFE_CODE_CHARS;
+  const chars = rawChars.replace(/[^A-HJ-NP-Z2-9]/g, '') || SAFE_CODE_CHARS;
+  const len = CONFIG.MATCHMAKING?.customRoomCodeLength || 6;
   let code = '';
   for (let i = 0; i < len; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+    let idx = 0;
+    if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      idx = buf[0] % chars.length;
+    } else {
+      idx = Math.floor(Math.random() * chars.length);
+    }
+    code += chars[idx];
   }
   return code;
 }
 
 export async function createCustomRoom(modeId = 'classic_1v1') {
-  if (!fbDb || !isConnected) return { ok: false, reason: 'offline' };
+  if (!fbDb) return { ok: false, reason: 'offline', error: '尚未連線至伺服器' };
+  if (!isConnected && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline', error: '目前無網路連線' };
+  }
+
   const uid = getCurrentUid();
   const modeCfg = CONFIG.MODES[modeId];
-  if (!uid || !modeCfg) return { ok: false, reason: 'invalid' };
+  if (!uid || !modeCfg) {
+    return { ok: false, reason: 'invalid', error: '尚未完成帳號初始化，請稍候再試' };
+  }
 
-  const roomCode = generateCustomRoomCode();
-  const roomRef = fbDb.ref(`rooms_custom/${roomCode}`);
-  await roomRef.set({
-    meta: {
-      mode: modeId,
-      ep: 1,
-      hostUid: uid,
-      status: 'waiting',
-      winner: 0,
-      endReason: null
-    },
-    seats: {},
-    state: {
-      h: '',
-      turn: 1,
-      turnStartAt: 0,
-      drawOfferBy: -1
+  try {
+    let roomCode = '';
+    let roomRef = null;
+
+    // 最多嘗試 5 次產生不重複的 6 位房號（允許覆寫超過 2 小時的舊空房）
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const cand = generateCustomRoomCode();
+      const candRef = fbDb.ref(`rooms_custom/${cand}`);
+      const existingSnap = await candRef.once('value');
+      if (!existingSnap.exists()) {
+        roomCode = cand;
+        roomRef = candRef;
+        break;
+      }
+      const oldCreatedAt = Number(existingSnap.val()?.meta?.createdAt || 0);
+      if (oldCreatedAt > 0 && Date.now() - oldCreatedAt > 2 * 3600 * 1000) {
+        roomCode = cand;
+        roomRef = candRef;
+        break;
+      }
     }
-  });
-  await joinCustomRoom(roomCode);
-  return { ok: true, roomCode };
+
+    if (!roomCode || !roomRef) {
+      return { ok: false, reason: 'code_collision', error: '房號分配忙碌，請再點擊一次' };
+    }
+
+    await roomRef.set({
+      meta: {
+        mode: modeId,
+        ep: 1,
+        hostUid: uid,
+        createdAt: ServerValue.TIMESTAMP,
+        status: 'waiting',
+        winner: 0,
+        endReason: null
+      },
+      seats: {},
+      state: {
+        h: '',
+        turn: 1,
+        turnStartAt: 0,
+        drawOfferBy: -1
+      }
+    });
+
+    const joinRes = await joinCustomRoom(roomCode);
+    if (!joinRes.ok) {
+      return joinRes;
+    }
+    return { ok: true, roomCode };
+  } catch (err) {
+    console.warn('[Network] createCustomRoom failed:', err);
+    return { ok: false, reason: 'create_failed', error: formatDbError(err) };
+  }
 }
 
 export async function joinCustomRoom(rawCode) {
-  if (!fbDb || !isConnected) return { ok: false, reason: 'offline' };
+  if (!fbDb) return { ok: false, reason: 'offline', error: '尚未連線至伺服器' };
+  if (!isConnected && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline', error: '目前無網路連線' };
+  }
+
   const roomCode = String(rawCode || '').trim().toUpperCase();
   if (!/^[A-HJ-NP-Z2-9]{6}$/.test(roomCode)) {
-    return { ok: false, reason: 'invalid_code' };
+    return { ok: false, reason: 'invalid_code', error: '房號格式錯誤（需為 6 位英數字）' };
   }
 
-  detachRoomListeners();
-  const roomRef = fbDb.ref(`rooms_custom/${roomCode}`);
-  const snap = await roomRef.once('value');
-  if (!snap.exists()) {
-    return { ok: false, reason: 'not_found' };
-  }
-
-  const data = snap.val();
-  const uid = getCurrentUid();
-  const modeCfg = CONFIG.MODES[data.meta?.mode || 'classic_1v1'] || CONFIG.MODES.classic_1v1;
-  let mySeat = -1;
-  for (let i = 0; i < modeCfg.players; i++) {
-    if (data.seats?.[i]?.uid === uid) {
-      mySeat = i;
-      break;
+  try {
+    detachRoomListeners();
+    const roomRef = fbDb.ref(`rooms_custom/${roomCode}`);
+    const snap = await roomRef.once('value');
+    if (!snap.exists()) {
+      return { ok: false, reason: 'not_found', error: '找不到該房間，請確認房號是否正確' };
     }
-  }
 
-  activeRoom = {
-    type: 'custom',
-    id: roomCode,
-    modeId: data.meta?.mode || 'classic_1v1',
-    ref: roomRef,
-    snapshot: data,
-    mySeat,
-    settledLocal: false,
-    readyTimer: null,
-    disconnectSeatRef: null
-  };
-  attachRoomListeners();
-  return { ok: true, roomCode };
+    const data = snap.val();
+    const uid = getCurrentUid();
+    const modeCfg = CONFIG.MODES[data.meta?.mode || 'classic_1v1'] || CONFIG.MODES.classic_1v1;
+    let mySeat = -1;
+    for (let i = 0; i < modeCfg.players; i++) {
+      if (data.seats?.[i]?.uid === uid) {
+        mySeat = i;
+        break;
+      }
+    }
+
+    activeRoom = {
+      type: 'custom',
+      id: roomCode,
+      modeId: data.meta?.mode || 'classic_1v1',
+      ref: roomRef,
+      snapshot: data,
+      mySeat,
+      settledLocal: false,
+      readyTimer: null,
+      disconnectSeatRef: null
+    };
+    attachRoomListeners();
+    return { ok: true, roomCode };
+  } catch (err) {
+    console.warn('[Network] joinCustomRoom failed:', err);
+    return { ok: false, reason: 'join_failed', error: formatDbError(err) };
+  }
 }
 
 export async function claimCustomSeat(seatIdx) {
@@ -675,50 +752,55 @@ export async function claimCustomSeat(seatIdx) {
     await leaveCustomSeat();
   }
 
-  const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
-  const seatRef = activeRoom.ref.child(`seats/${seatIdx}`);
-  const tx = await seatRef.transaction((cur) => {
-    if (cur && cur.uid && cur.uid !== uid) return undefined;
-    return {
-      uid,
-      name: user?.profile?.name || '旅人',
-      timeLeftMs: clockCfg.initialMs,
-      eliminated: false,
-      loadoutSnapshot: getLoadoutSnapshot()
-    };
-  });
-  if (!tx.committed) return { ok: false, reason: 'seat_taken' };
-
-  cancelCustomDisconnectHook();
-  await seatRef.onDisconnect().remove();
-  activeRoom.disconnectSeatRef = seatRef;
-  activeRoom.mySeat = seatIdx;
-
-  const startTx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta.status !== 'waiting') return undefined;
-    const seatedList = [];
-    for (let i = 0; i < modeCfg.players; i++) {
-      if (!room.seats || !room.seats[i] || !room.seats[i].uid) {
-        return undefined;
-      }
-      seatedList.push(room.seats[i]);
-    }
-    const shuffled = fisherYatesShuffle(seatedList);
-    room.seats = {};
-    shuffled.forEach((s, idx) => {
-      room.seats[idx] = s;
+  try {
+    const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+    const seatRef = activeRoom.ref.child(`seats/${seatIdx}`);
+    const tx = await seatRef.transaction((cur) => {
+      if (cur && cur.uid && cur.uid !== uid) return undefined;
+      return {
+        uid,
+        name: user?.profile?.name || '旅人',
+        timeLeftMs: clockCfg.initialMs,
+        eliminated: false,
+        loadoutSnapshot: getLoadoutSnapshot()
+      };
     });
-    room.meta.status = 'playing';
-    room.state.turnStartAt = ServerValue.TIMESTAMP;
-    return room;
-  });
+    if (!tx.committed) return { ok: false, reason: 'seat_taken' };
 
-  if (startTx.committed) {
     cancelCustomDisconnectHook();
-  }
+    await seatRef.onDisconnect().remove();
+    activeRoom.disconnectSeatRef = seatRef;
+    activeRoom.mySeat = seatIdx;
 
-  return { ok: true };
+    const startTx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta.status !== 'waiting') return undefined;
+      const seatedList = [];
+      for (let i = 0; i < modeCfg.players; i++) {
+        if (!room.seats || !room.seats[i] || !room.seats[i].uid) {
+          return undefined;
+        }
+        seatedList.push(room.seats[i]);
+      }
+      const shuffled = fisherYatesShuffle(seatedList);
+      room.seats = {};
+      shuffled.forEach((s, idx) => {
+        room.seats[idx] = s;
+      });
+      room.meta.status = 'playing';
+      room.state.turnStartAt = ServerValue.TIMESTAMP;
+      return room;
+    });
+
+    if (startTx.committed) {
+      cancelCustomDisconnectHook();
+    }
+
+    return { ok: true };
+  } catch (err) {
+    console.warn('[Network] claimCustomSeat failed:', err);
+    return { ok: false, reason: 'seat_error', error: formatDbError(err) };
+  }
 }
 
 export async function leaveCustomSeat() {
@@ -738,37 +820,41 @@ export async function restartCustomRoom() {
   const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
   cancelCustomDisconnectHook();
 
-  await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    room.meta.ep = (room.meta.ep || 1) + 1;
-    room.meta.status = 'playing';
-    room.meta.winner = 0;
-    room.meta.endReason = null;
+  try {
+    await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      room.meta.ep = (room.meta.ep || 1) + 1;
+      room.meta.status = 'playing';
+      room.meta.winner = 0;
+      room.meta.endReason = null;
 
-    const occupied = [];
-    for (let i = 0; i < modeCfg.players; i++) {
-      if (room.seats && room.seats[i] && room.seats[i].uid) {
-        occupied.push({
-          ...room.seats[i],
-          timeLeftMs: clockCfg.initialMs,
-          eliminated: false
-        });
+      const occupied = [];
+      for (let i = 0; i < modeCfg.players; i++) {
+        if (room.seats && room.seats[i] && room.seats[i].uid) {
+          occupied.push({
+            ...room.seats[i],
+            timeLeftMs: clockCfg.initialMs,
+            eliminated: false
+          });
+        }
       }
-    }
-    const shuffled = fisherYatesShuffle(occupied);
-    room.seats = {};
-    shuffled.forEach((s, idx) => {
-      room.seats[idx] = s;
-    });
+      const shuffled = fisherYatesShuffle(occupied);
+      room.seats = {};
+      shuffled.forEach((s, idx) => {
+        room.seats[idx] = s;
+      });
 
-    room.state = {
-      h: '',
-      turn: 1,
-      turnStartAt: ServerValue.TIMESTAMP,
-      drawOfferBy: -1
-    };
-    return room;
-  });
+      room.state = {
+        h: '',
+        turn: 1,
+        turnStartAt: ServerValue.TIMESTAMP,
+        drawOfferBy: -1
+      };
+      return room;
+    });
+  } catch (err) {
+    console.warn('[Network] restartCustomRoom failed:', err);
+  }
 }
 
 /* ==========================================================================
@@ -812,119 +898,127 @@ export async function submitMove(cell) {
   const myPlayer = mySeat + 1;
   let failReason = null;
 
-  const tx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta?.status !== 'playing') {
-      failReason = 'not_playing';
-      return undefined;
-    }
-    const modeId = room.meta.mode;
-    const modeCfg = CONFIG.MODES[modeId];
-    const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
-    const h = room.state?.h || '';
-    const rep = replayHistory(modeId, h);
-    if (!rep.valid || rep.state.status !== 'playing' || rep.state.turn !== myPlayer) {
-      failReason = 'not_your_turn';
-      return undefined;
-    }
-    if (!isLegalMove(rep.state, cell)) {
-      failReason = 'illegal_move';
-      return undefined;
-    }
+  try {
+    const tx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta?.status !== 'playing') {
+        failReason = 'not_playing';
+        return undefined;
+      }
+      const modeId = room.meta.mode;
+      const modeCfg = CONFIG.MODES[modeId];
+      const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+      const h = room.state?.h || '';
+      const rep = replayHistory(modeId, h);
+      if (!rep.valid || rep.state.status !== 'playing' || rep.state.turn !== myPlayer) {
+        failReason = 'not_your_turn';
+        return undefined;
+      }
+      if (!isLegalMove(rep.state, cell)) {
+        failReason = 'illegal_move';
+        return undefined;
+      }
 
-    const seat = room.seats[mySeat];
-    const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
-    const remainBeforeInc = seat.timeLeftMs - elapsedMs;
-    if (remainBeforeInc <= 0) {
-      failReason = 'timeout';
-      return undefined;
-    }
+      const seat = room.seats[mySeat];
+      const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
+      const remainBeforeInc = seat.timeLeftMs - elapsedMs;
+      if (remainBeforeInc <= 0) {
+        failReason = 'timeout';
+        return undefined;
+      }
 
-    seat.timeLeftMs = Math.min(clockCfg.capMs, remainBeforeInc + clockCfg.incrementMs);
-    const nextH = h + encodeMove(cell);
-    const nextRep = replayHistory(modeId, nextH);
-    if (!nextRep.valid) {
-      failReason = 'invalid_transition';
-      return undefined;
-    }
+      seat.timeLeftMs = Math.min(clockCfg.capMs, remainBeforeInc + clockCfg.incrementMs);
+      const nextH = h + encodeMove(cell);
+      const nextRep = replayHistory(modeId, nextH);
+      if (!nextRep.valid) {
+        failReason = 'invalid_transition';
+        return undefined;
+      }
 
-    room.state.h = nextH;
-    room.state.turn = nextRep.state.turn;
-    room.state.turnStartAt = ServerValue.TIMESTAMP;
-    room.state.drawOfferBy = -1;
+      room.state.h = nextH;
+      room.state.turn = nextRep.state.turn;
+      room.state.turnStartAt = ServerValue.TIMESTAMP;
+      room.state.drawOfferBy = -1;
 
-    if (nextRep.state.status === 'won' || nextRep.state.status === 'draw') {
-      room.meta.status = 'finished';
-      room.meta.winner = nextRep.state.winner;
-      room.meta.endReason = nextRep.state.endReason;
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
-    }
-    return room;
-  });
+      if (nextRep.state.status === 'won' || nextRep.state.status === 'draw') {
+        room.meta.status = 'finished';
+        room.meta.winner = nextRep.state.winner;
+        room.meta.endReason = nextRep.state.endReason;
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+      }
+      return room;
+    });
 
-  return tx.committed ? { ok: true } : { ok: false, reason: failReason || 'tx_aborted' };
+    return tx.committed ? { ok: true } : { ok: false, reason: failReason || 'tx_aborted' };
+  } catch (err) {
+    return { ok: false, reason: 'tx_error', error: formatDbError(err) };
+  }
 }
 
 export async function claimTimeout(targetSeat, expectedHistoryLen) {
   if (!activeRoom.ref) return { ok: false };
   const targetPlayer = targetSeat + 1;
 
-  const tx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta?.status !== 'playing') return undefined;
-    const modeId = room.meta.mode;
-    const modeCfg = CONFIG.MODES[modeId];
-    const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
-    const h = room.state?.h || '';
-    if (h.length !== expectedHistoryLen) return undefined;
-    if (room.state.turn !== targetPlayer) return undefined;
+  try {
+    const tx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta?.status !== 'playing') return undefined;
+      const modeId = room.meta.mode;
+      const modeCfg = CONFIG.MODES[modeId];
+      const clockCfg = CONFIG.CLOCKS[modeCfg.clockKey];
+      const h = room.state?.h || '';
+      if (h.length !== expectedHistoryLen) return undefined;
+      if (room.state.turn !== targetPlayer) return undefined;
 
-    const seat = room.seats?.[targetSeat];
-    if (!seat || seat.eliminated) return undefined;
+      const seat = room.seats?.[targetSeat];
+      if (!seat || seat.eliminated) return undefined;
 
-    const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
-    const rep = replayHistory(modeId, h);
-    if (!rep.valid) return undefined;
+      const elapsedMs = room.state.turnStartAt > 0 ? Math.max(0, getServerNow() - room.state.turnStartAt) : 0;
+      const rep = replayHistory(modeId, h);
+      if (!rep.valid) return undefined;
 
-    if (rep.state.ply < modeCfg.players && elapsedMs >= clockCfg.abortMs + clockCfg.timeoutGraceMs) {
-      room.meta.status = 'aborted';
-      room.meta.endReason = 'abort_timeout';
+      if (rep.state.ply < modeCfg.players && elapsedMs >= clockCfg.abortMs + clockCfg.timeoutGraceMs) {
+        room.meta.status = 'aborted';
+        room.meta.endReason = 'abort_timeout';
+        return room;
+      }
+      if (elapsedMs < seat.timeLeftMs + clockCfg.timeoutGraceMs) {
+        return undefined;
+      }
+
+      seat.timeLeftMs = 0;
+      if (modeCfg.timeoutPolicy === 'forfeit') {
+        room.meta.status = 'finished';
+        room.meta.winner = targetPlayer === 1 ? 2 : 1;
+        room.meta.endReason = 'timeout';
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+        return room;
+      }
+
+      seat.eliminated = true;
+      const nextH = h + encodeElimination(targetPlayer, 'timeout');
+      const nextRep = replayHistory(modeId, nextH);
+      if (!nextRep.valid) return undefined;
+
+      room.state.h = nextH;
+      room.state.turn = nextRep.state.turn;
+      room.state.turnStartAt = ServerValue.TIMESTAMP;
+      if (nextRep.state.status === 'won') {
+        room.meta.status = 'finished';
+        room.meta.winner = nextRep.state.winner;
+        room.meta.endReason = 'timeout';
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+      }
       return room;
-    }
-    if (elapsedMs < seat.timeLeftMs + clockCfg.timeoutGraceMs) {
-      return undefined;
-    }
+    });
 
-    seat.timeLeftMs = 0;
-    if (modeCfg.timeoutPolicy === 'forfeit') {
-      room.meta.status = 'finished';
-      room.meta.winner = targetPlayer === 1 ? 2 : 1;
-      room.meta.endReason = 'timeout';
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
-      return room;
+    if (tx.committed && tx.snapshot.val()?.meta?.status === 'aborted' && activeRoom.mySeat === targetSeat) {
+      await recordAbortPenalty(getServerNow());
     }
-
-    seat.eliminated = true;
-    const nextH = h + encodeElimination(targetPlayer, 'timeout');
-    const nextRep = replayHistory(modeId, nextH);
-    if (!nextRep.valid) return undefined;
-
-    room.state.h = nextH;
-    room.state.turn = nextRep.state.turn;
-    room.state.turnStartAt = ServerValue.TIMESTAMP;
-    if (nextRep.state.status === 'won') {
-      room.meta.status = 'finished';
-      room.meta.winner = nextRep.state.winner;
-      room.meta.endReason = 'timeout';
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
-    }
-    return room;
-  });
-
-  if (tx.committed && tx.snapshot.val()?.meta?.status === 'aborted' && activeRoom.mySeat === targetSeat) {
-    await recordAbortPenalty(getServerNow());
+    return { ok: tx.committed };
+  } catch (_) {
+    return { ok: false };
   }
-  return { ok: tx.committed };
 }
 
 export async function resign() {
@@ -932,41 +1026,45 @@ export async function resign() {
   const mySeat = activeRoom.mySeat;
   const myPlayer = mySeat + 1;
 
-  const tx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta?.status !== 'playing') return undefined;
-    const modeId = room.meta.mode;
-    const modeCfg = CONFIG.MODES[modeId];
-    const seat = room.seats?.[mySeat];
-    if (!seat || seat.eliminated) return undefined;
+  try {
+    const tx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta?.status !== 'playing') return undefined;
+      const modeId = room.meta.mode;
+      const modeCfg = CONFIG.MODES[modeId];
+      const seat = room.seats?.[mySeat];
+      if (!seat || seat.eliminated) return undefined;
 
-    if (modeCfg.players === 2) {
-      room.meta.status = 'finished';
-      room.meta.winner = myPlayer === 1 ? 2 : 1;
-      room.meta.endReason = 'resign';
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
+      if (modeCfg.players === 2) {
+        room.meta.status = 'finished';
+        room.meta.winner = myPlayer === 1 ? 2 : 1;
+        room.meta.endReason = 'resign';
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+        return room;
+      }
+
+      seat.eliminated = true;
+      const h = room.state?.h || '';
+      const nextH = h + encodeElimination(myPlayer, 'resign');
+      const nextRep = replayHistory(modeId, nextH);
+      if (!nextRep.valid) return undefined;
+
+      room.state.h = nextH;
+      room.state.turn = nextRep.state.turn;
+      room.state.turnStartAt = ServerValue.TIMESTAMP;
+      if (nextRep.state.status === 'won') {
+        room.meta.status = 'finished';
+        room.meta.winner = nextRep.state.winner;
+        room.meta.endReason = 'resign';
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+      }
       return room;
-    }
+    });
 
-    seat.eliminated = true;
-    const h = room.state?.h || '';
-    const nextH = h + encodeElimination(myPlayer, 'resign');
-    const nextRep = replayHistory(modeId, nextH);
-    if (!nextRep.valid) return undefined;
-
-    room.state.h = nextH;
-    room.state.turn = nextRep.state.turn;
-    room.state.turnStartAt = ServerValue.TIMESTAMP;
-    if (nextRep.state.status === 'won') {
-      room.meta.status = 'finished';
-      room.meta.winner = nextRep.state.winner;
-      room.meta.endReason = 'resign';
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
-    }
-    return room;
-  });
-
-  return { ok: tx.committed };
+    return { ok: tx.committed };
+  } catch (_) {
+    return { ok: false };
+  }
 }
 
 export async function offerDraw() {
@@ -974,35 +1072,43 @@ export async function offerDraw() {
   const modeCfg = CONFIG.MODES[activeRoom.modeId];
   if (!modeCfg.drawOfferAfter) return { ok: false };
 
-  const tx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta?.status !== 'playing') return undefined;
-    const rep = replayHistory(room.meta.mode, room.state?.h || '');
-    if (!rep.valid || rep.state.ply < modeCfg.drawOfferAfter) return undefined;
-    room.state.drawOfferBy = activeRoom.mySeat;
-    return room;
-  });
+  try {
+    const tx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta?.status !== 'playing') return undefined;
+      const rep = replayHistory(room.meta.mode, room.state?.h || '');
+      if (!rep.valid || rep.state.ply < modeCfg.drawOfferAfter) return undefined;
+      room.state.drawOfferBy = activeRoom.mySeat;
+      return room;
+    });
 
-  return { ok: tx.committed };
+    return { ok: tx.committed };
+  } catch (_) {
+    return { ok: false };
+  }
 }
 
 export async function respondDraw(accept) {
   if (!activeRoom.ref || activeRoom.mySeat < 0) return { ok: false };
-  const tx = await activeRoom.ref.transaction((room) => {
-    if (room === null) return null;
-    if (room.meta?.status !== 'playing') return undefined;
-    if (room.state.drawOfferBy < 0 || room.state.drawOfferBy === activeRoom.mySeat) return undefined;
-    if (accept) {
-      room.meta.status = 'finished';
-      room.meta.winner = 0;
-      room.meta.endReason = 'agreement';
-      room.meta.finishedAt = ServerValue.TIMESTAMP;
-    }
-    room.state.drawOfferBy = -1;
-    return room;
-  });
+  try {
+    const tx = await activeRoom.ref.transaction((room) => {
+      if (room === null) return null;
+      if (room.meta?.status !== 'playing') return undefined;
+      if (room.state.drawOfferBy < 0 || room.state.drawOfferBy === activeRoom.mySeat) return undefined;
+      if (accept) {
+        room.meta.status = 'finished';
+        room.meta.winner = 0;
+        room.meta.endReason = 'agreement';
+        room.meta.finishedAt = ServerValue.TIMESTAMP;
+      }
+      room.state.drawOfferBy = -1;
+      return room;
+    });
 
-  return { ok: tx.committed };
+    return { ok: tx.committed };
+  } catch (_) {
+    return { ok: false };
+  }
 }
 
 /* ==========================================================================
