@@ -297,10 +297,6 @@ export async function initAccount(firebaseServices = null) {
 
       await ensureUserNodeExists(currentUid, false);
 
-      userRef = fbDb.ref(`users/${currentUid}`);
-
-      await ensureUserNodeExists(currentUid, fbUser.isAnonymous);
-
       userRef.on('value', (s) => {
         if (!s.exists()) return;
         const val = s.val();
