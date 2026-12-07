@@ -806,7 +806,8 @@
       for (const uid of uids) {
         const pNode = state.raw.players[uid] || {};
         const uNode = state.raw.users[uid] || {};
-        if (uNode.isAnonymous === true) continue;
+        if (!uNode.profile || uNode.profile.isAnon !== false) continue;
+
 
         const prof = pNode.profile || {};
         const st = pNode.stats || {};
