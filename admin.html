@@ -87,6 +87,7 @@
       white-space: nowrap;
     }
     .btn:hover { background: var(--bg-hover); border-color: var(--accent); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
     .btn-primary {
       background: var(--accent);
       color: #06101d;
@@ -115,11 +116,72 @@
       outline: none;
       color-scheme: dark;
     }
+    input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
     input[type="date"] {
       min-height: 34px;
       min-width: 126px;
     }
     input:focus, select:focus { border-color: var(--accent); }
+
+    /* 勾選式多選膠囊與即時運算面板 */
+    .check-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .check-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-sub);
+      font-size: 12.5px;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .check-chip:hover { border-color: var(--accent); color: var(--text-main); }
+    .check-chip.checked {
+      background: var(--accent-dim);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: var(--text-main);
+      font-weight: 600;
+    }
+    .calc-summary-box {
+      background: rgba(22, 32, 51, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-top: 14px;
+    }
+    .calc-summary-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      color: #bae6fd;
+    }
+    .formula-tag {
+      font-size: 11px;
+      color: var(--text-muted);
+      background: var(--bg-base);
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
 
     /* 主版面架構 */
     #app-shell { display: none; min-height: 100vh; }
@@ -275,6 +337,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
     }
     .kpi-val {
       font-size: 26px;
@@ -322,6 +385,7 @@
     .badge-amber { background: var(--amber-dim); color: var(--amber); }
     .badge-red { background: var(--red-dim); color: var(--red); }
     .badge-blue { background: var(--accent-dim); color: var(--accent); }
+    .badge-purple { background: rgba(167, 139, 250, 0.16); color: var(--purple); }
 
     .live-dot {
       width: 8px; height: 8px;
@@ -368,6 +432,7 @@
     }
     tr:last-child td { border-bottom: none; }
     tr.clickable:hover { background: var(--bg-hover); cursor: pointer; }
+    tr.row-checked { background: rgba(56, 189, 248, 0.06); }
 
     /* 橫向長條圖 */
     .bar-list { display: flex; flex-direction: column; gap: 12px; }
@@ -376,6 +441,7 @@
       display: flex;
       justify-content: space-between;
       font-size: 13px;
+      gap: 8px;
     }
     .bar-track {
       height: 10px;
@@ -448,7 +514,7 @@
       padding: 10px 12px;
     }
     .mini-stat .lbl { font-size: 11.5px; color: var(--text-sub); }
-    .mini-stat .val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+    .mini-stat .val { font-size: 16px; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
 
     @media (max-width: 860px) {
       .sidebar {
@@ -482,7 +548,7 @@
     </div>
   </div>
 
-  <!-- 第二層：管理員專屬 7 頁觀察中心（純真實雲端數據） -->
+  <!-- 第二層：管理員專屬 7 頁觀察中心 -->
   <div id="app-shell">
     <aside class="sidebar">
       <div class="brand">
@@ -546,6 +612,25 @@
 
     const ADMIN_UID = '9iYNXC2kZhRp6NV6PrKD7I9Hdr32';
 
+    const MODE_META = [
+      { id: 'classic_1v1', label: '雙人排位 1v1' },
+      { id: 'ffa_3p', label: '三人混戰 FFA' },
+      { id: 'ai', label: '單機 AI 對戰' },
+      { id: 'custom_room', label: '好友自訂房' },
+      { id: 'passplay', label: '同機對戰' }
+    ];
+
+    const SHOP_CAT_META = [
+      { id: 'piece', keys: ['piece'], label: '棋子造型', def: 'piece_default' },
+      { id: 'vanish', keys: ['vanish', 'fade'], label: '消失特效', def: 'vanish_default' },
+      { id: 'line', keys: ['line', 'winBeam'], label: '勝利光束', def: 'line_default' },
+      { id: 'frame', keys: ['frame'], label: '名牌框', def: 'frame_default' },
+      { id: 'theme', keys: ['theme', 'board'], label: '棋盤主題', def: 'theme_obsidian' },
+      { id: 'audio', keys: ['audio', 'sfx'], label: '音效包', def: 'audio_crystal' }
+    ];
+
+    const COSMETIC_MAP = new Map(COSMETIC_REGISTRY.map((c) => [c.id, c]));
+
     const state = {
       page: 'overview',
       range: 'today',
@@ -558,6 +643,12 @@
       drawerUid: null,
       drawerTab: 'economy',
       hourlySeriesVisible: { visitors: true, onlinePeak: true, gamesStarted: true, gamesCompleted: true },
+      /* 勾選式動態運算狀態 */
+      checkedVisitorGroups: ['signedIn', 'anon'],
+      checkedModes: ['classic_1v1', 'ffa_3p', 'ai', 'custom_room', 'passplay'],
+      checkedEconomyFlows: ['earned', 'spend'],
+      checkedShopCats: ['piece', 'vanish', 'line', 'frame', 'theme', 'audio'],
+      checkedShopItemIds: null, // null 代表全選目前清單內商品
       liveOnlineCount: 0,
       raw: {
         daily: {},
@@ -653,6 +744,12 @@
       return '青銅';
     }
 
+    function toggleSelection(arr, val) {
+      const idx = arr.indexOf(val);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(val);
+    }
+
     /* ---------- 24 條針對性數學／狀態異常偵測引擎 ---------- */
     function auditPlayerGranular(uNode, cosmeticRegistry = []) {
       const anomalies = [];
@@ -663,7 +760,6 @@
       const maxConfigShield = Math.max(0, ...(CONFIG.RATING?.tiers || []).map((t) => t.shieldGames || 0));
       const futureCutoff = Date.now() + 86_400_000;
 
-      // 1. 雙軌天梯精準檢查 (R01 ~ R12)
       const rMap = { r_1v1: '雙人', r_3p: '三人' };
       const parsedR = {};
 
@@ -707,7 +803,6 @@
         }
       }
 
-      // 2. 經濟與造型精準檢查 (E01 ~ E07)
       const w = uNode.wallet || {};
       const coins = Number(w.coins ?? 0);
       if (coins < 0) pushHit('E01', `時光幣為負數(${coins})`);
@@ -745,7 +840,6 @@
         }
       }
 
-      // 3. 每日殘局精準檢查 (P01 ~ P04)
       const dp = st.dailyPuzzle;
       if (dp && typeof dp === 'object') {
         const totalSolved = Number(dp.totalSolved ?? 0);
@@ -765,7 +859,6 @@
         }
       }
 
-      // 4. 成就與時序因果鎖 (A01 ~ A03)
       const userAchs = uNode.achievements || {};
       const bestStreak = Math.max(parsedR.r_1v1.maxStreak, parsedR.r_3p.maxStreak);
       for (const achDef of CONFIG.ACHIEVEMENTS || []) {
@@ -941,7 +1034,7 @@
         .sort(([a], [b]) => a.localeCompare(b));
     }
 
-    /* ---------- 整合已登入玩家資料（排除匿名帳號，合併 admin_center/players 與 users） ---------- */
+    /* ---------- 整合已登入玩家資料（僅收錄正式登入玩家，修正 mode 與 aiScoreCount） ---------- */
     function getMergedPlayers() {
       const uids = new Set([
         ...Object.keys(state.raw.players || {}),
@@ -974,8 +1067,8 @@
         const totalGames = st.totalGames || (wins + losses + draws);
         const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
 
-        const k1 = CONFIG.MODES?.classic_1v1?.ratingKey || 'classic_1v1';
-        const k3 = CONFIG.MODES?.ffa_3p?.ratingKey || 'ffa_3p';
+        const k1 = CONFIG.MODES?.classic_1v1?.ratingKey || 'r_1v1';
+        const k3 = CONFIG.MODES?.ffa_3p?.ratingKey || 'r_3p';
         const s1 = uNode.ratings?.[k1]?.score ?? CONFIG.RATING?.initialScore ?? 1000;
         const s3 = uNode.ratings?.[k3]?.score ?? CONFIG.RATING?.initialScore ?? 1000;
 
@@ -993,6 +1086,7 @@
         const equippedCosmetics = uNode.profile?.equipped || uNode.equippedCosmetics || {};
         const ownedCosmetics = uNode.wallet?.inventory || uNode.inventory || uNode.ownedCosmetics || {};
         const anomalies = auditPlayerGranular(uNode, COSMETIC_REGISTRY);
+
         const r1Node = uNode.ratings?.[k1] || {};
         const r3Node = uNode.ratings?.[k3] || {};
         const mergedByMode = {
@@ -1000,6 +1094,14 @@
           classic_1v1: st.byMode?.classic_1v1 || { games: r1Node.games || 0, wins: r1Node.wins || 0 },
           ffa_3p: st.byMode?.ffa_3p || { games: r3Node.games || 0, wins: r3Node.wins || 0 }
         };
+
+        // 每日殘局提示使用次數與有效計時解析
+        const dp = uNode.stats?.dailyPuzzle || {};
+        const puzCompletions = Math.max(puz.completions || 0, dp.totalSolved || 0);
+        const puzTimed = typeof dp.timedSolved === 'number'
+          ? Math.min(puzCompletions, dp.timedSolved)
+          : ((dp.totalClearTimeMs || 0) > 0 ? puzCompletions : 0);
+        const puzHintsUsed = Math.max(0, puzCompletions - puzTimed);
 
         list.push({
           uid,
@@ -1020,8 +1122,9 @@
           losses,
           draws,
           winRate,
-          byMode: st.byMode || {},
+          byMode: mergedByMode,
           avgMoveMs: st.totalMoveCount > 0 ? st.totalMoveMs / st.totalMoveCount : 0,
+          aiScoreCount: st.aiScoreCount || 0,
           aiAvgScore: st.aiScoreCount > 0 ? st.aiScoreSum / st.aiScoreCount : null,
           aiMaxScore: st.aiMaxScore || null,
           avgDurationMs: totalGames > 0 ? st.totalDurationMs / totalGames : 0,
@@ -1034,8 +1137,11 @@
             purchasedItems: eco.purchasedItems || {}
           },
           puzzle: {
-            attempts: puz.attempts || uNode.stats?.dailyPuzzle?.attempts || 0,
-            completions: puz.completions || uNode.stats?.dailyPuzzle?.totalSolved || 0
+            attempts: Math.max(puz.attempts || 0, dp.attempts || 0, puzCompletions),
+            completions: puzCompletions,
+            timedSolved: puzTimed,
+            hintsUsed: puzHintsUsed,
+            avgClearTimeMs: dp.avgClearTimeMs || 0
           },
           tasksCompleted: uNode.achievements
             ? Object.values(uNode.achievements).filter((a) => a && a.claimed).length
@@ -1070,7 +1176,7 @@
       return found.size;
     }
 
-    /* ---------- SVG 折線圖產生器（自動避開 X 軸標籤重疊） ---------- */
+    /* ---------- SVG 折線圖產生器 ---------- */
     function renderSvgLineChart(labels, seriesList, height = 230) {
       if (!labels.length) {
         return `<div style="padding:36px;text-align:center;color:var(--text-muted);">目前選定區間尚無時序數據</div>`;
@@ -1164,51 +1270,151 @@
       });
     }
 
+    /* ---------- 共用統計彙整輔助 ---------- */
+    function aggregateGameplayAndTraffic(daily) {
+      let signedIn = 0, anon = 0, sessions = 0, startedSessions = 0;
+      let newV = 0, retV = 0, totalStayMs = 0;
+      let sysDisconnects = 0, sysSyncFails = 0, reconnOk = 0, reconnFail = 0;
+      let puzzleAttempts = 0, puzzleCompletions = 0, puzzleDailyHints = 0;
+      let matchWaitSum = 0, matchReqCount = 0, matchSuccessCount = 0;
+
+      const modeAgg = {};
+      for (const m of MODE_META) {
+        modeAgg[m.id] = { started: 0, completed: 0, dur: 0, plies: 0 };
+      }
+      const aiAgg = {};
+
+      for (const [, d] of daily) {
+        const t = d.traffic || {};
+        const sIn = t.signedInVisitors || 0;
+        const an = typeof t.anonVisitors === 'number'
+          ? t.anonVisitors
+          : Math.max(0, (t.uniqueVisitors || 0) - sIn);
+        signedIn += sIn;
+        anon += an;
+        sessions += t.sessions || 0;
+        startedSessions += t.gameStartedSessions || 0;
+        newV += t.newVisitors || 0;
+        retV += t.returningVisitors || 0;
+        totalStayMs += t.totalStayMs || 0;
+
+        const g = d.gameplay || {};
+        for (const [mId, m] of Object.entries(g.modes || {})) {
+          modeAgg[mId] = modeAgg[mId] || { started: 0, completed: 0, dur: 0, plies: 0 };
+          modeAgg[mId].started += m.started || 0;
+          modeAgg[mId].completed += m.completed || 0;
+          modeAgg[mId].dur += m.totalDurationMs || 0;
+          modeAgg[mId].plies += m.totalPlies || 0;
+        }
+        for (const [lv, a] of Object.entries(g.ai || {})) {
+          aiAgg[lv] = aiAgg[lv] || { games: 0, wins: 0 };
+          aiAgg[lv].games += a.games || 0;
+          aiAgg[lv].wins += a.playerWins || 0;
+        }
+
+        const puz = d.puzzle || {};
+        puzzleAttempts += puz.attempts || 0;
+        puzzleCompletions += puz.completions || 0;
+        puzzleDailyHints += puz.hintsUsed || 0;
+
+        const mm = d.matchmaking || {};
+        matchWaitSum += mm.totalWaitMs || 0;
+        matchReqCount += mm.requests || 0;
+        matchSuccessCount += mm.matched || 0;
+
+        const sys = d.system || {};
+        sysDisconnects += sys.disconnect || 0;
+        reconnOk += sys.reconnect_success || 0;
+        reconnFail += sys.reconnect_fail || 0;
+        sysSyncFails += sys.cloud_sync_fail || 0;
+      }
+
+      return {
+        signedIn,
+        anon,
+        totalVisitors: signedIn + anon,
+        sessions,
+        startedSessions,
+        newV,
+        retV,
+        totalStayMs,
+        modeAgg,
+        aiAgg,
+        puzzleAttempts,
+        puzzleCompletions,
+        puzzleDailyHints,
+        matchWaitSum,
+        matchReqCount,
+        matchSuccessCount,
+        sysDisconnects,
+        reconnOk,
+        reconnFail,
+        sysSyncFails
+      };
+    }
+
+    function computeCheckedModesMetrics(modeAgg, checkedIds) {
+      const allCompleted = Object.values(modeAgg).reduce((s, v) => s + (v.completed || 0), 0);
+      let sumStarted = 0;
+      let sumCompleted = 0;
+      let sumDur = 0;
+      let sumPlies = 0;
+
+      for (const id of checkedIds) {
+        const m = modeAgg[id];
+        if (!m) continue;
+        sumStarted += m.started || 0;
+        sumCompleted += m.completed || 0;
+        sumDur += m.dur || 0;
+        sumPlies += m.plies || 0;
+      }
+
+      return {
+        count: checkedIds.length,
+        sumStarted,
+        sumCompleted,
+        allCompleted,
+        sharePct: pct(sumCompleted, allCompleted),
+        completionRatePct: pct(sumCompleted, sumStarted),
+        avgDurationMs: sumCompleted > 0 ? sumDur / sumCompleted : 0,
+        avgPlies: sumCompleted > 0 ? sumPlies / sumCompleted : 0
+      };
+    }
+
     /* ---------- 01. 總覽 (Overview) ---------- */
     function renderOverview() {
       const daily = filterDailyEntries();
       const hourly = filterHourlyEntries();
+      const agg = aggregateGameplayAndTraffic(daily);
+      const players = getMergedPlayers();
 
-      let uniqueVisitors = 0, signedIn = 0, anon = 0, sessions = 0, startedSessions = 0;
-      let totalCompleted = 0, modeCounts = {}, sysDisconnects = 0, sysSyncFails = 0;
-
-      for (const [, d] of daily) {
-        const t = d.traffic || {};
-        uniqueVisitors += t.uniqueVisitors || 0;
-        signedIn += t.signedInVisitors || 0;
-        anon += t.anonVisitors || 0;
-        sessions += t.sessions || 0;
-        startedSessions += t.gameStartedSessions || 0;
-
-        const g = d.gameplay || {};
-        for (const [mId, mObj] of Object.entries(g.modes || {})) {
-          const c = mObj.completed || 0;
-          totalCompleted += c;
-          modeCounts[mId] = (modeCounts[mId] || 0) + c;
-        }
-
-        const sys = d.system || {};
-        sysDisconnects += sys.disconnect || 0;
-        sysSyncFails += sys.cloud_sync_fail || 0;
+      // 勾選訪客群組（已登入 vs 未登入）運算
+      const vGroups = [
+        { id: 'signedIn', label: '已登入玩家', count: agg.signedIn },
+        { id: 'anon', label: '未登入訪客（匿名裝置）', count: agg.anon }
+      ];
+      let checkedVisitorSum = 0;
+      for (const g of vGroups) {
+        if (state.checkedVisitorGroups.includes(g.id)) checkedVisitorSum += g.count;
       }
+
+      // 勾選模式運算
+      const modeCalc = computeCheckedModesMetrics(agg.modeAgg, state.checkedModes);
 
       const labels = formatHourlyLabels(hourly);
       const vData = hourly.map(([, h]) => h.visitors || 0);
       const gData = hourly.map(([, h]) => h.gamesCompleted || 0);
 
-      const modeNameMap = {
-        classic_1v1: '雙人排位 1v1',
-        ffa_3p: '三人混戰 FFA',
-        ai: '單機 AI 對戰',
-        custom_room: '好友自訂房'
-      };
-      const modeBars = Object.entries(modeCounts).map(([k, v]) => ({
-        label: modeNameMap[k] || k,
-        value: v,
-        displayValue: `${v} 局 (${pct(v, totalCompleted)})`
-      })).sort((a, b) => b.value - a.value);
+      const modeBars = MODE_META.map((m) => {
+        const v = agg.modeAgg[m.id]?.completed || 0;
+        return {
+          label: m.label,
+          value: v,
+          displayValue: `${v} 局 (${pct(v, modeCalc.allCompleted)})`,
+          color: state.checkedModes.includes(m.id) ? 'var(--accent)' : 'var(--text-muted)'
+        };
+      }).filter((b) => b.value > 0 || ['classic_1v1', 'ffa_3p', 'ai', 'custom_room'].includes(b.label));
 
-      const players = getMergedPlayers();
       const tierCounts = {};
       for (const p of players) {
         const t = p.rank1v1?.currentTier || '青銅';
@@ -1220,36 +1426,98 @@
         .map(([t, c]) => ({ label: t, value: c, displayValue: `${c} 人` }));
 
       state.lastCsvRows = [
-        ['指標', '數值', '備註'],
-        ['不重複訪客數', uniqueVisitors, `已登入 ${signedIn} / 匿名估計 ${anon}`],
-        ['造訪次數', sessions, ''],
-        ['即時在線人數', state.liveOnlineCount, ''],
-        ['完成對局數', totalCompleted, `啟動率 ${pct(startedSessions, sessions)}`],
-        ['斷線次數', sysDisconnects, ''],
-        ['雲端同步失敗次數', sysSyncFails, '']
+        ['指標類別', '項目', '數值', '比例/備註'],
+        ['活動量（已登入）', '已登入不重複玩家', agg.signedIn, pct(agg.signedIn, agg.totalVisitors)],
+        ['活動量（未登入）', '未登入匿名裝置估計', agg.anon, pct(agg.anon, agg.totalVisitors)],
+        ['活動量（勾選加總）', '已勾選訪客群組加總', checkedVisitorSum, pct(checkedVisitorSum, agg.totalVisitors)],
+        ['造訪與在線', '造訪次數 (Sessions)', agg.sessions, `啟動率 ${pct(agg.startedSessions, agg.sessions)}`],
+        ['造訪與在線', '即時在線人數', state.liveOnlineCount, ''],
+        ['對局（勾選加總）', `已勾選 ${modeCalc.count} 項模式完成局數`, modeCalc.sumCompleted, `佔全體 ${modeCalc.sharePct}`],
+        ['對局（勾選加權平均）', '勾選模式平均對局時間', Math.round(modeCalc.avgDurationMs / 1000) + ' 秒', `平均 ${modeCalc.avgPlies.toFixed(1)} 手`]
       ];
 
       return `
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">不重複訪客數 <span class="badge badge-blue">去重統計</span></div>
-            <div class="kpi-val">${uniqueVisitors.toLocaleString()}</div>
-            <div class="kpi-sub">已登入 ${signedIn} 人 ｜ 匿名裝置估計 ${anon}</div>
+            <div class="kpi-label">已登入玩家活動量 <span class="badge badge-blue">獨立帳號</span></div>
+            <div class="kpi-val" style="color:var(--accent);">${agg.signedIn.toLocaleString()} 人</div>
+            <div class="kpi-sub">佔全體活動訪客 ${pct(agg.signedIn, agg.totalVisitors)}（註冊總數 ${players.length} 人）</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">造訪次數 (Sessions)</div>
-            <div class="kpi-val">${sessions.toLocaleString()}</div>
-            <div class="kpi-sub">遊戲啟動率 ${pct(startedSessions, sessions)}</div>
+            <div class="kpi-label">未登入訪客活動量 <span class="badge badge-amber">匿名裝置</span></div>
+            <div class="kpi-val" style="color:var(--amber);">${agg.anon.toLocaleString()} 裝置</div>
+            <div class="kpi-sub">佔全體活動訪客 ${pct(agg.anon, agg.totalVisitors)}（不列入個人檔案）</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">即時在線人數 <span class="live-dot"></span></div>
-            <div class="kpi-val">${state.liveOnlineCount}</div>
-            <div class="kpi-sub">即時連線活躍工作階段</div>
+            <div class="kpi-label">造訪次數 / 即時在線 <span class="live-dot"></span></div>
+            <div class="kpi-val">${agg.sessions.toLocaleString()} 次 / ${state.liveOnlineCount}</div>
+            <div class="kpi-sub">遊戲啟動率 ${pct(agg.startedSessions, agg.sessions)}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">完成對局數</div>
-            <div class="kpi-val">${totalCompleted.toLocaleString()}</div>
-            <div class="kpi-sub">已登入玩家總數 ${players.length} 人</div>
+            <div class="kpi-label">勾選模式完成對局 <span class="badge badge-green">已選 ${modeCalc.count} 項</span></div>
+            <div class="kpi-val" style="color:var(--green);">${modeCalc.sumCompleted.toLocaleString()} 局</div>
+            <div class="kpi-sub">全體總計 ${modeCalc.allCompleted} 局（佔 ${modeCalc.sharePct}）</div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">勾選式活動量與對局即時運算器</div>
+              <div class="panel-note">勾選要納入計算的群體與對局模式，系統自動區分「加總」與「加權平均」</div>
+            </div>
+          </div>
+
+          <div style="font-size:12px;color:var(--text-sub);margin-bottom:6px;">1. 訪客群體（已登入 vs 未登入分開勾選）：</div>
+          <div class="check-toolbar">
+            ${vGroups.map((g) => {
+              const ck = state.checkedVisitorGroups.includes(g.id);
+              return `
+                <label class="check-chip ${ck ? 'checked' : ''}">
+                  <input type="checkbox" data-ck-vgroup="${g.id}" ${ck ? 'checked' : ''} />
+                  <span>${g.label} (${g.count})</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+
+          <div style="font-size:12px;color:var(--text-sub);margin-bottom:6px;">2. 對局模式（勾選後自動計算局數加總與耗時／手數加權平均）：</div>
+          <div class="check-toolbar">
+            ${MODE_META.map((m) => {
+              const ck = state.checkedModes.includes(m.id);
+              const cnt = agg.modeAgg[m.id]?.completed || 0;
+              return `
+                <label class="check-chip ${ck ? 'checked' : ''}">
+                  <input type="checkbox" data-ck-mode="${m.id}" ${ck ? 'checked' : ''} />
+                  <span>${m.label} (${cnt} 局)</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="calc-summary-box">
+            <div class="calc-summary-head">
+              <strong>勾選結果即時彙整（訪客 ${state.checkedVisitorGroups.length} 項 ｜ 模式 ${modeCalc.count} 項）</strong>
+              <span class="formula-tag">數量採「直接加總」｜ 比率與時間採「依局數加權平均」</span>
+            </div>
+            <div class="sub-grid">
+              <div class="mini-stat">
+                <div class="lbl">勾選訪客加總（佔比）</div>
+                <div class="val" style="color:var(--accent);">${checkedVisitorSum.toLocaleString()} <small style="font-size:12px;font-weight:500;color:var(--text-sub);">(${pct(checkedVisitorSum, agg.totalVisitors)})</small></div>
+              </div>
+              <div class="mini-stat">
+                <div class="lbl">勾選完成局數加總（佔比）</div>
+                <div class="val" style="color:var(--green);">${modeCalc.sumCompleted.toLocaleString()} 局 <small style="font-size:12px;font-weight:500;color:var(--text-sub);">(${modeCalc.sharePct})</small></div>
+              </div>
+              <div class="mini-stat">
+                <div class="lbl">加權平均對局時間</div>
+                <div class="val">${fmtDuration(modeCalc.avgDurationMs)}</div>
+              </div>
+              <div class="mini-stat">
+                <div class="lbl">加權平均手數</div>
+                <div class="val">${modeCalc.avgPlies.toFixed(1)} 手</div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1268,27 +1536,27 @@
 
         <div class="grid-2">
           <div class="panel-card">
-            <div class="panel-header"><div class="panel-title">模式佔比摘要</div></div>
+            <div class="panel-header"><div class="panel-title">各模式完成局數分開對照</div></div>
             ${renderBarList(modeBars)}
           </div>
           <div class="panel-card">
             <div class="panel-header">
-              <div class="panel-title">段位分布縮影 & 系統健康</div>
-              <span class="badge ${sysSyncFails + sysDisconnects > 10 ? 'badge-red' : 'badge-green'}">
-                ${sysSyncFails + sysDisconnects > 10 ? '需關注異常' : '系統運作正常'}
+              <div class="panel-title">已登入玩家段位分布 & 系統健康</div>
+              <span class="badge ${agg.sysSyncFails + agg.sysDisconnects > 10 ? 'badge-red' : 'badge-green'}">
+                ${agg.sysSyncFails + agg.sysDisconnects > 10 ? '需關注異常' : '系統運作正常'}
               </span>
             </div>
             ${renderBarList(topTiers, 'var(--purple)')}
             <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-sub);">
-              <span>對局異常/斷線：<strong>${sysDisconnects} 次</strong></span>
-              <span>雲端同步失敗：<strong>${sysSyncFails} 次</strong></span>
+              <span>對局異常/斷線：<strong>${agg.sysDisconnects} 次</strong></span>
+              <span>雲端同步失敗：<strong>${agg.sysSyncFails} 次</strong></span>
             </div>
           </div>
         </div>
       `;
     }
 
-    /* ---------- 02. 玩家資料 (僅限已登入玩家 + 24條异常稽核) ---------- */
+    /* ---------- 02. 玩家資料 (僅限已登入玩家 + 24條異常稽核) ---------- */
     function renderPlayers() {
       const allPlayers = getMergedPlayers();
       const anomalyPlayerCount = allPlayers.filter((p) => p.anomalies.length > 0).length;
@@ -1313,7 +1581,7 @@
       });
 
       state.lastCsvRows = [
-        ['UID', '暱稱', '異常狀態', '雙人段位', '三人段位', '時光幣', '總場次', '勝率', '最近上線'],
+        ['UID', '暱稱', '異常狀態', '雙人段位', '三人段位', '時光幣', '總場次', '勝率', '殘局通關/提示率', '最近上線'],
         ...players.map((p) => [
           p.uid,
           p.nickname,
@@ -1323,13 +1591,14 @@
           p.coins,
           p.totalGames,
           `${p.winRate.toFixed(1)}%`,
+          `${p.puzzle.completions}題 (提示率 ${pct(p.puzzle.hintsUsed, p.puzzle.completions)})`,
           fmtTime(p.lastSeenTs)
         ])
       ];
 
       return `
         <div class="notice-banner" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <span>隱私與統計邊界：本頁<strong>僅收錄已正式登入玩家</strong>（共 ${allPlayers.length} 位）。點擊任一玩家列可檢視明細。</span>
+          <span>統計範圍：本頁<strong>僅收錄已正式登入玩家</strong>（共 ${allPlayers.length} 位；未登入匿名訪客僅計入活動量頁面）。點擊任一玩家列可檢視明細。</span>
           <span class="badge ${anomalyPlayerCount > 0 ? 'badge-red' : 'badge-green'}">
             ${anomalyPlayerCount > 0 ? `偵測到 ${anomalyPlayerCount} 位異常帳號` : '全體帳號數據正常'}
           </span>
@@ -1364,11 +1633,12 @@
                   <th>時光幣</th>
                   <th>總場次</th>
                   <th>勝率</th>
+                  <th>殘局提示率</th>
                   <th>最近上線</th>
                 </tr>
               </thead>
               <tbody>
-                ${players.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:28px;">無符合條件的玩家紀錄</td></tr>` : players.map((p) => `
+                ${players.length === 0 ? `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:28px;">無符合條件的玩家紀錄</td></tr>` : players.map((p) => `
                   <tr class="clickable" data-uid="${esc(p.uid)}">
                     <td>
                       <div style="font-weight:600;">${esc(p.nickname)}</div>
@@ -1384,8 +1654,9 @@
                       <span class="badge badge-amber">三：${esc(p.rank3p?.currentTier || '青銅')}</span>
                     </td>
                     <td style="font-variant-numeric:tabular-nums;color:#fbbf24;font-weight:600;">${p.coins.toLocaleString()}</td>
-                    <td>${p.totalGames}</td>
+                    <td>${p.totalGames} 場</td>
                     <td>${p.winRate.toFixed(1)}%</td>
+                    <td style="font-size:12px;color:var(--text-sub);">${p.puzzle.completions > 0 ? `${pct(p.puzzle.hintsUsed, p.puzzle.completions)} (${p.puzzle.hintsUsed}/${p.puzzle.completions})` : '—'}</td>
                     <td style="color:var(--text-sub);font-size:12px;">${fmtTime(p.lastSeenTs)}</td>
                   </tr>
                 `).join('')}
@@ -1407,17 +1678,8 @@
       const mCustom = p.byMode.custom_room || { games: 0, wins: 0 };
       const otherGames = Math.max(0, p.totalGames - m1.games - m3.games);
       const otherWins = Math.max(0, p.wins - m1.wins - m3.wins);
-      
-      const catDefs = [
-        { keys: ['piece'], label: '棋子造型', def: 'piece_default' },
-        { keys: ['vanish', 'fade'], label: '消失特效', def: 'vanish_default' },
-        { keys: ['line', 'winBeam'], label: '勝利光束', def: 'line_default' },
-        { keys: ['frame'], label: '名牌框', def: 'frame_default' },
-        { keys: ['theme', 'board'], label: '棋盤主題', def: 'theme_obsidian' },
-        { keys: ['audio', 'sfx'], label: '音效包', def: 'audio_crystal' }
-      ];
 
-      const cosmeticSummary = catDefs.map((c) => {
+      const cosmeticSummary = SHOP_CAT_META.map((c) => {
         const owned = countOwnedForCategory(p.ownedCosmetics, p.equippedCosmetics, c.keys, c.def);
         let eq = c.def;
         for (const k of c.keys) {
@@ -1428,6 +1690,9 @@
 
       const activeDateList = Object.entries(p.activeDays).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 15);
       const purchaseList = Object.entries(p.economy.purchasedItems || {});
+      const hintRateText = p.puzzle.completions > 0
+        ? `${pct(p.puzzle.hintsUsed, p.puzzle.completions)} (${p.puzzle.hintsUsed}/${p.puzzle.completions} 題)`
+        : '0.0% (0 題)';
 
       document.getElementById('drawer-content').innerHTML = `
         <div class="drawer-top">
@@ -1459,7 +1724,7 @@
             <div class="mini-stat"><div class="lbl">首次遊玩</div><div class="val" style="font-size:13px;">${esc(p.firstSeenDate)}</div></div>
             <div class="mini-stat"><div class="lbl">最近上線</div><div class="val" style="font-size:13px;">${fmtTime(p.lastSeenTs)}</div></div>
             <div class="mini-stat"><div class="lbl">累積遊玩時間</div><div class="val">${fmtDuration(p.totalPlayMs)}</div></div>
-            <div class="mini-stat"><div class="lbl">目前時光幣餘額</div><div class="val" style="color:#fbbf24;">${p.coins.toLocaleString()}</div></div>
+            <div class="mini-stat"><div class="lbl">目前時光幣餘額</div><div class="val" style="color:#fbbf24;">${p.coins.toLocaleString()} 幣</div></div>
             <div class="mini-stat"><div class="lbl">雙人目前 / 最高段位</div><div class="val" style="font-size:14px;">${esc(p.rank1v1?.currentTier || '青銅')} / ${esc(p.rank1v1?.peakTier || '青銅')}</div></div>
             <div class="mini-stat"><div class="lbl">三人目前 / 最高段位</div><div class="val" style="font-size:14px;">${esc(p.rank3p?.currentTier || '青銅')} / ${esc(p.rank3p?.peakTier || '青銅')}</div></div>
           </div>
@@ -1467,26 +1732,25 @@
         </div>
 
         <div>
-          <div class="panel-title" style="margin-bottom:8px;">2. 對戰表現與電腦評分</div>
+          <div class="panel-title" style="margin-bottom:8px;">2. 對戰表現與電腦評分（分模式拆解）</div>
           <div class="sub-grid">
-            <div class="mini-stat"><div class="lbl">總勝負紀錄（全模式）</div><div class="val">${p.wins}勝 ${p.losses}敗 ${p.draws}平</div><div style="font-size:11px;color:var(--accent);">總勝率 ${p.winRate.toFixed(1)}%</div></div>
+            <div class="mini-stat"><div class="lbl">總勝負紀錄（全模式）</div><div class="val">${p.wins}勝 ${p.losses}敗 ${p.draws}平</div><div style="font-size:11px;color:var(--accent);">總勝率 ${p.winRate.toFixed(1)}%（共 ${p.totalGames} 場）</div></div>
             <div class="mini-stat"><div class="lbl">雙人排位表現</div><div class="val">${pct(m1.wins, m1.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m1.games} 場 (${m1.wins} 勝)</div></div>
             <div class="mini-stat"><div class="lbl">三人排位表現</div><div class="val">${pct(m3.wins, m3.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m3.games} 場 (${m3.wins} 勝)</div></div>
             <div class="mini-stat"><div class="lbl">單機 AI / 自訂房</div><div class="val">${pct(otherWins, otherGames)}</div><div style="font-size:11px;color:var(--text-muted);">${otherGames} 場 (${otherWins} 勝｜AI ${mAi.games} / 房 ${mCustom.games})</div></div>
             <div class="mini-stat"><div class="lbl">平均落子速度</div><div class="val">${p.avgMoveMs > 0 ? (p.avgMoveMs / 1000).toFixed(2) + ' 秒' : '—'}</div></div>
-            <div class="mini-stat"><div class="lbl">電腦平均 / 最高評分</div><div class="val">${p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) + '%' : '—'} / ${p.aiMaxScore !== null ? p.aiMaxScore.toFixed(1) + '%' : '—'}</div><div style="font-size:11px;color:var(--text-muted);">已覆盤分析 ${p.aiScoreCount} 場</div></div>
+            <div class="mini-stat"><div class="lbl">電腦平均 / 最高評分</div><div class="val">${p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) + '%' : '—'} / ${p.aiMaxScore !== null ? p.aiMaxScore.toFixed(1) + '%' : '—'}</div><div style="font-size:11px;color:var(--text-muted);">已覆盤分析 ${p.aiScoreCount ?? 0} 場</div></div>
             <div class="mini-stat"><div class="lbl">平均對局時間 / 手數</div><div class="val" style="font-size:14px;">${fmtDuration(p.avgDurationMs)} / ${p.avgPlies.toFixed(1)} 手</div></div>
             <div class="mini-stat"><div class="lbl">目前連勝 / 歷史最高</div><div class="val">${p.currentStreak} / ${p.maxStreak} 連勝</div></div>
           </div>
         </div>
-      
 
         <div>
           <div class="panel-header" style="margin-bottom:8px;">
             <div class="panel-title">3. 活動與經濟歷史紀錄</div>
             <div style="display:flex;gap:6px;">
               <button class="btn ${state.drawerTab === 'economy' ? 'btn-active' : ''}" data-dtab="economy">金幣與商店</button>
-              <button class="btn ${state.drawerTab === 'activity' ? 'btn-active' : ''}" data-dtab="activity">活躍與解謎</button>
+              <button class="btn ${state.drawerTab === 'activity' ? 'btn-active' : ''}" data-dtab="activity">活躍與解謎提示</button>
             </div>
           </div>
 
@@ -1498,16 +1762,21 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>已購買商品 ID</th><th>購買數量</th></tr></thead>
+                <thead><tr><th>已購買商品名稱 / ID</th><th>購買數量</th></tr></thead>
                 <tbody>
-                  ${purchaseList.length === 0 ? `<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">尚無商店購買紀錄</td></tr>` : purchaseList.map(([item, cnt]) => `<tr><td>${esc(item)}</td><td>${cnt}</td></tr>`).join('')}
+                  ${purchaseList.length === 0 ? `<tr><td colspan="2" style="color:var(--text-muted);text-align:center;">尚無商店購買紀錄</td></tr>` : purchaseList.map(([item, cnt]) => {
+                    const def = COSMETIC_MAP.get(item);
+                    return `<tr><td>${def ? `<strong>${esc(def.name)}</strong> <small style="color:var(--text-muted);">(${esc(item)})</small>` : esc(item)}</td><td>${cnt} 件</td></tr>`;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
           ` : `
             <div class="sub-grid" style="margin-bottom:10px;">
-              <div class="mini-stat"><div class="lbl">已完成任務/獎盃數</div><div class="val">${p.tasksCompleted} 項</div></div>
-              <div class="mini-stat"><div class="lbl">每日解謎參與 / 成功率</div><div class="val">${p.puzzle.attempts} 次 (${pct(p.puzzle.completions, p.puzzle.attempts)})</div></div>
+              <div class="mini-stat"><div class="lbl">已完成獎盃數</div><div class="val">${p.tasksCompleted} 座</div></div>
+              <div class="mini-stat"><div class="lbl">每日解謎通關 / 參與</div><div class="val">${p.puzzle.completions} / ${p.puzzle.attempts} 次</div></div>
+              <div class="mini-stat"><div class="lbl">使用提示率</div><div class="val" style="color:var(--amber);">${hintRateText}</div><div style="font-size:11px;color:var(--text-muted);">無提示獨立通關 ${p.puzzle.timedSolved} 題</div></div>
+              <div class="mini-stat"><div class="lbl">無提示有效均時</div><div class="val">${p.puzzle.timedSolved > 0 ? (p.puzzle.avgClearTimeMs / 1000).toFixed(1) + ' 秒' : '—'}</div></div>
             </div>
             <div class="table-wrap">
               <table>
@@ -1555,21 +1824,11 @@
       });
     }
 
-    /* ---------- 03. 流量分析 (Traffic & Retention) ---------- */
+    /* ---------- 03. 流量分析 (Traffic & Retention - 已登入與未登入分開統計) ---------- */
     function renderTraffic() {
       const daily = filterDailyEntries();
       const hourly = filterHourlyEntries();
-
-      let uniqueVisitors = 0, sessions = 0, newV = 0, retV = 0, totalStayMs = 0, startedS = 0;
-      for (const [, d] of daily) {
-        const t = d.traffic || {};
-        uniqueVisitors += t.uniqueVisitors || 0;
-        sessions += t.sessions || 0;
-        newV += t.newVisitors || 0;
-        retV += t.returningVisitors || 0;
-        totalStayMs += t.totalStayMs || 0;
-        startedS += t.gameStartedSessions || 0;
-      }
+      const agg = aggregateGameplayAndTraffic(daily);
 
       let peakOnline = state.liveOnlineCount;
       for (const [, h] of hourly) {
@@ -1609,6 +1868,11 @@
         }
       }
 
+      // 勾選計算：已登入 vs 未登入訪客
+      const ckSignedIn = state.checkedVisitorGroups.includes('signedIn');
+      const ckAnon = state.checkedVisitorGroups.includes('anon');
+      const selectedVisitors = (ckSignedIn ? agg.signedIn : 0) + (ckAnon ? agg.anon : 0);
+
       const hLabels = formatHourlyLabels(hourly);
       const allSeries = [
         { key: 'visitors', name: '每小時訪客數', color: '#38bdf8', data: hourly.map(([, h]) => h.visitors || 0) },
@@ -1628,29 +1892,59 @@
 
       return `
         <div class="notice-banner">
-          匿名訪客以瀏覽器/裝置層級隨機識別碼去重估計，不代表真實自然人數；留存率指標則以<strong>已正式登入玩家</strong>的註冊首日為基準計算。
+          活動量統計已將<strong>已正式登入玩家</strong>與<strong>未登入訪客（瀏覽器/裝置隨機識別碼去重）</strong>分開計算；留存率則僅以已登入玩家註冊首日為基準。
         </div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">不重複訪客數</div>
-            <div class="kpi-val">${uniqueVisitors.toLocaleString()}</div>
-            <div class="kpi-sub">新訪客 ${newV} ｜ 回訪 ${retV}</div>
+            <div class="kpi-label">已登入玩家活動量 <span class="badge badge-blue">正式帳號</span></div>
+            <div class="kpi-val" style="color:var(--accent);">${agg.signedIn.toLocaleString()} 人</div>
+            <div class="kpi-sub">佔總活動訪客 ${pct(agg.signedIn, agg.totalVisitors)}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">造訪次數</div>
-            <div class="kpi-val">${sessions.toLocaleString()}</div>
-            <div class="kpi-sub">平均停留 ${fmtDuration(sessions > 0 ? totalStayMs / sessions : 0)}</div>
+            <div class="kpi-label">未登入訪客活動量 <span class="badge badge-amber">匿名裝置</span></div>
+            <div class="kpi-val" style="color:var(--amber);">${agg.anon.toLocaleString()} 裝置</div>
+            <div class="kpi-sub">佔總活動訪客 ${pct(agg.anon, agg.totalVisitors)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">總造訪次數 (Sessions)</div>
+            <div class="kpi-val">${agg.sessions.toLocaleString()} 次</div>
+            <div class="kpi-sub">平均停留 ${fmtDuration(agg.sessions > 0 ? agg.totalStayMs / agg.sessions : 0)} ｜ 啟動率 ${pct(agg.startedSessions, agg.sessions)}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">即時在線 / 區間最高在線</div>
             <div class="kpi-val">${state.liveOnlineCount} / ${peakOnline}</div>
-            <div class="kpi-sub">同時在線人數峰值</div>
+            <div class="kpi-sub">新訪客 ${agg.newV} ｜ 回訪 ${agg.retV}</div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">遊戲啟動率</div>
-            <div class="kpi-val">${pct(startedS, sessions)}</div>
-            <div class="kpi-sub">造訪後實際開局比例</div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">訪客群體勾選對照與加總運算</div>
+              <div class="panel-note">分開檢視「已登入」與「未登入」活動量，或同時勾選查看合計</div>
+            </div>
+          </div>
+          <div class="check-toolbar">
+            <label class="check-chip ${ckSignedIn ? 'checked' : ''}">
+              <input type="checkbox" data-ck-vgroup="signedIn" ${ckSignedIn ? 'checked' : ''} />
+              <span>已登入玩家 (${agg.signedIn} 人)</span>
+            </label>
+            <label class="check-chip ${ckAnon ? 'checked' : ''}">
+              <input type="checkbox" data-ck-vgroup="anon" ${ckAnon ? 'checked' : ''} />
+              <span>未登入訪客 (${agg.anon} 裝置)</span>
+            </label>
+          </div>
+          <div class="calc-summary-box">
+            <div class="calc-summary-head">
+              <strong>勾選群體運算結果（已選 ${state.checkedVisitorGroups.length} 項）</strong>
+              <span class="formula-tag">獨立實體數採「加總」｜ 佔比採「勾選數 ÷ 全體活動數」</span>
+            </div>
+            <div class="sub-grid">
+              <div class="mini-stat"><div class="lbl">勾選不重複實體加總</div><div class="val" style="color:var(--accent);">${selectedVisitors.toLocaleString()}</div></div>
+              <div class="mini-stat"><div class="lbl">佔全體活動量比例</div><div class="val">${pct(selectedVisitors, agg.totalVisitors)}</div></div>
+              <div class="mini-stat"><div class="lbl">全體合計（已登入＋未登入）</div><div class="val">${agg.totalVisitors.toLocaleString()}</div></div>
+            </div>
           </div>
         </div>
 
@@ -1688,53 +1982,46 @@
       `;
     }
 
-    /* ---------- 04. 遊戲分析 (Gameplay) ---------- */
+    /* ---------- 04. 遊戲分析 (Gameplay + 模式勾選運算 + 每日殘局使用提示率) ---------- */
     function renderGameplay() {
       const daily = filterDailyEntries();
-      const modeAgg = {};
-      const aiAgg = {};
-      let puzzleAttempts = 0, puzzleCompletions = 0;
-      let matchWaitSum = 0, matchReqCount = 0, matchSuccessCount = 0;
+      const agg = aggregateGameplayAndTraffic(daily);
+      const players = getMergedPlayers();
 
-      for (const [, d] of daily) {
-        const g = d.gameplay || {};
-        for (const [mId, m] of Object.entries(g.modes || {})) {
-          modeAgg[mId] = modeAgg[mId] || { started: 0, completed: 0, dur: 0, plies: 0 };
-          modeAgg[mId].started += m.started || 0;
-          modeAgg[mId].completed += m.completed || 0;
-          modeAgg[mId].dur += m.totalDurationMs || 0;
-          modeAgg[mId].plies += m.totalPlies || 0;
-        }
-        for (const [lv, a] of Object.entries(g.ai || {})) {
-          aiAgg[lv] = aiAgg[lv] || { games: 0, wins: 0 };
-          aiAgg[lv].games += a.games || 0;
-          aiAgg[lv].wins += a.playerWins || 0;
-        }
-        const puz = d.puzzle || {};
-        puzzleAttempts += puz.attempts || 0;
-        puzzleCompletions += puz.completions || 0;
+      // 勾選模式動態運算
+      const modeCalc = computeCheckedModesMetrics(agg.modeAgg, state.checkedModes);
 
-        const mm = d.matchmaking || {};
-        matchWaitSum += mm.totalWaitMs || 0;
-        matchReqCount += mm.requests || 0;
-        matchSuccessCount += mm.matched || 0;
+      // 計算每日殘局使用提示率（結合區間埋點與已登入玩家精準通關紀錄）
+      let playerPuzSolvedTotal = 0;
+      let playerPuzTimedTotal = 0;
+      let playerPuzHintsTotal = 0;
+      let playerPuzClearMsSum = 0;
+
+      for (const p of players) {
+        playerPuzSolvedTotal += p.puzzle.completions;
+        playerPuzTimedTotal += p.puzzle.timedSolved;
+        playerPuzHintsTotal += p.puzzle.hintsUsed;
+        playerPuzClearMsSum += (p.puzzle.avgClearTimeMs || 0) * p.puzzle.timedSolved;
       }
 
-      const modeLabels = {
-        classic_1v1: '雙人排位 1v1',
-        ffa_3p: '三人混戰 FFA',
-        ai: '單機 AI 對戰',
-        custom_room: '好友自訂房'
-      };
-      const modeBars = Object.entries(modeAgg).map(([k, v]) => ({
-        label: modeLabels[k] || k,
-        value: v.completed,
-        displayValue: `${v.completed} 局（平均 ${fmtDuration(v.completed > 0 ? v.dur / v.completed : 0)}）`
-      })).sort((a, b) => b.value - a.value);
+      const hintRateAllPlayers = pct(playerPuzHintsTotal, playerPuzSolvedTotal);
+      const avgNoHintSec = playerPuzTimedTotal > 0 ? (playerPuzClearMsSum / playerPuzTimedTotal / 1000).toFixed(1) + ' 秒' : '尚無無提示紀錄';
+
+      const modeBars = MODE_META.map((m) => {
+        const item = agg.modeAgg[m.id] || { started: 0, completed: 0, dur: 0, plies: 0 };
+        const avgDur = item.completed > 0 ? item.dur / item.completed : 0;
+        const avgPly = item.completed > 0 ? (item.plies / item.completed).toFixed(1) : '0.0';
+        return {
+          label: `${m.label}${state.checkedModes.includes(m.id) ? ' ✓' : ''}`,
+          value: item.completed,
+          displayValue: `${item.completed} 局（均 ${fmtDuration(avgDur)} / ${avgPly} 手）`,
+          color: state.checkedModes.includes(m.id) ? 'var(--accent)' : 'var(--text-muted)'
+        };
+      });
 
       const aiLevels = ['lv1', 'lv2', 'lv3', 'lv4', 'lv5', 'lv6'];
       const aiBars = aiLevels.map((lv) => {
-        const item = aiAgg[lv] || { games: 0, wins: 0 };
+        const item = agg.aiAgg[lv] || { games: 0, wins: 0 };
         return {
           label: `AI 難度 ${lv.toUpperCase()}`,
           value: item.games,
@@ -1744,20 +2031,66 @@
       });
 
       state.lastCsvRows = [
-        ['模式', '開始局數', '完成局數', '平均對局秒數', '平均回合數'],
-        ...Object.entries(modeAgg).map(([k, v]) => [
-          modeLabels[k] || k,
-          v.started,
-          v.completed,
-          v.completed > 0 ? Math.round(v.dur / v.completed / 1000) : 0,
-          v.completed > 0 ? (v.plies / v.completed).toFixed(1) : 0
-        ])
+        ['模式', '是否勾選', '開始局數', '完成局數', '完成率', '平均對局秒數', '平均手數'],
+        ...MODE_META.map((m) => {
+          const v = agg.modeAgg[m.id] || { started: 0, completed: 0, dur: 0, plies: 0 };
+          return [
+            m.label,
+            state.checkedModes.includes(m.id) ? '是' : '否',
+            v.started,
+            v.completed,
+            pct(v.completed, v.started),
+            v.completed > 0 ? Math.round(v.dur / v.completed / 1000) : 0,
+            v.completed > 0 ? (v.plies / v.completed).toFixed(1) : 0
+          ];
+        }),
+        ['【勾選模式整合】', `已選 ${modeCalc.count} 項`, modeCalc.sumStarted, modeCalc.sumCompleted, modeCalc.completionRatePct, Math.round(modeCalc.avgDurationMs / 1000), modeCalc.avgPlies.toFixed(1)],
+        ['【每日殘局提示率】', '全體已登入玩家累計', `總通關 ${playerPuzSolvedTotal} 題`, `使用提示 ${playerPuzHintsTotal} 次`, `使用提示率 ${hintRateAllPlayers}`, '', '']
       ];
 
       return `
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">對局模式勾選運算器（分開檢視 ＋ 動態整合）</div>
+              <div class="panel-note">勾選任意幾個模式，自動計算「局數加總」與「依完成局數加權平均時間／手數」</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="btn-modes-all">全選模式</button>
+              <button class="btn btn-sm" id="btn-modes-none">清除勾選</button>
+            </div>
+          </div>
+
+          <div class="check-toolbar">
+            ${MODE_META.map((m) => {
+              const ck = state.checkedModes.includes(m.id);
+              const c = agg.modeAgg[m.id]?.completed || 0;
+              return `
+                <label class="check-chip ${ck ? 'checked' : ''}">
+                  <input type="checkbox" data-ck-mode="${m.id}" ${ck ? 'checked' : ''} />
+                  <span>${m.label} (${c} 局)</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="calc-summary-box">
+            <div class="calc-summary-head">
+              <strong>勾選模式運算結果（已選 ${modeCalc.count} / ${MODE_META.length} 項）</strong>
+              <span class="formula-tag">加權平均耗時 ＝ 勾選總耗時 ÷ 勾選總完成局數</span>
+            </div>
+            <div class="sub-grid">
+              <div class="mini-stat"><div class="lbl">開始局數（加總）</div><div class="val">${modeCalc.sumStarted.toLocaleString()} 局</div></div>
+              <div class="mini-stat"><div class="lbl">完成局數（加總 / 佔比）</div><div class="val" style="color:var(--accent);">${modeCalc.sumCompleted.toLocaleString()} 局 <small style="font-size:12px;color:var(--text-sub);">(${modeCalc.sharePct})</small></div></div>
+              <div class="mini-stat"><div class="lbl">加權平均對局時間</div><div class="val">${fmtDuration(modeCalc.avgDurationMs)}</div></div>
+              <div class="mini-stat"><div class="lbl">加權平均手數</div><div class="val">${modeCalc.avgPlies.toFixed(1)} 手</div></div>
+            </div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <div class="panel-card">
-            <div class="panel-header"><div class="panel-title">模式使用率與平均對局時間</div></div>
+            <div class="panel-header"><div class="panel-title">各模式分開表現明細</div></div>
             ${renderBarList(modeBars)}
           </div>
           <div class="panel-card">
@@ -1766,21 +2099,34 @@
           </div>
         </div>
 
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">每日解謎參與次數</div>
-            <div class="kpi-val">${puzzleAttempts.toLocaleString()}</div>
-            <div class="kpi-sub">選定區間累計挑戰人次</div>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">每日殘局挑戰與「使用提示率」分析</div>
+              <div class="panel-note">使用提示率 ＝ 使用提示通關題數 ÷ 總通關題數 × 100%（使用提示之題目不計入獨立均時）</div>
+            </div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">每日解謎完成率</div>
-            <div class="kpi-val" style="color:var(--green);">${pct(puzzleCompletions, puzzleAttempts)}</div>
-            <div class="kpi-sub">成功通關 ${puzzleCompletions} 次</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">線上配對平均等待時間</div>
-            <div class="kpi-val">${matchReqCount > 0 ? `${(matchWaitSum / matchReqCount / 1000).toFixed(1)} 秒` : '尚無數據'}</div>
-            <div class="kpi-sub">配對成功率 ${matchReqCount > 0 ? pct(matchSuccessCount, matchReqCount) : '0.0%'}（共 ${matchReqCount} 次排隊）</div>
+          <div class="kpi-grid" style="margin-bottom:0;">
+            <div class="mini-stat">
+              <div class="lbl">使用提示率（已登入玩家累計）</div>
+              <div class="val" style="color:var(--amber);">${hintRateAllPlayers}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">使用提示 ${playerPuzHintsTotal} 題 ／ 總通關 ${playerPuzSolvedTotal} 題</div>
+            </div>
+            <div class="mini-stat">
+              <div class="lbl">獨立通關 vs 提示通關比例</div>
+              <div class="val" style="color:var(--green);">${pct(playerPuzTimedTotal, playerPuzSolvedTotal)} 獨立通關</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">無提示獨立 ${playerPuzTimedTotal} 題 ｜ 有效均時 ${avgNoHintSec}</div>
+            </div>
+            <div class="mini-stat">
+              <div class="lbl">選定區間殘局參與 / 通關</div>
+              <div class="val">${agg.puzzleCompletions} / ${agg.puzzleAttempts} 次</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">區間通關率 ${pct(agg.puzzleCompletions, agg.puzzleAttempts)}</div>
+            </div>
+            <div class="mini-stat">
+              <div class="lbl">線上配對平均等待時間</div>
+              <div class="val">${agg.matchReqCount > 0 ? `${(agg.matchWaitSum / agg.matchReqCount / 1000).toFixed(1)} 秒` : '尚無數據'}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">配對成功率 ${agg.matchReqCount > 0 ? pct(agg.matchSuccessCount, agg.matchReqCount) : '0.0%'}（共 ${agg.matchReqCount} 次）</div>
+            </div>
           </div>
         </div>
       `;
@@ -1838,7 +2184,7 @@
             <button class="btn ${mKey === 'classic_1v1' ? 'btn-active' : ''}" data-rmode="classic_1v1">雙人排位 1v1</button>
             <button class="btn ${mKey === 'ffa_3p' ? 'btn-active' : ''}" data-rmode="ffa_3p">三人混戰 FFA</button>
           </div>
-          <span class="panel-note">雙人與三人排位完全獨立統計</span>
+          <span class="panel-note">雙人與三人排位完全獨立統計（僅統計已登入玩家）</span>
         </div>
 
         <div class="grid-2">
@@ -1886,7 +2232,7 @@
       `;
     }
 
-    /* ---------- 06. 商店分析 (Shop & Economy) ---------- */
+    /* ---------- 06. 商店分析 (Shop & Economy - 分開討論 ＋ 勾選整合運算) ---------- */
     function renderShop() {
       const daily = filterDailyEntries();
       let totalEarned = 0, totalSpend = 0;
@@ -1906,76 +2252,323 @@
       const players = getMergedPlayers();
       const totalSupply = players.reduce((acc, p) => acc + (p.coins || 0), 0);
 
-      const cats = [
-        { keys: ['piece'], label: '棋子造型', def: 'piece_default' },
-        { keys: ['vanish', 'fade'], label: '消失特效', def: 'vanish_default' },
-        { keys: ['line', 'winBeam'], label: '勝利光束', def: 'line_default' },
-        { keys: ['frame'], label: '名牌框', def: 'frame_default' },
-        { keys: ['theme', 'board'], label: '棋盤主題', def: 'theme_obsidian' },
-        { keys: ['audio', 'sfx'], label: '音效包', def: 'audio_crystal' }
-      ];
-      const catBars = cats.map((c) => {
+      // 統計全體玩家背包持有數（依單品）
+      const ownerCountByItem = {};
+      for (const p of players) {
+        const inv = p.ownedCosmetics || {};
+        if (Array.isArray(inv)) {
+          for (const id of inv) ownerCountByItem[id] = (ownerCountByItem[id] || 0) + 1;
+        } else if (typeof inv === 'object') {
+          for (const [id, flag] of Object.entries(inv)) {
+            if (flag === true) ownerCountByItem[id] = (ownerCountByItem[id] || 0) + 1;
+          }
+        }
+      }
+
+      // 1. 貨幣收支勾選整合
+      const ckEarned = state.checkedEconomyFlows.includes('earned');
+      const ckSpend = state.checkedEconomyFlows.includes('spend');
+      const ecoVolume = (ckEarned ? totalEarned : 0) + (ckSpend ? totalSpend : 0);
+      const ecoNet = (ckEarned ? totalEarned : 0) - (ckSpend ? totalSpend : 0);
+
+      // 2. 六大造型類別分開統計
+      const catStats = SHOP_CAT_META.map((c) => {
         const equippedCount = players.filter((p) =>
           c.keys.some((k) => p.equippedCosmetics?.[k] && p.equippedCosmetics[k] !== c.def && p.equippedCosmetics[k] !== 'default')
         ).length;
+
+        let previews = 0;
+        let purchases = 0;
+        let estSpendCoins = 0;
+        let totalOwnedPieces = 0;
+
+        for (const item of COSMETIC_REGISTRY) {
+          if (item.slot !== c.id) continue;
+          const rec = itemMap[item.id];
+          if (rec) {
+            previews += rec.previews;
+            purchases += rec.purchases;
+            estSpendCoins += rec.purchases * (item.price || 0);
+          }
+          if (item.unlockType === 'shop') {
+            totalOwnedPieces += ownerCountByItem[item.id] || 0;
+          }
+        }
+
         return {
-          label: c.label,
-          value: equippedCount,
-          displayValue: `${equippedCount} 人裝備 (${pct(equippedCount, players.length)})`,
-          color: 'var(--purple)'
+          ...c,
+          previews,
+          purchases,
+          convRate: pct(purchases, previews),
+          estSpendCoins,
+          equippedCount,
+          equipRate: pct(equippedCount, players.length),
+          totalOwnedPieces
         };
       });
 
-      const itemRows = Object.entries(itemMap).sort((a, b) => b[1].purchases - a[1].purchases);
+      // 勾選類別整合運算
+      const checkedCatObjs = catStats.filter((c) => state.checkedShopCats.includes(c.id));
+      const catInt = checkedCatObjs.reduce(
+        (acc, c) => {
+          acc.previews += c.previews;
+          acc.purchases += c.purchases;
+          acc.estSpendCoins += c.estSpendCoins;
+          acc.totalOwnedPieces += c.totalOwnedPieces;
+          acc.equippedSum += c.equippedCount;
+          return acc;
+        },
+        { previews: 0, purchases: 0, estSpendCoins: 0, totalOwnedPieces: 0, equippedSum: 0 }
+      );
+
+      // 3. 單一商品明細（依勾選類別過濾，並支援個別商品勾選加總）
+      const allShopItemIds = new Set([
+        ...COSMETIC_REGISTRY.filter((i) => i.unlockType === 'shop').map((i) => i.id),
+        ...Object.keys(itemMap)
+      ]);
+
+      const itemRows = Array.from(allShopItemIds)
+        .map((id) => {
+          const def = COSMETIC_MAP.get(id);
+          const slotId = def?.slot || 'other';
+          const catObj = SHOP_CAT_META.find((c) => c.id === slotId);
+          const rec = itemMap[id] || { previews: 0, purchases: 0 };
+          const price = def?.price || 0;
+          return {
+            id,
+            name: def?.name || id,
+            slotId,
+            slotLabel: catObj?.label || '其他',
+            price,
+            previews: rec.previews,
+            purchases: rec.purchases,
+            estCoins: rec.purchases * price,
+            owners: ownerCountByItem[id] || 0
+          };
+        })
+        .filter((row) => state.checkedShopCats.includes(row.slotId) || row.slotId === 'other')
+        .filter((row) => row.previews > 0 || row.purchases > 0 || row.owners > 0)
+        .sort((a, b) => (b.purchases - a.purchases) || (b.owners - a.owners) || (b.previews - a.previews));
+
+      const activeItemSet = state.checkedShopItemIds === null
+        ? new Set(itemRows.map((r) => r.id))
+        : new Set(state.checkedShopItemIds);
+
+      const itemInt = itemRows
+        .filter((r) => activeItemSet.has(r.id))
+        .reduce(
+          (acc, r) => {
+            acc.count += 1;
+            acc.previews += r.previews;
+            acc.purchases += r.purchases;
+            acc.estCoins += r.estCoins;
+            acc.owners += r.owners;
+            return acc;
+          },
+          { count: 0, previews: 0, purchases: 0, estCoins: 0, owners: 0 }
+        );
 
       state.lastCsvRows = [
-        ['商品ID', '預覽次數', '購買次數', '預覽後購買率'],
-        ...itemRows.map(([id, v]) => [id, v.previews, v.purchases, pct(v.purchases, v.previews)])
+        ['分析層級', '類別/商品名稱', '預覽次數', '購買次數', '預覽購買率', '預估消費幣額', '裝備/持有數'],
+        ...catStats.map((c) => [
+          `類別(${state.checkedShopCats.includes(c.id) ? '已勾選' : '未勾選'})`,
+          c.label,
+          c.previews,
+          c.purchases,
+          c.convRate,
+          c.estSpendCoins,
+          `裝備 ${c.equippedCount} 人 / 持有 ${c.totalOwnedPieces} 件`
+        ]),
+        ['【勾選類別整合】', `已選 ${checkedCatObjs.length} 類`, catInt.previews, catInt.purchases, pct(catInt.purchases, catInt.previews), catInt.estSpendCoins, `持有 ${catInt.totalOwnedPieces} 件`],
+        ...itemRows.filter((r) => activeItemSet.has(r.id)).map((r) => [
+          `單品(${r.slotLabel})`,
+          `${r.name} (${r.id})`,
+          r.previews,
+          r.purchases,
+          pct(r.purchases, r.previews),
+          r.estCoins,
+          `持有 ${r.owners} 人`
+        ])
       ];
 
       return `
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">全體時光幣發行（區間收入）</div>
-            <div class="kpi-val" style="color:var(--green);">+${totalEarned.toLocaleString()}</div>
-            <div class="kpi-sub">對局、任務與每日解謎產出</div>
+        <!-- 第一部分：時光幣發行與回收（分開討論 ＋ 勾選整合） -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">一、時光幣收支流動（分開檢視 ＋ 勾選整合）</div>
+              <div class="panel-note">分開檢視「發行收入」與「消費回收」，亦可勾選計算總流動量與淨收支差額</div>
+            </div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">全體時光幣回收（區間支出）</div>
-            <div class="kpi-val" style="color:var(--red);">-${totalSpend.toLocaleString()}</div>
-            <div class="kpi-sub">商店造型消費總額</div>
+
+          <div class="kpi-grid" style="margin-bottom:12px;">
+            <div class="mini-stat">
+              <div class="lbl">全體時光幣發行（區間收入）</div>
+              <div class="val" style="color:var(--green);font-size:22px;">+${totalEarned.toLocaleString()} 幣</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">對局勝場、每日任務與殘局產出</div>
+            </div>
+            <div class="mini-stat">
+              <div class="lbl">全體時光幣回收（區間支出）</div>
+              <div class="val" style="color:var(--red);font-size:22px;">-${totalSpend.toLocaleString()} 幣</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">商店購買造型消費總額</div>
+            </div>
+            <div class="mini-stat">
+              <div class="lbl">全體玩家目前持有總量</div>
+              <div class="val" style="color:#fbbf24;font-size:22px;">${totalSupply.toLocaleString()} 幣</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">已登入玩家人均持有 ${players.length > 0 ? Math.round(totalSupply / players.length).toLocaleString() : 0} 幣</div>
+            </div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">全體玩家目前持有總量</div>
-            <div class="kpi-val" style="color:#fbbf24;">${totalSupply.toLocaleString()}</div>
-            <div class="kpi-sub">人均持有 ${players.length > 0 ? Math.round(totalSupply / players.length).toLocaleString() : 0} 時光幣</div>
+
+          <div class="check-toolbar">
+            <label class="check-chip ${ckEarned ? 'checked' : ''}">
+              <input type="checkbox" data-ck-eco="earned" ${ckEarned ? 'checked' : ''} />
+              <span>發行收入 (+${totalEarned.toLocaleString()})</span>
+            </label>
+            <label class="check-chip ${ckSpend ? 'checked' : ''}">
+              <input type="checkbox" data-ck-eco="spend" ${ckSpend ? 'checked' : ''} />
+              <span>回收支出 (-${totalSpend.toLocaleString()})</span>
+            </label>
+          </div>
+
+          <div class="calc-summary-box" style="margin-top:0;">
+            <div class="calc-summary-head">
+              <strong>勾選貨幣項目整合結果（已選 ${state.checkedEconomyFlows.length} 項）</strong>
+              <span class="formula-tag">總流動量 ＝ 勾選絕對值加總 ｜ 淨差額 ＝ 勾選收入 − 勾選支出</span>
+            </div>
+            <div class="sub-grid">
+              <div class="mini-stat"><div class="lbl">勾選總流動量（加總）</div><div class="val">${ecoVolume.toLocaleString()} 幣</div></div>
+              <div class="mini-stat"><div class="lbl">勾選淨收支差額</div><div class="val" style="color:${ecoNet >= 0 ? 'var(--green)' : 'var(--red)'};">${ecoNet >= 0 ? '+' : ''}${ecoNet.toLocaleString()} 幣</div></div>
+              <div class="mini-stat"><div class="lbl">全體回收發行比（支出 ÷ 收入）</div><div class="val">${pct(totalSpend, totalEarned)}</div></div>
+            </div>
           </div>
         </div>
 
-        <div class="grid-2">
-          <div class="panel-card">
-            <div class="panel-header"><div class="panel-title">六大造型類別使用率（非預設裝備比例）</div></div>
-            ${renderBarList(catBars)}
-          </div>
-
-          <div class="panel-card">
-            <div class="panel-header"><div class="panel-title">商品熱門程度與預覽轉化率</div></div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>商品 ID</th><th>預覽次數</th><th>購買次數</th><th>購買率</th></tr></thead>
-                <tbody>
-                  ${itemRows.length === 0 ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px;">選定區間尚無商店預覽與購買紀錄</td></tr>` : itemRows.map(([id, v]) => `
-                    <tr>
-                      <td><strong>${esc(id)}</strong></td>
-                      <td>${v.previews}</td>
-                      <td>${v.purchases}</td>
-                      <td><span class="badge badge-blue">${pct(v.purchases, v.previews)}</span></td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
+        <!-- 第二部分：六大造型類別分開討論 ＋ 勾選整合運算 -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">二、六大造型類別表現（分開討論 ＋ 勾選整合運算）</div>
+              <div class="panel-note">勾選特定幾個類別，下方自動彙總預覽／購買加總與加權轉化率</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="btn-shopcats-all">全選類別</button>
+              <button class="btn btn-sm" id="btn-shopcats-none">清除勾選</button>
             </div>
           </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:44px;">勾選</th>
+                  <th>造型類別</th>
+                  <th>區間預覽</th>
+                  <th>區間購買</th>
+                  <th>預覽購買率</th>
+                  <th>預估消費額</th>
+                  <th>非預設裝備率</th>
+                  <th>全體持有件數</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${catStats.map((c) => {
+                  const ck = state.checkedShopCats.includes(c.id);
+                  return `
+                    <tr class="${ck ? 'row-checked' : ''}">
+                      <td><input type="checkbox" data-ck-shopcat="${c.id}" ${ck ? 'checked' : ''} /></td>
+                      <td><strong>${c.label}</strong></td>
+                      <td>${c.previews} 次</td>
+                      <td>${c.purchases} 件</td>
+                      <td><span class="badge badge-blue">${c.convRate}</span></td>
+                      <td style="color:#fbbf24;">${c.estSpendCoins.toLocaleString()} 幣</td>
+                      <td>${c.equippedCount} 人 (${c.equipRate})</td>
+                      <td>${c.totalOwnedPieces} 件</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="calc-summary-box">
+            <div class="calc-summary-head">
+              <strong>已勾選 ${checkedCatObjs.length} 類造型整合運算結果</strong>
+              <span class="formula-tag">綜合購買率 ＝ 勾選總購買 ÷ 勾選總預覽</span>
+            </div>
+            <div class="sub-grid">
+              <div class="mini-stat"><div class="lbl">預覽總次數（加總）</div><div class="val">${catInt.previews.toLocaleString()} 次</div></div>
+              <div class="mini-stat"><div class="lbl">購買總件數（加總）</div><div class="val" style="color:var(--green);">${catInt.purchases.toLocaleString()} 件</div></div>
+              <div class="mini-stat"><div class="lbl">綜合預覽購買率（加權）</div><div class="val" style="color:var(--accent);">${pct(catInt.purchases, catInt.previews)}</div></div>
+              <div class="mini-stat"><div class="lbl">預估消費總額（加總）</div><div class="val" style="color:#fbbf24;">${catInt.estSpendCoins.toLocaleString()} 幣</div></div>
+              <div class="mini-stat"><div class="lbl">全體持有總件數（加總）</div><div class="val">${catInt.totalOwnedPieces.toLocaleString()} 件</div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 第三部分：單一商品明細（支援個別商品勾選整合） -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">三、單一商品明細與個別勾選整合</div>
+              <div class="panel-note">已依上方勾選類別篩選；可再勾選任意幾件商品比較其加總與綜合轉化率</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="btn-shopitems-all">全選商品</button>
+              <button class="btn btn-sm" id="btn-shopitems-none">取消全選</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:44px;">勾選</th>
+                  <th>商品名稱 / ID</th>
+                  <th>所屬類別</th>
+                  <th>單價</th>
+                  <th>區間預覽</th>
+                  <th>區間購買</th>
+                  <th>購買率</th>
+                  <th>持有玩家數</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${itemRows.length === 0
+                  ? `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px;">目前勾選類別尚無商品互動或持有紀錄</td></tr>`
+                  : itemRows.map((r) => {
+                      const ck = activeItemSet.has(r.id);
+                      return `
+                        <tr class="${ck ? 'row-checked' : ''}">
+                          <td><input type="checkbox" data-ck-shopitem="${esc(r.id)}" ${ck ? 'checked' : ''} /></td>
+                          <td><strong>${esc(r.name)}</strong> <small style="color:var(--text-muted);font-family:monospace;">(${esc(r.id)})</small></td>
+                          <td><span class="badge badge-purple">${esc(r.slotLabel)}</span></td>
+                          <td>${r.price} 幣</td>
+                          <td>${r.previews} 次</td>
+                          <td>${r.purchases} 件</td>
+                          <td><span class="badge badge-blue">${pct(r.purchases, r.previews)}</span></td>
+                          <td>${r.owners} 人</td>
+                        </tr>
+                      `;
+                    }).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          ${itemRows.length > 0 ? `
+            <div class="calc-summary-box">
+              <div class="calc-summary-head">
+                <strong>已勾選 ${itemInt.count} 件單品整合運算</strong>
+                <span class="formula-tag">單品加總與加權購買轉化率</span>
+              </div>
+              <div class="sub-grid">
+                <div class="mini-stat"><div class="lbl">勾選商品預覽加總</div><div class="val">${itemInt.previews} 次</div></div>
+                <div class="mini-stat"><div class="lbl">勾選商品購買加總</div><div class="val" style="color:var(--green);">${itemInt.purchases} 件</div></div>
+                <div class="mini-stat"><div class="lbl">勾選商品綜合購買率</div><div class="val" style="color:var(--accent);">${pct(itemInt.purchases, itemInt.previews)}</div></div>
+                <div class="mini-stat"><div class="lbl">勾選商品消費加總</div><div class="val" style="color:#fbbf24;">${itemInt.estCoins.toLocaleString()} 幣</div></div>
+                <div class="mini-stat"><div class="lbl">勾選商品持有人次加總</div><div class="val">${itemInt.owners} 人次</div></div>
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -2072,10 +2665,10 @@
     const pageTitles = {
       overview: '01. 總覽',
       players: '02. 玩家資料（僅限已登入玩家）',
-      traffic: '03. 流量分析',
-      gameplay: '04. 遊戲分析',
+      traffic: '03. 流量分析（已登入與未登入分離）',
+      gameplay: '04. 遊戲分析（勾選運算與殘局提示率）',
       ranked: '05. 段位分析',
-      shop: '06. 商店分析',
+      shop: '06. 商店分析（分開討論與勾選整合）',
       system: '07. 系統紀錄'
     };
 
@@ -2091,6 +2684,7 @@
       else if (state.page === 'shop') main.innerHTML = renderShop();
       else if (state.page === 'system') main.innerHTML = renderSystem();
 
+      // 玩家列表篩選與排序
       const searchEl = document.getElementById('player-search-input');
       if (searchEl) {
         searchEl.oninput = (e) => {
@@ -2115,18 +2709,110 @@
       document.querySelectorAll('tr.clickable[data-uid]').forEach((tr) => {
         tr.onclick = () => openPlayerDrawer(tr.dataset.uid);
       });
+
+      // 流量折線圖圖例切換
       document.querySelectorAll('[data-hseries]').forEach((cb) => {
         cb.onchange = (e) => {
           state.hourlySeriesVisible[cb.dataset.hseries] = e.target.checked;
           renderCurrentPage();
         };
       });
+
+      // 段位模式切換
       document.querySelectorAll('[data-rmode]').forEach((btn) => {
         btn.onclick = () => {
           state.rankedMode = btn.dataset.rmode;
           renderCurrentPage();
         };
       });
+
+      // 勾選式動態運算事件綁定（訪客群體 / 對局模式 / 貨幣收支 / 商店類別 / 商店單品）
+      document.querySelectorAll('[data-ck-vgroup]').forEach((cb) => {
+        cb.onchange = () => {
+          toggleSelection(state.checkedVisitorGroups, cb.dataset.ckVgroup);
+          renderCurrentPage();
+        };
+      });
+
+      document.querySelectorAll('[data-ck-mode]').forEach((cb) => {
+        cb.onchange = () => {
+          toggleSelection(state.checkedModes, cb.dataset.ckMode);
+          renderCurrentPage();
+        };
+      });
+
+      const modesAllBtn = document.getElementById('btn-modes-all');
+      if (modesAllBtn) {
+        modesAllBtn.onclick = () => {
+          state.checkedModes = MODE_META.map((m) => m.id);
+          renderCurrentPage();
+        };
+      }
+      const modesNoneBtn = document.getElementById('btn-modes-none');
+      if (modesNoneBtn) {
+        modesNoneBtn.onclick = () => {
+          state.checkedModes = [];
+          renderCurrentPage();
+        };
+      }
+
+      document.querySelectorAll('[data-ck-eco]').forEach((cb) => {
+        cb.onchange = () => {
+          toggleSelection(state.checkedEconomyFlows, cb.dataset.ckEco);
+          renderCurrentPage();
+        };
+      });
+
+      document.querySelectorAll('[data-ck-shopcat]').forEach((cb) => {
+        cb.onchange = () => {
+          toggleSelection(state.checkedShopCats, cb.dataset.ckShopcat);
+          state.checkedShopItemIds = null;
+          renderCurrentPage();
+        };
+      });
+
+      const shopCatsAllBtn = document.getElementById('btn-shopcats-all');
+      if (shopCatsAllBtn) {
+        shopCatsAllBtn.onclick = () => {
+          state.checkedShopCats = SHOP_CAT_META.map((c) => c.id);
+          state.checkedShopItemIds = null;
+          renderCurrentPage();
+        };
+      }
+      const shopCatsNoneBtn = document.getElementById('btn-shopcats-none');
+      if (shopCatsNoneBtn) {
+        shopCatsNoneBtn.onclick = () => {
+          state.checkedShopCats = [];
+          state.checkedShopItemIds = [];
+          renderCurrentPage();
+        };
+      }
+
+      document.querySelectorAll('[data-ck-shopitem]').forEach((cb) => {
+        cb.onchange = () => {
+          const allVisibleIds = Array.from(document.querySelectorAll('[data-ck-shopitem]')).map((el) => el.dataset.ckShopitem);
+          if (state.checkedShopItemIds === null) {
+            state.checkedShopItemIds = allVisibleIds;
+          }
+          toggleSelection(state.checkedShopItemIds, cb.dataset.ckShopitem);
+          renderCurrentPage();
+        };
+      });
+
+      const shopItemsAllBtn = document.getElementById('btn-shopitems-all');
+      if (shopItemsAllBtn) {
+        shopItemsAllBtn.onclick = () => {
+          state.checkedShopItemIds = null;
+          renderCurrentPage();
+        };
+      }
+      const shopItemsNoneBtn = document.getElementById('btn-shopitems-none');
+      if (shopItemsNoneBtn) {
+        shopItemsNoneBtn.onclick = () => {
+          state.checkedShopItemIds = [];
+          renderCurrentPage();
+        };
+      }
     }
 
     document.querySelectorAll('.nav-item').forEach((item) => {
