@@ -1098,9 +1098,6 @@
         const draws = Math.max(st.draws || 0, rankedDrawsSum);
         const totalGames = Math.max(st.totalGames || 0, wins + losses + draws);
         const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
-
-        // 每日殘局提示使用次數與有效計時解析
-
         // 每日殘局提示使用次數與有效計時解析
         const dp = uNode.stats?.dailyPuzzle || {};
         const puzCompletions = Math.max(puz.completions || 0, dp.totalSolved || 0);
