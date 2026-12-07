@@ -1,3 +1,4 @@
+
 /**
  * 部件八：主控制器與持久化 DOM 棋盤池 (js/app.js)
  * - Worker 載入或執行失敗時顯示明確錯誤提示條，杜絕靜默退化
@@ -1533,7 +1534,7 @@ function startPassPlaySession(modeId) {
     lastClockTickAt: performance.now(),
     timeoutHandling: false
   };
-  beginTeleMatch(`pp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, modeId, null, true);
+  beginTeleMatch(`pp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, 'passplay', null, true);
 
   enterArenaUI(`${modeCfg.label} · 抽籤同機`);
   renderSeatPlaques();
@@ -2416,7 +2417,7 @@ async function bootstrap() {
     }
   };
 
-  document.getElementById('btn-open-custom').onclick = async () => {
+    document.getElementById('btn-open-custom').onclick = async () => {
     if (!firebaseBound) await tryReconnectFirebase();
     openModal(`
       <h3 style="margin-bottom:10px;">好友房間碼對戰</h3>
@@ -2426,6 +2427,48 @@ async function bootstrap() {
         <button type="button" class="btn-secondary" id="btn-modal-join-room">加入</button>
       </div>
     `);
+    const createBtn = document.getElementById('btn-modal-create-room');
+    createBtn.onclick = async () => {
+      if (createBtn.disabled) return;
+      createBtn.disabled = true;
+      const origText = createBtn.textContent;
+      createBtn.textContent = '建立房間中…';
+      try {
+        if (!firebaseBound) await tryReconnectFirebase();
+        const r = await createCustomRoom(lobbyModeId);
+        if (r?.ok && r.roomCode) {
+          closeModal();
+          const copied = await copyTextToClipboard(r.roomCode);
+          showToast(copied ? `已建立房間：${r.roomCode}（已自動複製）` : `已建立房間：${r.roomCode}`);
+        } else {
+          const detail = r?.error || r?.reason || '請確認網路與登入狀態後再試';
+          showToast(`無法取得房間碼：${detail}`);
+        }
+      } catch (err) {
+        showToast(`建立房間失敗：${err?.message || '未知錯誤'}`);
+      } finally {
+        if (document.body.contains(createBtn)) {
+          createBtn.disabled = false;
+          createBtn.textContent = origText;
+        }
+      }
+    };
+
+    const joinBtn = document.getElementById('btn-modal-join-room');
+    joinBtn.onclick = async () => {
+      if (joinBtn.disabled) return;
+      joinBtn.disabled = true;
+      try {
+        if (!firebaseBound) await tryReconnectFirebase();
+        const r = await joinCustomRoom(document.getElementById('input-room-code').value);
+        if (r?.ok) closeModal();
+        else showToast(r?.error || '找不到該房間或房號格式錯誤');
+      } finally {
+        if (document.body.contains(joinBtn)) joinBtn.disabled = false;
+      }
+    };
+  };
+
     document.getElementById('btn-modal-create-room').onclick = async () => {
       const r = await createCustomRoom(lobbyModeId);
       if (r.ok) {
