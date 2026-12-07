@@ -1,8 +1,8 @@
 /**
  * 部件七：多系統即時排行榜、社群商店與大師級完整棋盤覆盤中心 (js/hub.js)
- * 版本：v5.3.0
+ * 版本：v5.3.5
  * - 完整匯出 initHub / mountHub / unmountHub / getUnclaimedRewardCount
- * - 修正消失棋子殘影圖示與顏色（精準顯示 P1 ✕ / P2 ○ / P3 △）
+ * - 支援人機對戰（單機 AI 與排位補位 AI）雙方覆盤分頁顯示「你 vs AI」，並標註不計入平均評分
  * - 統一事件委派綁定覆盤抽屜所有互動按鈕，解決行動裝置觸控失效與重繪掉監聽問題
  */
 
@@ -47,7 +47,6 @@ import {
   setMasterVolume
 } from './audio.js';
 import { trackShopAction } from './telemetry.js';
-
 
 let fbDb = null;
 let deps = {
@@ -109,6 +108,7 @@ let replayState = {
   matchId: null,
   record: null,
   playerCount: 2,
+  seatDisplayNames: {},
   timeline: [],
   deltas: [],
   step: 0,
@@ -123,6 +123,18 @@ let replayState = {
   commentaryExpanded: true,
   branch: createEmptyBranchState()
 };
+
+function isAiMatchRecord(record) {
+  if (!record) return false;
+  if (record.isAiMatch === true) return true;
+  if (record.matchType === 'ai_fill' || record.matchType === 'local_ai') return true;
+  const id = String(record.id || '');
+  if (id.startsWith('aifill_') || id.startsWith('localai_')) return true;
+  if (Array.isArray(record.oppNames) && record.oppNames.some((n) => /^AI\b/i.test(String(n || '').trim()))) {
+    return true;
+  }
+  return false;
+}
 
 function getThemeStyleTag(themeId) {
   if (themeId === 'theme_obsidian') return '經典競技風';
@@ -469,7 +481,6 @@ function renderShopView() {
     });
   });
 
-
   renderShopPreviewStage(selectedItem, user, coins, equippedId);
 }
 
@@ -606,28 +617,29 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
       previewPack(item.spec.packId, btn.dataset.audition, Number(btn.dataset.seat || 0))
     );
   });
-    const actBtn = stageEl.querySelector('#btn-shop-action');
-    actBtn?.addEventListener('click', async () => {
-      if (shopTxBusy) return;
-      shopTxBusy = true;
-      actBtn.disabled = true;
-      try {
-        if (actBtn.dataset.act === 'buy') {
-          const res = await buyCosmetic(item.id, getCosmeticItem, deps.getServerNow());
-          if (res.ok) {
-            trackShopAction({ action: 'purchase', itemId: item.id, price: item.price }).catch(() => {});
-            boardCache.delete('wealth');
-            playSfx('win');
-            deps.onToast(`成功購買【${item.name}】！`);
-          } else {
-            playSfx('blunder');
-            deps.onToast(res.reason === 'insufficient_coins' ? '時光幣餘額不足' : '購買失敗，請稍後再試');
-          }
+
+  const actBtn = stageEl.querySelector('#btn-shop-action');
+  actBtn?.addEventListener('click', async () => {
+    if (shopTxBusy) return;
+    shopTxBusy = true;
+    actBtn.disabled = true;
+    try {
+      if (actBtn.dataset.act === 'buy') {
+        const res = await buyCosmetic(item.id, getCosmeticItem, deps.getServerNow());
+        if (res.ok) {
+          trackShopAction({ action: 'purchase', itemId: item.id, price: item.price }).catch(() => {});
+          boardCache.delete('wealth');
+          playSfx('win');
+          deps.onToast(`成功購買【${item.name}】！`);
         } else {
-          const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
-          if (res.ok) {
-            playSfx('ui_click');
-            deps.onToast(`已裝備【${item.name}】`);
+          playSfx('blunder');
+          deps.onToast(res.reason === 'insufficient_coins' ? '時光幣餘額不足' : '購買失敗，請稍後再試');
+        }
+      } else {
+        const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
+        if (res.ok) {
+          playSfx('ui_click');
+          deps.onToast(`已裝備【${item.name}】`);
         } else {
           deps.onToast('裝備失敗，請確認已解鎖此造型');
         }
@@ -988,7 +1000,10 @@ function renderHistoryPanel(container, user) {
   container.innerHTML = entries.map(item => {
     const modeLabel = item.mode === 'ffa_3p' ? '三人' : '雙人';
     const resLabel = item.result === 'win' ? '勝' : item.result === 'draw' ? '和' : '負';
-    const deltaStr = item.delta > 0 ? `+${item.delta}` : item.delta < 0 ? `${item.delta}` : '0';
+    const isAi = isAiMatchRecord(item);
+    const deltaStr = isAi
+      ? '練習'
+      : (item.delta > 0 ? `+${item.delta}` : item.delta < 0 ? `${item.delta}` : '0');
     const dateStr = new Date(item.ts || Date.now()).toLocaleDateString('zh-TW');
     const oppText = Array.isArray(item.oppNames) ? item.oppNames.join(' / ') : '對手';
     return `
@@ -996,7 +1011,7 @@ function renderHistoryPanel(container, user) {
         <strong>${resLabel}</strong>
         <div style="flex:1;">
           <div><strong>[${modeLabel}]</strong> vs ${escapeHtml(oppText)}</div>
-          <small style="color:var(--text-muted);">${dateStr} · ${(item.h || '').length} 步</small>
+          <small style="color:var(--text-muted);">${dateStr} · ${(item.h || '').length} 步${isAi ? ' · 點擊可雙向覆盤' : ''}</small>
         </div>
         <span>${deltaStr}</span>
       </button>
@@ -1160,11 +1175,25 @@ function openReplayDrawer(record) {
   if (!rep.valid) { deps.onToast('該筆棋譜格式異常，無法重播'); return; }
 
   const playerCount = record.mode === 'ffa_3p' ? 3 : 2;
+  const myPlayerNum = detectTargetPlayerFromRecord(record);
+  const oppNames = Array.isArray(record.oppNames) ? record.oppNames : [];
+  let oppCursor = 0;
+  const seatDisplayNames = {};
+  for (let p = 1; p <= playerCount; p++) {
+    if (p === myPlayerNum) {
+      seatDisplayNames[p] = `你 (P${p})`;
+    } else {
+      const oName = oppNames[oppCursor++] || `玩家 ${p}`;
+      seatDisplayNames[p] = `${oName} (P${p})`;
+    }
+  }
+
   replayState = {
     open: true,
     matchId: record.id,
     record,
     playerCount,
+    seatDisplayNames,
     timeline: rep.timeline,
     deltas: rep.deltas,
     step: 0,
@@ -1175,7 +1204,7 @@ function openReplayDrawer(record) {
     analysisToken: 0,
     hasTriggeredAnalysis: false,
     analysisCache: {},
-    targetPlayer: detectTargetPlayerFromRecord(record),
+    targetPlayer: myPlayerNum,
     commentaryExpanded: true,
     branch: createEmptyBranchState()
   };
@@ -1188,7 +1217,8 @@ function closeReplayDrawer(rerender = true) {
   if (replayState.playTimer) clearInterval(replayState.playTimer);
   if (replayState.analyzing) deps.cancelPostAnalysis();
   replayState = {
-    open: false, matchId: null, record: null, playerCount: 2, timeline: [], deltas: [], step: 0,
+    open: false, matchId: null, record: null, playerCount: 2, seatDisplayNames: {},
+    timeline: [], deltas: [], step: 0,
     playing: false, playTimer: null, analyzing: false, analysisProgress: 0, analysisToken: 0,
     hasTriggeredAnalysis: false, analysisCache: {}, targetPlayer: 1,
     commentaryExpanded: true,
@@ -1254,11 +1284,11 @@ function mountReplayDrawerShell() {
   const maxStep = Math.max(0, replayState.timeline.length - 1);
   const tabsHtml = Array.from({ length: replayState.playerCount }, (_, idx) => {
     const p = idx + 1;
-    const t = REPLAY_PLAYER_THEMES[p];
+    const label = replayState.seatDisplayNames?.[p] || REPLAY_PLAYER_THEMES[p]?.name || `玩家 ${p}`;
     return `
       <button type="button" class="replay-seat-tab p${p}" data-seat-tab="${p}">
         <svg viewBox="0 0 60 60" class="replay-tab-icon">${resolvePieceSVG('piece_default', idx)}</svg>
-        <span>${t.name}</span>
+        <span>${escapeHtml(label)}</span>
       </button>
     `;
   }).join('');
@@ -1477,10 +1507,15 @@ async function runReplayAnalysisForTarget() {
   updateReplayAnalysisPanel();
 
   try {
+    const rec = replayState.record || {};
+    const isAiMatch = isAiMatchRecord(rec);
+
     const res = await deps.requestPostAnalysis({
-      modeId: replayState.record.mode,
-      h: replayState.record.h || '',
+      modeId: rec.mode,
+      h: rec.h || '',
       targetPlayer: targetP,
+      isAiMatch,
+      matchId: rec.id || '',
       onProgress: ({ current, total }) => {
         if (!replayState.open || replayState.analysisToken !== token) return;
         replayState.analysisProgress = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 100;
@@ -1521,6 +1556,7 @@ function updateReplayLoadingOverlay() {
   }
 
   const theme = REPLAY_PLAYER_THEMES[replayState.targetPlayer] || REPLAY_PLAYER_THEMES[1];
+  const displaySubject = replayState.seatDisplayNames?.[replayState.targetPlayer] || theme.name;
   overlay.classList.remove('hidden');
   const titleEl = drawer.querySelector('#replay-loading-title');
   const pctEl = drawer.querySelector('#replay-loading-pct');
@@ -1528,7 +1564,7 @@ function updateReplayLoadingOverlay() {
   const spinEl = drawer.querySelector('#replay-spinner');
 
   if (titleEl) {
-    titleEl.textContent = `AI 宗師正在深度推演 ${theme.name}…`;
+    titleEl.textContent = `AI 宗師正在深度推演 ${displaySubject}…`;
     titleEl.style.color = theme.color;
   }
   if (pctEl) pctEl.textContent = `${replayState.analysisProgress}%`;
@@ -1590,6 +1626,8 @@ function updateReplayAnalysisPanel() {
 
   const targetP = replayState.targetPlayer;
   const theme = REPLAY_PLAYER_THEMES[targetP] || REPLAY_PLAYER_THEMES[1];
+  const displaySubject = replayState.seatDisplayNames?.[targetP] || theme.name;
+  const isAiMatch = isAiMatchRecord(replayState.record);
   const report = replayState.analysisCache[targetP] || null;
   const curDelta = replayState.step > 0 ? replayState.deltas[replayState.step - 1] : null;
 
@@ -1600,7 +1638,7 @@ function updateReplayAnalysisPanel() {
   if (replayState.analyzing) {
     panel.innerHTML = `
       <div class="replay-panel-card is-themed replay-panel-center">
-        <div style="font-size:12px;color:var(--text-muted);">正在以宗師級深度逐手檢視 <strong style="color:${theme.color};">${theme.name}</strong> 的攻防與消失因果，請稍候…</div>
+        <div style="font-size:12px;color:var(--text-muted);">正在以宗師級深度逐手檢視 <strong style="color:${theme.color};">${escapeHtml(displaySubject)}</strong> 的攻防與消失因果，請稍候…</div>
       </div>
     `;
     return;
@@ -1610,10 +1648,10 @@ function updateReplayAnalysisPanel() {
     panel.innerHTML = `
       <div class="replay-panel-card is-themed replay-panel-center" style="padding:16px 12px;">
         <button type="button" class="btn-primary replay-start-btn" id="btn-run-analysis" style="background:${theme.color};color:#0b1220;font-weight:800;min-height:44px;padding:10px 18px;width:100%;max-width:320px;">
-          🔍 啟動 AI 宗師覆盤糾正（分析 ${theme.name}）
+          🔍 啟動 AI 宗師覆盤糾正（分析 ${escapeHtml(displaySubject)}）
         </button>
         <div style="font-size:11px;color:var(--text-muted);margin-top:8px;">
-          預先算完雙路線 11 半手推演，可切換「電腦最佳解」與「玩家最壞情況」逐步播放
+          預先算完雙路線 11 半手推演，可切換上方分頁分別糾正雙方每一步${isAiMatch ? '（人機對戰不計入平均評分）' : ''}
         </div>
       </div>
     `;
@@ -1700,7 +1738,7 @@ function updateReplayAnalysisPanel() {
       `;
     } else {
       commentHtml = `
-        <div style="color:${meta.color};font-weight:700;">第 ${stepAnalysis.ply} 手（${theme.name}）：${meta.text}</div>
+        <div style="color:${meta.color};font-weight:700;">第 ${stepAnalysis.ply} 手（${escapeHtml(displaySubject)}）：${meta.text}</div>
         <div class="replay-comment-sub" style="color:var(--text-muted);">實戰落點 ${playedCoord} · 與宗師級 11 步評估一致</div>
       `;
     }
@@ -1715,9 +1753,10 @@ function updateReplayAnalysisPanel() {
     }
   } else if (curDelta && curDelta.type === 'move') {
     const moverTheme = REPLAY_PLAYER_THEMES[curDelta.player] || REPLAY_PLAYER_THEMES[1];
+    const moverName = replayState.seatDisplayNames?.[curDelta.player] || moverTheme.name;
     commentHtml = `
-      <div style="color:var(--text-muted);">第 ${replayState.step} 手為 <strong style="color:${moverTheme.color};">${moverTheme.name}</strong> 落子（${formatCellCoord(curDelta.placedCell)}）</div>
-      <div class="replay-comment-sub" style="color:var(--text-muted);">點擊上方「${moverTheme.name}」分頁即可查看該玩家的評比</div>
+      <div style="color:var(--text-muted);">第 ${replayState.step} 手為 <strong style="color:${moverTheme.color};">${escapeHtml(moverName)}</strong> 落子（${formatCellCoord(curDelta.placedCell)}）</div>
+      <div class="replay-comment-sub" style="color:var(--text-muted);">點擊上方「${escapeHtml(moverName)}」分頁即可查看該方的評比</div>
     `;
   } else {
     commentHtml = `<span style="color:var(--text-muted);">第 ${replayState.step} 手：玩家淘汰事件</span>`;
@@ -1745,15 +1784,20 @@ function updateReplayAnalysisPanel() {
           </button>
         `;
       }).join('')
-    : `<span class="replay-perfect-note">✓ ${theme.name} 本局無明顯失誤，發揮非常穩定！</span>`;
+    : `<span class="replay-perfect-note">✓ ${escapeHtml(displaySubject)} 本局無明顯失誤，發揮非常穩定！</span>`;
 
   const slowerPart = (report.slowerWins || 0) > 0 ? ` · 慢勝 ${report.slowerWins}` : '';
+  const aiNoteHtml = isAiMatch
+    ? `<div style="font-size:11px;color:var(--text-muted);width:100%;margin-top:2px;">※ 人機對戰覆盤（雙方皆可切換糾正，不計入平均評分與排位統計）</div>`
+    : '';
+
   panel.innerHTML = `
     <div class="replay-panel-card is-themed">
       <div class="replay-summary-head">
-        <span class="replay-player-pill" style="background:${theme.color};color:#0b1220;">${theme.name} 評比</span>
+        <span class="replay-player-pill" style="background:${theme.color};color:#0b1220;">${escapeHtml(displaySubject)} 評比</span>
         <span>精準度 <strong style="color:${theme.color};font-size:15px;">${report.accuracy}%</strong></span>
         <span style="color:var(--text-muted);font-size:11px;">失誤 ${report.blunders} · 漏殺 ${report.missedWins} · 緩手 ${report.inaccuracies || 0}${slowerPart}</span>
+        ${aiNoteHtml}
       </div>
       <div class="replay-jump-strip">${jumpHtml}</div>
       <div class="replay-step-comment">${commentHtml}</div>
@@ -1909,8 +1953,9 @@ function updateReplayDrawerUI() {
     } else {
       const d = replayState.deltas[replayState.step - 1];
       if (d?.type === 'move') {
+        const moverLabel = replayState.seatDisplayNames?.[d.player] || `玩家 ${d.player}`;
         const expText = d.expiredCell >= 0 ? `；原 ${formatCellCoord(d.expiredCell)} 棋子達到上限消失` : '';
-        noteBar.textContent = `實戰第 ${replayState.step} 手：玩家 ${d.player} 落子 ${formatCellCoord(d.placedCell)}${expText}`;
+        noteBar.textContent = `實戰第 ${replayState.step} 手：${moverLabel} 落子 ${formatCellCoord(d.placedCell)}${expText}`;
       } else {
         noteBar.textContent = `實戰第 ${replayState.step} 手：玩家淘汰事件`;
       }
@@ -1936,7 +1981,7 @@ function updateReplayDrawerUI() {
     btn.classList.toggle('active', active);
     const span = btn.querySelector('span');
     if (span) {
-      const baseName = REPLAY_PLAYER_THEMES[p]?.name || `玩家 ${p}`;
+      const baseName = replayState.seatDisplayNames?.[p] || REPLAY_PLAYER_THEMES[p]?.name || `玩家 ${p}`;
       span.textContent = cached?.valid ? `${baseName} (${cached.accuracy}%)` : baseName;
     }
   });
