@@ -1046,7 +1046,6 @@
         const pNode = state.raw.players[uid] || {};
         const uNode = state.raw.users[uid] || {};
         if (!uNode.profile || uNode.profile.isAnon !== false) continue;
-
         const prof = pNode.profile || {};
         const st = pNode.stats || {};
         const eco = pNode.economy || {};
@@ -1061,25 +1060,21 @@
           ? uNode.wallet.coins
           : (typeof uNode.coins === 'number' ? uNode.coins : ((eco.totalEarned || 0) - (eco.totalSpent || 0)));
 
-        const wins = st.wins || 0;
-        const losses = st.losses || 0;
-        const draws = st.draws || 0;
-        const totalGames = st.totalGames || (wins + losses + draws);
-        const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
-
         const k1 = CONFIG.MODES?.classic_1v1?.ratingKey || 'r_1v1';
         const k3 = CONFIG.MODES?.ffa_3p?.ratingKey || 'r_3p';
-        const s1 = uNode.ratings?.[k1]?.score ?? CONFIG.RATING?.initialScore ?? 1000;
-        const s3 = uNode.ratings?.[k3]?.score ?? CONFIG.RATING?.initialScore ?? 1000;
+        const r1Node = uNode.ratings?.[k1] || {};
+        const r3Node = uNode.ratings?.[k3] || {};
+        const s1 = r1Node.score ?? CONFIG.RATING?.initialScore ?? 1000;
+        const s3 = r3Node.score ?? CONFIG.RATING?.initialScore ?? 1000;
 
         const r1 = rk.classic_1v1 || {
           currentTier: scoreToTierName(s1),
-          peakTier: scoreToTierName(uNode.ratings?.[k1]?.peakScore ?? s1),
+          peakTier: scoreToTierName(r1Node.peakScore ?? s1),
           currentScore: s1
         };
         const r3 = rk.ffa_3p || {
           currentTier: scoreToTierName(s3),
-          peakTier: scoreToTierName(uNode.ratings?.[k3]?.peakScore ?? s3),
+          peakTier: scoreToTierName(r3Node.peakScore ?? s3),
           currentScore: s3
         };
 
@@ -1087,13 +1082,24 @@
         const ownedCosmetics = uNode.wallet?.inventory || uNode.inventory || uNode.ownedCosmetics || {};
         const anomalies = auditPlayerGranular(uNode, COSMETIC_REGISTRY);
 
-        const r1Node = uNode.ratings?.[k1] || {};
-        const r3Node = uNode.ratings?.[k3] || {};
         const mergedByMode = {
           ...(st.byMode || {}),
           classic_1v1: st.byMode?.classic_1v1 || { games: r1Node.games || 0, wins: r1Node.wins || 0 },
           ffa_3p: st.byMode?.ffa_3p || { games: r3Node.games || 0, wins: r3Node.wins || 0 }
         };
+
+        // 總勝負場次與 users/{uid}/ratings 取最大值對齊，避免分模式有場次但全模式顯示 0 場
+        const rankedWinsSum = (r1Node.wins || 0) + (r3Node.wins || 0);
+        const rankedLossesSum = (r1Node.losses || 0) + (r3Node.losses || 0);
+        const rankedDrawsSum = (r1Node.draws || 0) + (r3Node.draws || 0);
+
+        const wins = Math.max(st.wins || 0, rankedWinsSum);
+        const losses = Math.max(st.losses || 0, rankedLossesSum);
+        const draws = Math.max(st.draws || 0, rankedDrawsSum);
+        const totalGames = Math.max(st.totalGames || 0, wins + losses + draws);
+        const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
+
+        // 每日殘局提示使用次數與有效計時解析
 
         // 每日殘局提示使用次數與有效計時解析
         const dp = uNode.stats?.dailyPuzzle || {};
