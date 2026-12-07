@@ -906,7 +906,7 @@ export async function settleMatch(payload) {
     return user;
   };
 
-  if (fbDb && currentUid !== 'local_offline_guest') {
+  if (fbDb && isUserGoogleBound() && currentUid !== 'local_offline_guest') {
     let tx;
     try {
       tx = await fbDb.ref(`users/${currentUid}`).transaction(applySettlement);
@@ -933,6 +933,7 @@ export async function settleMatch(payload) {
       notifyStore(['*']);
     }
   }
+
 
   if (report?.tierRes?.promoted) {
     toastQueue.push({ type: 'tier_up', text: `恭喜晉升至【${report.tierRes.nextTier.name}】！` });
