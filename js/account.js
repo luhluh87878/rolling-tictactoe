@@ -970,7 +970,7 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
     const dp = user.stats.dailyPuzzle || {
       currentStreak: 0, maxStreak: 0, totalSolved: 0, totalClearTimeMs: 0, avgClearTimeMs: 0, lastSolvedDate: ''
     };
-    
+
     const nextStreak = dp.lastSolvedDate === yesterdayKey ? dp.currentStreak + 1 : 1;
     finalStreak = nextStreak;
     const nextTotal = dp.totalSolved + 1;
@@ -989,7 +989,6 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
       lastSolvedDate: dateKey
     };
 
-
     const rw = CONFIG.ECONOMY.rewards;
     const reward = rw.dailyPuzzleClear + (attempts <= 1 ? rw.dailyPuzzleFlawlessBonus : 0);
     grantedCoins = applyCoinGrantInPlace(user, reward, 'daily_puzzle', dateKey);
@@ -1000,9 +999,13 @@ export async function recordDailyPuzzleClear(clearTimeMs, attempts = 1, serverNo
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
-    if (!tx.committed) return { ok: false, reason: 'already_solved_today' };
-    await syncLeaderboards(tx.snapshot.val(), ['daily_puzzle', 'wealth'], serverNowMs);
+    try {
+      const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
+      if (!tx.committed) return { ok: false, reason: 'already_solved_today' };
+      await syncLeaderboards(tx.snapshot.val(), ['daily_puzzle', 'wealth'], serverNowMs);
+    } catch (err) {
+      return { ok: false, reason: 'tx_error', message: err?.message || '寫入失敗' };
+    }
   } else {
     const nextLocal = updater(structuredClone(userData));
     if (!nextLocal) return { ok: false, reason: 'already_solved_today' };
@@ -1037,7 +1040,9 @@ export async function recordAbortPenalty(serverNowMs = Date.now()) {
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    await fbDb.ref(`users/${currentUid}`).transaction(updater);
+    try {
+      await fbDb.ref(`users/${currentUid}`).transaction(updater);
+    } catch (_) {}
   } else {
     userData = updater(structuredClone(userData));
     notifyStore(['penalty']);
@@ -1050,6 +1055,11 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
   if (!item || item.unlockType !== 'shop' || !VALID_SHOP_ITEM_IDS.has(itemId)) {
     return { ok: false, reason: 'not_purchasable' };
   }
+  const price = Math.floor(Number(item.price));
+  if (!Number.isFinite(price) || price <= 0) {
+    reportIntegrityAnomaly('invalid_shop_price', `itemId=${itemId}, price=${item.price}`);
+    return { ok: false, reason: 'invalid_price' };
+  }
 
   let failReason = null;
   const updater = (user) => {
@@ -1061,22 +1071,27 @@ export async function buyCosmetic(itemId, getCosmeticItemFn, serverNowMs = Date.
       failReason = 'already_owned';
       return undefined;
     }
-    if ((user.wallet.coins || 0) < item.price) {
+    const curCoins = Number(user.wallet.coins || 0);
+    if (curCoins < price || curCoins - price > curCoins) {
       failReason = 'insufficient_coins';
       return undefined;
     }
 
-    user.wallet.coins -= item.price;
+    user.wallet.coins = curCoins - price;
     user.wallet.inventory[itemId] = true;
     evaluateAchievementsInPlace(user, 'COSMETIC_UNLOCKED', {});
     return user;
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
-    if (!tx.committed) return { ok: false, reason: failReason || 'tx_aborted' };
-    const updatedUser = tx.snapshot.val();
-    await syncLeaderboards(updatedUser, ['wealth'], serverNowMs);
+    try {
+      const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
+      if (!tx.committed) return { ok: false, reason: failReason || 'tx_aborted' };
+      const updatedUser = tx.snapshot.val();
+      await syncLeaderboards(updatedUser, ['wealth'], serverNowMs);
+    } catch (err) {
+      return { ok: false, reason: 'tx_error', message: err?.message || '購買寫入失敗' };
+    }
   } else {
     const nextLocal = updater(structuredClone(userData));
     if (!nextLocal) return { ok: false, reason: failReason };
@@ -1109,10 +1124,12 @@ export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs
   }
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    await fbDb.ref(`users/${currentUid}/profile/equipped/${slot}`).set(itemId);
-    if (slot === 'frame') {
-      await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
-    }
+    try {
+      await fbDb.ref(`users/${currentUid}/profile/equipped/${slot}`).set(itemId);
+      if (slot === 'frame') {
+        await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
+      }
+    } catch (_) {}
   } else {
     notifyStore(['profile']);
   }
@@ -1140,9 +1157,13 @@ export async function claimTaskReward(taskId, serverNowMs = Date.now()) {
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
-    if (!tx.committed) return { ok: false, reason: 'cannot_claim' };
-    await syncLeaderboards(tx.snapshot.val(), ['wealth'], serverNowMs);
+    try {
+      const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
+      if (!tx.committed) return { ok: false, reason: 'cannot_claim' };
+      await syncLeaderboards(tx.snapshot.val(), ['wealth'], serverNowMs);
+    } catch (_) {
+      return { ok: false, reason: 'tx_error' };
+    }
   } else {
     const nextLocal = updater(structuredClone(userData));
     if (!nextLocal) return { ok: false, reason: 'cannot_claim' };
@@ -1171,9 +1192,13 @@ export async function claimAchievement(achId, serverNowMs = Date.now()) {
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
-    if (!tx.committed) return { ok: false, reason: 'cannot_claim' };
-    await syncLeaderboards(tx.snapshot.val(), ['wealth'], serverNowMs);
+    try {
+      const tx = await fbDb.ref(`users/${currentUid}`).transaction(updater);
+      if (!tx.committed) return { ok: false, reason: 'cannot_claim' };
+      await syncLeaderboards(tx.snapshot.val(), ['wealth'], serverNowMs);
+    } catch (_) {
+      return { ok: false, reason: 'tx_error' };
+    }
   } else {
     const nextLocal = updater(structuredClone(userData));
     if (!nextLocal) return { ok: false, reason: 'cannot_claim' };
@@ -1190,10 +1215,14 @@ export async function updateNickname(rawName, serverNowMs = Date.now()) {
   }
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    await fbDb.ref(`users/${currentUid}/profile/name`).set(clean);
-    if (userData) {
-      userData.profile.name = clean;
-      await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
+    try {
+      await fbDb.ref(`users/${currentUid}/profile/name`).set(clean);
+      if (userData) {
+        userData.profile.name = clean;
+        await syncLeaderboards(userData, Object.keys(CONFIG.LEADERBOARDS), serverNowMs);
+      }
+    } catch (_) {
+      return { ok: false, reason: 'write_failed' };
     }
   } else if (userData) {
     userData.profile.name = clean;
@@ -1201,6 +1230,7 @@ export async function updateNickname(rawName, serverNowMs = Date.now()) {
   }
   return { ok: true, name: clean };
 }
+
 
 /* ==========================================================================
  * 七、 六大即時排行榜單點同步器（僅限 Google 已綁定帳號）
