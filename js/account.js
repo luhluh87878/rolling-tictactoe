@@ -27,6 +27,20 @@ let userData = null;
 
 const listeners = new Set();
 const toastQueue = [];
+let lastCoinGrantLocalMs = 0;
+
+function reportIntegrityAnomaly(reason, detail = '') {
+  if (!fbDb || !currentUid || currentUid === 'local_offline_guest') return;
+  try {
+    fbDb.ref('admin_center/events').push({
+      type: 'integrity_alert',
+      uid: currentUid,
+      detail: `[${reason}] ${String(detail || '').slice(0, 260)}`,
+      ts: Date.now()
+    }).catch(() => {});
+  } catch (_) {}
+}
+
 
 /* 只承認目前 60 款商店正式商品，排除免費預設與舊版殘留鍵值 */
 const VALID_SHOP_ITEM_IDS = new Set(
@@ -696,6 +710,8 @@ function applyCoinGrantInPlace(user, amount, sourceTag, dateKey) {
   if (actualAmount > 0) {
     user.wallet.coins = (user.wallet.coins || 0) + actualAmount;
     user.wallet.totalEarned = (user.wallet.totalEarned || 0) + actualAmount;
+    user.lastMintAt = { '.sv': 'timestamp' };
+    lastCoinGrantLocalMs = Date.now();
   }
   return actualAmount;
 }
@@ -731,6 +747,14 @@ export async function settleMatch(payload) {
 
   const modeCfg = CONFIG.MODES[modeId];
   if (!modeCfg || !currentUid) return { settled: false, reason: 'invalid_context' };
+  if (!Number.isInteger(mySeat) || mySeat < 0 || mySeat >= modeCfg.players) {
+    reportIntegrityAnomaly('invalid_seat', `mode=${modeId}, seat=${mySeat}`);
+    return { settled: false, reason: 'invalid_seat' };
+  }
+  if (matchType === 'ranked' && !String(matchId || '').startsWith('rk_')) {
+    reportIntegrityAnomaly('forged_ranked_id', `matchId=${matchId}`);
+    return { settled: false, reason: 'invalid_ranked_match_id' };
+  }
 
   const myPlayer = mySeat + 1;
   const result = winner === 0 ? 'draw' : winner === myPlayer ? 'win' : 'loss';
@@ -783,6 +807,10 @@ export async function settleMatch(payload) {
       const nextStreak = result === 'win' ? prevR.streak + 1 : 0;
 
       user.ratings = user.ratings || {};
+      if (delta > 0) {
+        user.lastMintAt = { '.sv': 'timestamp' };
+      }
+
       user.ratings[rKey] = {
         score: tierRes.nextScore,
         games: prevR.games + 1,
@@ -879,10 +907,17 @@ export async function settleMatch(payload) {
   };
 
   if (fbDb && currentUid !== 'local_offline_guest') {
-    const tx = await fbDb.ref(`users/${currentUid}`).transaction(applySettlement);
+    let tx;
+    try {
+      tx = await fbDb.ref(`users/${currentUid}`).transaction(applySettlement);
+    } catch (err) {
+      reportIntegrityAnomaly('settle_rule_rejected', `${matchId}: ${err?.message || 'denied'}`);
+      return { settled: false, reason: 'rule_rejected' };
+    }
     if (!tx.committed || !report) {
       return { settled: false, reason: 'already_settled' };
     }
+
     const updatedUser = tx.snapshot.val();
     const boards = ['wealth'];
     if (matchType === 'ranked') {
@@ -1086,6 +1121,11 @@ export async function equipCosmetic(slot, itemId, getCosmeticItemFn, serverNowMs
 }
 
 export async function claimTaskReward(taskId, serverNowMs = Date.now()) {
+  if (Date.now() - lastCoinGrantLocalMs < 3100) {
+    toastQueue.push({ type: 'info', text: '領取速度太快囉，請稍候 3 秒再領取下一項！' });
+    return { ok: false, reason: 'cooldown_3s' };
+  }
+
   const dateKey = getTaiwanDateKey(serverNowMs);
   const taskDef = CONFIG.DAILY_TASKS.pool.find(t => t.id === taskId);
   if (!taskDef) return { ok: false, reason: 'unknown_task' };
@@ -1113,6 +1153,11 @@ export async function claimTaskReward(taskId, serverNowMs = Date.now()) {
 }
 
 export async function claimAchievement(achId, serverNowMs = Date.now()) {
+  if (Date.now() - lastCoinGrantLocalMs < 3100) {
+    toastQueue.push({ type: 'info', text: '領取速度太快囉，請稍候 3 秒再領取下一座獎盃！' });
+    return { ok: false, reason: 'cooldown_3s' };
+  }
+
   const achDef = CONFIG.ACHIEVEMENTS.find(a => a.id === achId);
   if (!achDef) return { ok: false, reason: 'unknown_achievement' };
 
