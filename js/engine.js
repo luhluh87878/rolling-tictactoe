@@ -1,6 +1,6 @@
 /**
  * 部件二：純淨規則引擎與雙模式狀態機 (js/engine.js)
- * 版本：v1.0.2（同構純函式、強制深拷貝不可變狀態、精確 FIFO 威脅判定、三人淘汰清盤）
+ * 版本：v1.0.3（同構純函式、強制深拷貝不可變狀態、精確 FIFO 威脅判定、三人淘汰清盤、內建即時棋譜字串 h 維護）
  */
 
 import { CONFIG } from './config.js';
@@ -111,6 +111,7 @@ export function createInitialState(modeId) {
 
   const state = {
     modeId,
+    h: '',
     board: new Int8Array(cellCount),
     queues,
     masks: new Uint32Array(P + 1),
@@ -249,6 +250,7 @@ export function applyMove(state, cell) {
 
   const nextState = {
     modeId: state.modeId,
+    h: (state.h || '') + encodeMove(cell),
     board: nextBoard,
     queues: nextQueues,
     masks: nextMasks,
@@ -342,6 +344,7 @@ export function applyElimination(state, player, reason = 'timeout') {
 
   const nextState = {
     modeId: state.modeId,
+    h: (state.h || '') + encodeElimination(player, reason),
     board: nextBoard,
     queues: nextQueues,
     masks: nextMasks,
