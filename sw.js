@@ -1,10 +1,10 @@
 /**
  * 部件九：PWA 離線快取 Service Worker (sw.js)
- * - 固定快取名稱，啟用時自動清除舊版帶版本號之快取
- * - 針對同源程式碼與樣式採用網路優先（離線自動降級快取）
+ * - 啟用時自動清除舊版快取
+ * - 針對同源程式碼與樣式採用網路優先並向伺服器驗證最新版本（離線自動降級快取）
  */
 
-const CACHE_NAME = 'rolling-ttt-cache';
+const CACHE_NAME = 'rolling-ttt-cache-v4';
 
 const APP_SHELL = [
   './',
@@ -80,9 +80,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 同源 HTML / JS / CSS / JSON：網路優先確保即時取得最新版本，離線自動無縫切換快取
+  // 同源 HTML / JS / CSS / JSON：強制向伺服器驗證最新版本，離線自動無縫切換快取
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((resp) => {
         if (resp && resp.ok && resp.type === 'basic') {
           const copy = resp.clone();
