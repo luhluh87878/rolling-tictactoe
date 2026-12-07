@@ -993,6 +993,13 @@
         const equippedCosmetics = uNode.profile?.equipped || uNode.equippedCosmetics || {};
         const ownedCosmetics = uNode.wallet?.inventory || uNode.inventory || uNode.ownedCosmetics || {};
         const anomalies = auditPlayerGranular(uNode, COSMETIC_REGISTRY);
+        const r1Node = uNode.ratings?.[k1] || {};
+        const r3Node = uNode.ratings?.[k3] || {};
+        const mergedByMode = {
+          ...(st.byMode || {}),
+          classic_1v1: st.byMode?.classic_1v1 || { games: r1Node.games || 0, wins: r1Node.wins || 0 },
+          ffa_3p: st.byMode?.ffa_3p || { games: r3Node.games || 0, wins: r3Node.wins || 0 }
+        };
 
         list.push({
           uid,
@@ -1396,6 +1403,11 @@
 
       const m1 = p.byMode.classic_1v1 || { games: 0, wins: 0 };
       const m3 = p.byMode.ffa_3p || { games: 0, wins: 0 };
+      const mAi = p.byMode.ai || { games: 0, wins: 0 };
+      const mCustom = p.byMode.custom_room || { games: 0, wins: 0 };
+      const otherGames = Math.max(0, p.totalGames - m1.games - m3.games);
+      const otherWins = Math.max(0, p.wins - m1.wins - m3.wins);
+      
       const catDefs = [
         { keys: ['piece'], label: '棋子造型', def: 'piece_default' },
         { keys: ['vanish', 'fade'], label: '消失特效', def: 'vanish_default' },
@@ -1457,15 +1469,17 @@
         <div>
           <div class="panel-title" style="margin-bottom:8px;">2. 對戰表現與電腦評分</div>
           <div class="sub-grid">
-            <div class="mini-stat"><div class="lbl">總勝負紀錄</div><div class="val">${p.wins}勝 ${p.losses}敗 ${p.draws}平</div><div style="font-size:11px;color:var(--accent);">總勝率 ${p.winRate.toFixed(1)}%</div></div>
-            <div class="mini-stat"><div class="lbl">雙人模式表現</div><div class="val">${pct(m1.wins, m1.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m1.games} 場 (${m1.wins} 勝)</div></div>
-            <div class="mini-stat"><div class="lbl">三人模式表現</div><div class="val">${pct(m3.wins, m3.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m3.games} 場 (${m3.wins} 勝)</div></div>
+            <div class="mini-stat"><div class="lbl">總勝負紀錄（全模式）</div><div class="val">${p.wins}勝 ${p.losses}敗 ${p.draws}平</div><div style="font-size:11px;color:var(--accent);">總勝率 ${p.winRate.toFixed(1)}%</div></div>
+            <div class="mini-stat"><div class="lbl">雙人排位表現</div><div class="val">${pct(m1.wins, m1.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m1.games} 場 (${m1.wins} 勝)</div></div>
+            <div class="mini-stat"><div class="lbl">三人排位表現</div><div class="val">${pct(m3.wins, m3.games)}</div><div style="font-size:11px;color:var(--text-muted);">${m3.games} 場 (${m3.wins} 勝)</div></div>
+            <div class="mini-stat"><div class="lbl">單機 AI / 自訂房</div><div class="val">${pct(otherWins, otherGames)}</div><div style="font-size:11px;color:var(--text-muted);">${otherGames} 場 (${otherWins} 勝｜AI ${mAi.games} / 房 ${mCustom.games})</div></div>
             <div class="mini-stat"><div class="lbl">平均落子速度</div><div class="val">${p.avgMoveMs > 0 ? (p.avgMoveMs / 1000).toFixed(2) + ' 秒' : '—'}</div></div>
-            <div class="mini-stat"><div class="lbl">電腦平均 / 最高評分</div><div class="val">${p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) + '%' : '—'} / ${p.aiMaxScore !== null ? p.aiMaxScore.toFixed(1) + '%' : '—'}</div></div>
-            <div class="mini-stat"><div class="lbl">平均對局時間 / 回合數</div><div class="val" style="font-size:14px;">${fmtDuration(p.avgDurationMs)} / ${p.avgPlies.toFixed(1)} 手</div></div>
+            <div class="mini-stat"><div class="lbl">電腦平均 / 最高評分</div><div class="val">${p.aiAvgScore !== null ? p.aiAvgScore.toFixed(1) + '%' : '—'} / ${p.aiMaxScore !== null ? p.aiMaxScore.toFixed(1) + '%' : '—'}</div><div style="font-size:11px;color:var(--text-muted);">已覆盤分析 ${p.aiScoreCount} 場</div></div>
+            <div class="mini-stat"><div class="lbl">平均對局時間 / 手數</div><div class="val" style="font-size:14px;">${fmtDuration(p.avgDurationMs)} / ${p.avgPlies.toFixed(1)} 手</div></div>
             <div class="mini-stat"><div class="lbl">目前連勝 / 歷史最高</div><div class="val">${p.currentStreak} / ${p.maxStreak} 連勝</div></div>
           </div>
         </div>
+      
 
         <div>
           <div class="panel-header" style="margin-bottom:8px;">
