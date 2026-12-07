@@ -606,32 +606,31 @@ function renderShopPreviewStage(item, user, coins, equippedId) {
       previewPack(item.spec.packId, btn.dataset.audition, Number(btn.dataset.seat || 0))
     );
   });
-
-  const actBtn = stageEl.querySelector('#btn-shop-action');
-  actBtn?.addEventListener('click', async () => {
-    if (shopTxBusy) return;
-    shopTxBusy = true;
-    actBtn.disabled = true;
-    try {
-      if (actBtn.dataset.act === 'buy') {
-        const res = await buyCosmetic(item.id, getCosmeticItem, deps.getServerNow());
-        if (res.ok) {
-          boardCache.delete('wealth');
-          playSfx('win');
-          deps.onToast(`成功購買【${item.name}】！`);
+    const actBtn = stageEl.querySelector('#btn-shop-action');
+    actBtn?.addEventListener('click', async () => {
+      if (shopTxBusy) return;
+      shopTxBusy = true;
+      actBtn.disabled = true;
+      try {
+        if (actBtn.dataset.act === 'buy') {
+          const res = await buyCosmetic(item.id, getCosmeticItem, deps.getServerNow());
+          if (res.ok) {
+            trackShopAction({ action: 'purchase', itemId: item.id, price: item.price }).catch(() => {});
+            boardCache.delete('wealth');
+            playSfx('win');
+            deps.onToast(`成功購買【${item.name}】！`);
+          } else {
+            playSfx('blunder');
+            deps.onToast(res.reason === 'insufficient_coins' ? '時光幣餘額不足' : '購買失敗，請稍後再試');
+          }
         } else {
-          playSfx('blunder');
-          deps.onToast('購買失敗，請確認餘額');
+          const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
+          if (res.ok) {
+            playSfx('ui_click');
+            deps.onToast(`已裝備【${item.name}】`);
+        } else {
+          deps.onToast('裝備失敗，請確認已解鎖此造型');
         }
-      } else {
-        const res = await equipCosmetic(item.slot, item.id, getCosmeticItem, deps.getServerNow());
-        if (res.ok) {
-          trackShopAction({ action: 'purchase', itemId: item.id, price: item.price }).catch(() => {});
-          boardCache.delete('wealth');
-          playSfx('win');
-          deps.onToast(`成功購買【${item.name}】！`);
-        }
-
       }
     } finally {
       shopTxBusy = false;
