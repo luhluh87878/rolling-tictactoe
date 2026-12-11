@@ -1,23 +1,23 @@
 {
-  "id": "daily_2026-12-10",
-  "dateKey": "2026-12-10",
-  "targetStars": 5,
-  "title": "四步連環殺",
-  "stars": 2,
-  "stepsToWin": 4,
-  "plies": 7,
+  "id": "daily_2026-12-11",
+  "dateKey": "2026-12-11",
+  "targetStars": 1,
+  "title": "雙重解封",
+  "stars": 1,
+  "stepsToWin": 3,
+  "plies": 5,
   "bestFirstMove": 12,
   "setupMoves": [
     8,
-    12,
-    11,
     7,
-    5,
-    10,
-    16,
-    6,
+    14,
+    2,
+    18,
+    13,
+    23,
     4,
-    3
+    11,
+    8
   ],
-  "generatedAt": "2026-12-10T06:00:04.200Z"
+  "generatedAt": "2026-12-11T07:51:15.101Z"
 }
