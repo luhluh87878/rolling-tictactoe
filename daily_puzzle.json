@@ -1,23 +1,23 @@
 {
-  "id": "daily_2026-12-11",
-  "dateKey": "2026-12-11",
+  "id": "daily_2026-12-12",
+  "dateKey": "2026-12-12",
   "targetStars": 1,
   "title": "雙重解封",
   "stars": 1,
   "stepsToWin": 3,
   "plies": 5,
-  "bestFirstMove": 12,
+  "bestFirstMove": 5,
   "setupMoves": [
-    8,
-    7,
-    14,
-    2,
-    18,
+    15,
     13,
-    23,
-    4,
+    10,
+    8,
     11,
-    8
+    7,
+    16,
+    1,
+    6,
+    21
   ],
-  "generatedAt": "2026-12-11T07:51:15.101Z"
+  "generatedAt": "2026-12-12T07:56:12.966Z"
 }
