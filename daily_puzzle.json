@@ -1,25 +1,21 @@
 {
-  "id": "daily_2026-12-23",
-  "dateKey": "2026-12-23",
-  "targetStars": 2,
-  "title": "四步連環殺",
+  "id": "daily_2026-12-24",
+  "dateKey": "2026-12-24",
+  "targetStars": 5,
+  "title": "時空置換",
   "stars": 2,
   "stepsToWin": 4,
   "plies": 7,
   "bestFirstMove": 12,
   "setupMoves": [
-    3,
-    12,
-    11,
-    17,
-    16,
-    15,
-    18,
-    20,
     13,
+    15,
+    24,
     7,
-    14,
-    9
+    8,
+    2,
+    4,
+    20
   ],
-  "generatedAt": "2026-12-22T21:09:42.906Z"
+  "generatedAt": "2026-12-23T20:58:23.966Z"
 }
