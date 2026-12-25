@@ -1,21 +1,27 @@
 {
-  "id": "daily_2026-12-25",
-  "dateKey": "2026-12-25",
-  "targetStars": 3,
-  "title": "四步連環殺",
+  "id": "daily_2026-12-26",
+  "dateKey": "2026-12-26",
+  "targetStars": 2,
+  "title": "借刀迫殺",
   "stars": 2,
   "stepsToWin": 4,
   "plies": 7,
-  "bestFirstMove": 12,
+  "bestFirstMove": 13,
   "setupMoves": [
-    16,
-    22,
-    2,
     3,
-    20,
-    17,
+    6,
+    22,
+    7,
+    2,
+    11,
+    18,
     8,
-    13
+    17,
+    21,
+    1,
+    12,
+    7,
+    20
   ],
-  "generatedAt": "2026-12-24T20:56:38.864Z"
+  "generatedAt": "2026-12-25T20:59:09.482Z"
 }
