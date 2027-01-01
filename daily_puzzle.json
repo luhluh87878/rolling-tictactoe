@@ -1,29 +1,21 @@
 {
-  "id": "daily_2027-01-01",
-  "dateKey": "2027-01-01",
-  "targetStars": 1,
-  "title": "雙重解封",
-  "stars": 1,
-  "stepsToWin": 3,
-  "plies": 5,
+  "id": "daily_2027-01-02",
+  "dateKey": "2027-01-02",
+  "targetStars": 3,
+  "title": "借刀迫殺",
+  "stars": 2,
+  "stepsToWin": 4,
+  "plies": 7,
   "bestFirstMove": 16,
   "setupMoves": [
-    14,
-    21,
-    15,
-    22,
-    9,
     13,
-    16,
-    17,
-    20,
-    12,
+    22,
+    23,
+    24,
     18,
-    4,
-    11,
-    7,
     8,
-    21
+    19,
+    2
   ],
-  "generatedAt": "2026-12-31T21:38:27.501Z"
+  "generatedAt": "2027-01-01T21:53:02.481Z"
 }
